@@ -1,5 +1,6 @@
 // Exercises the production main/preload/renderer with an isolated profile and temporary documents.
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { spawn, spawnSync } = require('node:child_process')
@@ -38,6 +39,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     window.on('show', () => window.hide())
   })
   const secondary = process.env.TIMBER_APP_SMOKE_SECONDARY === '1'
+  let ordinaryDir
   if (!secondary) {
     fs.mkdirSync(path.join(temp, 'profile/sidecar-data'), { recursive: true })
     fs.mkdirSync(projectDir, { recursive: true })
@@ -97,7 +99,23 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     git('update-ref', `refs/entire/checkpoints/01/${checkpoint}`, modernCommit)
     const legacyTree = tree(`040000 tree ${tree(`040000 tree ${checkpointTree(legacy)}\t${legacy.slice(2)}`)}\t${legacy.slice(0, 2)}`)
     git('update-ref', 'refs/heads/entire/checkpoints/v1', git(...identity, 'commit-tree', legacyTree, '-m', 'legacy checkpoint'))
-    fs.writeFileSync(path.join(temp, 'profile/sidecar-data/projects.json'), JSON.stringify({ projects: [{ id: 'smoke-folder', name: 'Project folder', path: projectDir, addedAt: new Date().toISOString(), docCount: 2 }] }))
+    // The fixture must be outside the Timber worktree, including when the checkout ignores tmp/.
+    ordinaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'timber-ordinary-'))
+    for (const [file, source] of [
+      ['浏览页/index.ts', "import { read } from '../服务/core'\nexport const value = read()\n"],
+      ['服务/core.ts', 'export function read() { return 42 }\n']
+    ]) {
+      const absolute = path.join(ordinaryDir, file)
+      fs.mkdirSync(path.dirname(absolute), { recursive: true })
+      fs.writeFileSync(absolute, source)
+    }
+    if (spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: ordinaryDir, stdio: 'ignore' }).status === 0) {
+      throw new Error('Ordinary directory fixture is accidentally inside a Git worktree')
+    }
+    fs.writeFileSync(path.join(temp, 'profile/sidecar-data/projects.json'), JSON.stringify({ projects: [
+      { id: 'smoke-folder', name: 'Project folder', path: projectDir, addedAt: new Date().toISOString(), docCount: 2 },
+      { id: 'smoke-ordinary', name: 'Ordinary folder', path: ordinaryDir, addedAt: new Date().toISOString(), docCount: 0 }
+    ] }))
   }
   let win
   const consoleErrors = []
@@ -116,7 +134,9 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   }
   const chooseView = async (value) => {
     await openViewMenu()
-    await evaluate(`document.querySelector('.tb-view-menu [data-view="' + ${JSON.stringify(value)} + '"]').click()`)
+    const selector = JSON.stringify(`.tb-view-menu [data-view="${value}"]:not(:disabled)`)
+    await wait(() => evaluate(`!!document.querySelector(${selector})`), 'Workspace view is not available: ' + value)
+    await evaluate(`document.querySelector(${selector}).click()`)
     await wait(() => evaluate(`document.querySelector('.tb-view-trigger').dataset.view === ${JSON.stringify(value)}`), 'Workspace view did not change')
   }
   const fill = (selector, value) => evaluate(`(() => {
@@ -451,7 +471,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
 
       await evaluate("[...document.querySelectorAll('.proj-item')].find(button => button.textContent.includes('Project folder')).click()")
       await openViewMenu()
-      check(await evaluate("document.querySelectorAll('.tb-view-menu button:not(:disabled)').length === 3"), 'Project folder did not enable architecture/history')
+      await wait(() => evaluate("document.querySelectorAll('.tb-view-menu button:not(:disabled)').length === 3"), 'Git folder did not enable architecture/history')
       await wait(() => evaluate("!!document.querySelector('.tree-doc .doc-icon')"), 'Project file tree did not finish loading')
       check(await evaluate(`(() => {
         const icon = document.querySelector('.tree-doc .doc-icon')?.getBoundingClientRect()
@@ -800,6 +820,48 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await evaluate("document.querySelector('[aria-label=\"关闭 Entire 配置\"]').click(); window.fetch = window.__entireOriginalFetch; undefined")
       checks.push('first history progress, branch topology, daily activity, Entire session drill-down and enable dialog')
 
+      await evaluate(`(() => {
+        const original = window.fetch.bind(window)
+        window.__plainRequests = { checked: false, history: [] }
+        window.__restorePlainFetch = () => { window.fetch = original }
+        window.fetch = async (input, init) => {
+          const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url, location.href)
+          const local = url.pathname.startsWith('/api/projects/smoke-ordinary/')
+          if (local && (url.pathname.includes('/git/') || url.pathname.includes('/entire/'))) window.__plainRequests.history.push(url.pathname)
+          const response = await original(input, init)
+          if (local && url.pathname.endsWith('/arch/refs')) {
+            window.__plainRequests.checked ||= (await response.clone().json()).error === 'not-a-repo'
+          }
+          return response
+        }
+        ;[...document.querySelectorAll('.proj-item')].find(button => button.textContent.includes('Ordinary folder')).click()
+      })()`)
+      await wait(() => evaluate("window.__plainRequests?.checked && document.querySelector('.tb-view-trigger').dataset.view === 'resources' && !document.querySelector('.history-view, .history-sidebar')"), 'Switching to a non-Git folder did not exit history')
+      await openViewMenu()
+      check(await evaluate("!!document.querySelector('.tb-view-menu [data-view=architecture]:not(:disabled)') && !document.querySelector('.tb-view-menu [data-view=history]')"), 'Plain folder should allow architecture but not show history')
+      check(await evaluate("![...document.querySelectorAll('.resource-sidebar .sb-tabs button')].some(button => button.textContent.trim() === 'Git')"), 'Resource sidebar showed Git for an ordinary folder')
+      await chooseView('architecture')
+      await wait(() => evaluate("document.querySelector('.av-frame')?.srcdoc.includes('浏览页') && document.querySelector('.av-frame').srcdoc.includes('服务')"), 'Source files without Git did not produce a real architecture diagram')
+      check(await evaluate("!document.querySelector('.av-toolbar select') && ![...document.querySelectorAll('.av-mode button')].some(button => button.textContent.trim() === '对比') && document.querySelector('.ai-ref-chip')?.textContent === '当前目录'"), 'Ordinary architecture exposed Git refs or used a Git reference in AI')
+
+      const extra = path.join(ordinaryDir, 'refresh-module')
+      fs.mkdirSync(extra)
+      fs.writeFileSync(path.join(extra, 'index.ts'), 'export const added = true\n')
+      await evaluate("document.querySelector('.av-refresh').click()")
+      await wait(() => evaluate("document.querySelector('.av-frame')?.srcdoc.includes('refresh-module')"), 'Refreshing architecture did not rescan current working files')
+      const chooseArchMode = label => evaluate(`[...document.querySelectorAll('.av-mode button')].find(button => button.textContent.trim() === ${JSON.stringify(label)}).click()`)
+      await chooseArchMode('矩阵')
+      await wait(() => evaluate("document.querySelector('.av-matrix-summary')?.textContent.includes('3 组件') && !!document.querySelector('.av-matrix .am-hit')"), 'A plain folder did not show its updated dependency matrix')
+      await chooseArchMode('洞察')
+      await wait(() => evaluate("document.querySelector('.av-insights')?.textContent.includes('最强耦合') && document.querySelector('.av-insights').textContent.includes('浏览页 → 服务')"), 'Static insights were not available without Git')
+      check(await evaluate("!/热点|热度|近 300 提交/.test(document.querySelector('.av-insights').textContent) && window.__plainRequests.history.length === 0"), 'Ordinary insights exposed or requested history-only data')
+      await evaluate("window.__restorePlainFetch()")
+      check(!fs.existsSync(path.join(ordinaryDir, '.git')), 'Architecture analysis initialized Git in a plain folder')
+      checks.push('ordinary folder architecture, refreshed sources, matrix and static insights with no Git history')
+
+      await evaluate("[...document.querySelectorAll('.proj-item')].find(button => button.textContent.includes('Project folder')).click()")
+      await wait(() => evaluate("[...document.querySelectorAll('.av-mode button')].some(button => button.textContent.trim() === '对比') && !!document.querySelector('.av-toolbar select option[value=smoke-base]')"), 'Returning to Git did not restore architecture comparison or tag selection')
+      await chooseView('history')
       await evaluate("[...document.querySelectorAll('.proj-item')].find(button => button.textContent.includes('second.markdown')).click()")
       await wait(() => evaluate("document.querySelector('.tb-view-trigger').dataset.view === 'resources' && document.querySelector('.prose')?.textContent.includes('second-open')"), 'Selecting a file from history did not restore the resource view')
       checks.push('folder features enable correctly and returning to a single file exits history')

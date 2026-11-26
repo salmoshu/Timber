@@ -2,8 +2,8 @@ import { askConfirm } from './utils/dialogs'
 import { create } from 'zustand'
 import { BUILD_FILE_SELECTORS, CLANGD_EXTENSIONS, buildLanguageForPath } from '@shared/code'
 import type { Project, RemoteConfig } from '@shared/types'
-import type { Annotation, AnnotationKind, ArchDeltaReceipt, ArchResult, ArchSpec, CommitDetail, CommitInfo, DocContent, DocNode } from '@shared/types'
-import { api, apiWith, apiInfo, archSpec, gitLog, gitShow, type ApiCall, type ApiOpts } from './api'
+import type { Annotation, AnnotationKind, ArchDeltaReceipt, ArchRefs, ArchResult, ArchSpec, CommitDetail, CommitInfo, DocContent, DocNode } from '@shared/types'
+import { api, apiWith, apiInfo, archRefs, archSpec, gitLog, gitShow, type ApiCall, type ApiOpts } from './api'
 import {
   establishRemote,
   loadRemotes,
@@ -131,6 +131,7 @@ const projectWorkspaces = loadProjectWorkspaces()
 /** 提交历史分页大小 */
 const COMMIT_PAGE_SIZE = 100
 let historyRequest: AbortController | null = null
+let gitRefsRequest: AbortController | null = null
 let commitDetailRequest = 0
 /** 架构影响懒算并发去重（sha 级） */
 const pendingImpacts = new Set<string>()
@@ -426,6 +427,8 @@ interface State {
   annPanelWidth: number
   /** 应用主视图（默认文档） */
   view: AppView
+  /** Git 引用同时标记当前项目的历史能力，普通目录不需要 Git 即可打开架构。 */
+  gitRefs: ArchRefs | null
   historyMode: HistoryMode
   /** 提交历史列表（分页追加） */
   commits: CommitInfo[]
@@ -453,6 +456,7 @@ interface State {
   archDeltaRequest: ArchDeltaRequest | null
 
   setView(v: AppView): void
+  refreshGitRefs(): Promise<void>
   setHistoryMode(mode: HistoryMode): void
   /** 重新加载提交列表（第一页） */
   loadCommits(query?: string, ref?: string): Promise<void>
@@ -461,7 +465,7 @@ interface State {
   /** 选中提交并加载详情 */
   selectCommit(sha: string | null): Promise<void>
   /** 取某 ref 的架构 spec（带缓存；失败返回 { ok:false, error }，错误不缓存） */
-  ensureArchSpec(ref: string): Promise<ArchResult>
+  ensureArchSpec(ref: string, refresh?: boolean): Promise<ArchResult>
   /** 懒算提交架构影响（与其首个 parent 的 delta 摘要），结果写入 commitImpactCache */
   ensureCommitImpact(c: CommitInfo): Promise<void>
   /** 在资源视图中打开文件（按类型路由 Reader/CodeReader） */
@@ -541,6 +545,11 @@ interface State {
   /** 编辑批注内容（引用锚点不变） */
   editAnnotation(a: Annotation, text: string): Promise<void>
   deleteAnnotation(a: Annotation): Promise<void>
+}
+
+/** 切换项目时先展示资源，确认新项目有 Git 后再恢复历史视图。 */
+export function workspaceView(s: Pick<State, 'view' | 'activeProjectId' | 'gitRefs'>): AppView {
+  return s.view === 'history' && (!s.activeProjectId || !s.gitRefs) ? 'resources' : s.view
 }
 
 /** 远程项目合成 id（rm-xxx:origId）→ 还原为远端原始 id */
@@ -637,6 +646,7 @@ export const useStore = create<State>((set, get) => ({
   ...loadLayout(),
 
   view: 'resources',
+  gitRefs: null,
   resourceFocused: false,
   historyMode: 'commits',
   commits: [],
@@ -681,6 +691,7 @@ export const useStore = create<State>((set, get) => ({
     const s = get()
     const project = s.projects.find((item) => item.id === s.activeProjectId)
     if (v !== 'resources' && (!project || project.kind === 'file')) return
+    if (v === 'history' && !s.gitRefs) return
     if (v !== 'resources' && s.view !== v && !s.annPanelOpen) {
       set({ view: v, annPanelOpen: true, annPanelWidth: clamp(s.annPanelWidth, ANN_MIN_W, annDynMax(s.sidebarCollapsed, s.sidebarWidth)) })
     } else {
@@ -688,11 +699,34 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
+  async refreshGitRefs() {
+    const s = get()
+    const id = s.activeProjectId
+    if (!id || !s.projects.some((p) => p.id === id && p.kind !== 'file')) return
+    gitRefsRequest?.abort()
+    const request = new AbortController()
+    gitRefsRequest = request
+    try {
+      const refs = await archRefs(id, apiCallFor(id), request.signal)
+      if (request.signal.aborted || get().activeProjectId !== id) return
+      if (refs.ok) {
+        set({ gitRefs: refs })
+      } else if (refs.error === 'not-a-repo') {
+        historyRequest?.abort()
+        set({ gitRefs: null, archDeltaRequest: null, view: get().view === 'history' ? 'resources' : get().view })
+      }
+    } catch {
+      // 短暂断开连接不覆盖上次确认的 Git 能力。
+    } finally {
+      if (gitRefsRequest === request) gitRefsRequest = null
+    }
+  },
+
   setHistoryMode: (historyMode) => set({ historyMode }),
 
   async loadCommits(query = get().commitsQuery, ref = get().commitsRef) {
     const id = get().activeProjectId
-    if (!id) return
+    if (!id || !get().gitRefs) return
     historyRequest?.abort()
     const request = new AbortController()
     historyRequest = request
@@ -714,7 +748,7 @@ export const useStore = create<State>((set, get) => ({
   async loadMoreCommits() {
     const s = get()
     const id = s.activeProjectId
-    if (!id || s.commitsLoading || s.commits.length >= s.commitsTotal) return
+    if (!id || !s.gitRefs || s.commitsLoading || s.commits.length >= s.commitsTotal) return
     const request = new AbortController()
     historyRequest = request
     set({ commitsLoading: true, commitsError: null })
@@ -745,10 +779,10 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  async ensureArchSpec(ref) {
+  async ensureArchSpec(ref, refresh) {
     const id = get().activeProjectId
     if (!id) return { ok: false as const, error: 'no-project' }
-    const cached = get().archSpecCache.get(ref)
+    const cached = refresh ? undefined : get().archSpecCache.get(ref)
     if (cached) return { ok: true as const, spec: cached }
     const r = await archSpec(id, ref, apiCallFor(id))
     if (get().activeProjectId !== id) return { ok: false as const, error: 'stale-project' }
@@ -806,6 +840,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   openArchDelta(base, head) {
+    if (!get().gitRefs?.head) return
     set({ archDeltaRequest: { base, head }, view: 'architecture' })
   },
 
@@ -934,6 +969,7 @@ export const useStore = create<State>((set, get) => ({
       projects: mergeProjects(get().localProjects, remotes, get().projects),
       activeProjectId:
         activeId && activeId.startsWith(remoteId + ':') ? null : activeId,
+      gitRefs: activeId?.startsWith(remoteId + ':') ? null : get().gitRefs,
       tree: activeId && activeId.startsWith(remoteId + ':') ? null : get().tree,
       tabs: activeId && activeId.startsWith(remoteId + ':') ? [] : get().tabs,
       activeTabId: activeId && activeId.startsWith(remoteId + ':') ? null : get().activeTabId,
@@ -953,6 +989,7 @@ export const useStore = create<State>((set, get) => ({
       projects: mergeProjects(get().localProjects, remotes, get().projects),
       activeProjectId:
         activeId && activeId.startsWith(remoteId + ':') ? null : activeId,
+      gitRefs: activeId?.startsWith(remoteId + ':') ? null : get().gitRefs,
       tree: activeId && activeId.startsWith(remoteId + ':') ? null : get().tree,
       tabs: activeId && activeId.startsWith(remoteId + ':') ? [] : get().tabs,
       activeTabId: activeId && activeId.startsWith(remoteId + ':') ? null : get().activeTabId,
@@ -1099,7 +1136,7 @@ export const useStore = create<State>((set, get) => ({
       const activeId = get().activeProjectId
       set({ remotes, projects: get().projects.filter((x) => x.id !== id) })
       if (activeId === id) {
-        set({ activeProjectId: null, tree: null, tabs: [], activeTabId: null, activeDoc: null, docError: null, annotations: [] })
+        set({ activeProjectId: null, gitRefs: null, tree: null, tabs: [], activeTabId: null, activeDoc: null, docError: null, annotations: [] })
         const first = get().projects[0]
         if (first) await get().selectProject(first.id)
       }
@@ -1115,7 +1152,7 @@ export const useStore = create<State>((set, get) => ({
       const { activeProjectId } = get()
       set({ localProjects, projects: mergeProjects(localProjects, get().remotes, get().projects) })
       if (activeProjectId === id) {
-        set({ activeProjectId: null, tree: null, tabs: [], activeTabId: null, activeDoc: null, docError: null, annotations: [] })
+        set({ activeProjectId: null, gitRefs: null, tree: null, tabs: [], activeTabId: null, activeDoc: null, docError: null, annotations: [] })
         const first = get().projects[0]
         if (first) await get().selectProject(first.id)
       }
@@ -1143,10 +1180,13 @@ export const useStore = create<State>((set, get) => ({
     persistProjectWorkspacesSoon()
     tabRead?.abort()
     tabRead = null
+    historyRequest?.abort()
+    gitRefsRequest?.abort()
     try { localStorage.setItem(ACTIVE_PROJECT_KEY, id) } catch { /* 忽略不可用存储 */ }
     set({
       activeProjectId: id,
       view: s.projects.find((project) => project.id === id)?.kind === 'file' ? 'resources' : s.view,
+      gitRefs: null,
       tree: null,
       treeLoading: true,
       tabs: [],
@@ -1176,6 +1216,7 @@ export const useStore = create<State>((set, get) => ({
       codeTree: null,
       archDeltaRequest: null
     })
+    void get().refreshGitRefs()
     void get().loadCodeTree()
     try {
       const tree = await apiFor<DocNode>(id)('GET', `/api/projects/${id}/tree?${extsQuery().slice(1)}`)
@@ -1208,6 +1249,7 @@ export const useStore = create<State>((set, get) => ({
       const tree = await apiFor<DocNode>(id)('GET', `/api/projects/${id}/tree?${extsQuery().slice(1)}`)
       set({ tree, treeLoading: false })
       get().toast('ok', '已重新扫描')
+      void get().refreshGitRefs()
       void get().loadCodeTree()
     } catch (err) {
       set({ treeLoading: false })
@@ -1659,7 +1701,7 @@ let workspacePersistTimer: ReturnType<typeof setTimeout> | null = null
 function snapshotProjectWorkspace(s: State): void {
   if (!s.activeProjectId || (s.treeLoading && s.tabs.length === 0)) return
   const current = s.tabs.find((tab) => tab.id === s.activeTabId)
-  const scrollTop = s.view === 'resources'
+  const scrollTop = workspaceView(s) === 'resources'
     ? document.querySelector('.reader-body')?.scrollTop ?? current?.scrollTop ?? 0
     : current?.scrollTop ?? 0
   const tabs = s.tabs.map((tab) => tab.id === s.activeTabId

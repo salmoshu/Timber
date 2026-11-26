@@ -385,6 +385,7 @@ export default function Sidebar({ section = 'projects' }: { section?: 'projects'
   const {
     projects,
     activeProjectId,
+    gitRefs,
     selectProject,
     removeProject,
     openTab,
@@ -431,7 +432,8 @@ export default function Sidebar({ section = 'projects' }: { section?: 'projects'
   const [projCollapsed, setProjCollapsed] = useState(false)
   const [showHidden, setShowHidden] = useState(false)
   const [showAllProjects, setShowAllProjects] = useState(false)
-  const [tab, setTab] = useState<TreeTab>('docs')
+  const [requestedTab, setTab] = useState<TreeTab>('docs')
+  const tab = requestedTab === 'git' && !gitRefs ? 'docs' : requestedTab
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
   const [storeRev, setStoreRev] = useState(0) // 别名/屏蔽变更后强制重渲染
   // 重连中条目的 key：连接级占位为远程 id，项目级占位为「远程id:项目id」——
@@ -1033,9 +1035,11 @@ export default function Sidebar({ section = 'projects' }: { section?: 'projects'
             >
               最近
             </button>
-            <button className={tab === 'git' ? 'active' : ''} disabled={active.kind === 'file'} title={active.kind === 'file' ? 'Git 功能需要项目文件夹' : undefined} onClick={() => setTab('git')}>
-              Git
-            </button>
+            {(gitRefs || active.kind === 'file') && (
+              <button className={tab === 'git' ? 'active' : ''} disabled={active.kind === 'file'} title={active.kind === 'file' ? 'Git 功能需要项目文件夹' : undefined} onClick={() => setTab('git')}>
+                Git
+              </button>
+            )}
           </div>
 
           {tab === 'docs' ? (

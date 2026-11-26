@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useStore, type AppView } from '../store'
+import { useStore, workspaceView, type AppView } from '../store'
 import Logo from './Logo'
 import { IconChevronDown, IconClose, IconMaximize, IconMinimize, IconPanelLeft, IconPanelRight, IconRestore, IconSettings, WorkspaceIcon } from './icons'
 
@@ -19,17 +19,24 @@ export default function TitleBar() {
   const toggleAnnPanel = useStore((s) => s.toggleAnnPanel)
   const sidebarCollapsed = useStore((s) => s.sidebarCollapsed)
   const toggleSidebar = useStore((s) => s.toggleSidebar)
-  const view = useStore((s) => s.view)
+  const view = useStore(workspaceView)
   const setView = useStore((s) => s.setView)
-  const resourceFocused = useStore((s) => s.resourceFocused && !!s.activeTabId && s.view === 'resources' && !s.settingsOpen)
+  const resourceFocused = useStore((s) => s.resourceFocused && !!s.activeTabId && workspaceView(s) === 'resources' && !s.settingsOpen)
   const setResourceFocus = useStore((s) => s.setResourceFocus)
   const folderProject = useStore((s) => s.projects.some((p) => p.id === s.activeProjectId && p.kind !== 'file'))
+  const hasGit = useStore((s) => s.gitRefs !== null)
+  const refreshGitRefs = useStore((s) => s.refreshGitRefs)
   const [version, setVersion] = useState('')
   const [maximized, setMaximized] = useState(false)
   const [viewMenuOpen, setViewMenuOpen] = useState(false)
   const viewNav = useRef<HTMLElement>(null)
   const viewTrigger = useRef<HTMLButtonElement>(null)
   const currentView = VIEWS.find((item) => item.key === view) ?? VIEWS[0]
+  const availableViews = folderProject && !hasGit ? VIEWS.filter((item) => item.key !== 'history') : VIEWS
+
+  useEffect(() => {
+    if (viewMenuOpen && folderProject) void refreshGitRefs()
+  }, [viewMenuOpen, folderProject, refreshGitRefs])
 
   useEffect(() => {
     if (!viewMenuOpen) return
@@ -124,7 +131,7 @@ export default function TitleBar() {
           </button>
           {viewMenuOpen && (
             <div className="tb-view-menu" id="tb-view-menu" role="menu" aria-label="切换工作区">
-              {VIEWS.map((item) => (
+              {availableViews.map((item) => (
                 <button
                   key={item.key}
                   type="button"
@@ -166,7 +173,7 @@ export default function TitleBar() {
             if (resourceFocused) setResourceFocus(false)
             if (!resourceFocused || !annPanelOpen) toggleAnnPanel()
           }}
-          title={resourceFocused ? '退出专注并显示右侧边栏' : view === 'history' ? '历史记录侧栏' : view === 'architecture' ? 'AI 对话侧栏' : '右侧边栏（文件 / 搜索 / Git）'}
+          title={resourceFocused ? '退出专注并显示右侧边栏' : view === 'history' ? '历史记录侧栏' : view === 'architecture' ? 'AI 对话侧栏' : hasGit ? '右侧边栏（文件 / 搜索 / Git）' : '右侧边栏（文件 / 搜索）'}
           disabled={settingsOpen}
         >
           <IconPanelRight />

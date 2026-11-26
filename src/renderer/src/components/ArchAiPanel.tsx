@@ -431,7 +431,7 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
       const context = await getContext(action === 'optimize')
       if (signal.aborted) return
       if (context.sourceError && action !== 'ask') {
-        fail({ title: '缺少可用的架构', detail: context.sourceError, hint: '切换到含有可分析源码的版本后重试。' })
+        fail({ title: '缺少可用的架构', detail: context.sourceError, hint: '请检查当前目录或所选版本是否包含可分析的源码。' })
         return
       }
       change((value) => updateTurn(value, run, (current) => ({ ...current, ref: context.ref })), false)

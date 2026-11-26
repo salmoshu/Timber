@@ -4,20 +4,18 @@ package main
 // （同一 groupDirs + sortCompDirs + kebabID）之上叠加：行数统计、顶层符号
 // 提取（Go 文件走 go/ast，其余语言按正则）、Electron IPC 通道配对边、
 // git churn 热度与 Tarjan 环检测。
-// 结果缓存于 <项目>/.timber/arch/<sha>.insights.json（tmp+rename 原子写）。
+// 历史结果按 SHA 缓存，当前目录每次分析磁盘源码。
 // analyzeProject 为 spec 与 insights 两端点的公共分析入口：文件枚举、import
 // 解析、符号、行数、git churn、IPC 配对只跑一遍，两端点各从产物组装输出。
 
 import (
 	"bytes"
-	"encoding/json"
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"net/http"
-	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -89,62 +87,8 @@ func (s *server) handleArchInsights(w http.ResponseWriter, r *http.Request) {
 	if p == nil {
 		return
 	}
-	if !isGitRepo(p.Path) {
-		writeNotRepo(w)
-		return
-	}
-	ref := r.URL.Query().Get("ref")
-	if ref == "" {
-		ref = "HEAD"
-	}
-	if strings.HasPrefix(ref, "-") { // 防选项注入
-		writeJSON(w, 200, map[string]any{"ok": false, "error": "unknown-ref"})
-		return
-	}
-	shaOut, err := gitRun(p.Path, 15*time.Second, "rev-parse", "--verify", ref+"^{commit}")
-	if err != nil {
-		if ref == "HEAD" {
-			writeJSON(w, 200, map[string]any{"ok": false, "error": "no-commits"})
-		} else {
-			writeJSON(w, 200, map[string]any{"ok": false, "error": "unknown-ref"})
-		}
-		return
-	}
-	sha := strings.TrimSpace(shaOut)
-
-	// 缓存命中直接回传
-	cacheDir := filepath.Join(p.Path, ".timber", "arch")
-	cacheFile := filepath.Join(cacheDir, sha+".insights.json")
-	if data, err := os.ReadFile(cacheFile); err == nil {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		_, _ = w.Write(data)
-		return
-	}
-
-	a, err := analyzeProject(p, ref, sha)
-	if err != nil {
-		writeError(w, 500, err.Error())
-		return
-	}
-	if len(a.files) == 0 {
-		writeJSON(w, 200, map[string]any{"ok": false, "error": "no-source"})
-		return
-	}
-	resp := buildInsights(p, a)
-	data, err := json.Marshal(resp)
-	if err != nil {
-		writeError(w, 500, err.Error())
-		return
-	}
-	// 原子写缓存：tmp + rename
-	if err := os.MkdirAll(cacheDir, 0o755); err == nil {
-		tmp := cacheFile + ".tmp"
-		if err := os.WriteFile(tmp, data, 0o644); err == nil {
-			_ = os.Rename(tmp, cacheFile)
-		}
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_, _ = w.Write(data)
+	data, problem, err := loadArchJSON(r.Context(), p, r.URL.Query().Get("ref"), ".insights.v2.json", buildInsights)
+	writeArchJSON(w, data, problem, err)
 }
 
 // fileInfo 单文件预分析结果（import / 顶层符号 / 行数）。
@@ -468,9 +412,9 @@ func aggregateIpcEdges(rendCh, mainCh, wcCh map[string]map[string]bool) []ipcEdg
 
 // gitChurn 统计近 300 提交窗口内每个文件的触及提交数（键为项目相对路径）。
 // 失败（如仓库过浅）时返回空表，heat 退化为 0。
-func gitChurn(projectPath, sha string) map[string]int {
+func gitChurn(ctx context.Context, projectPath, sha string) map[string]int {
 	counts := map[string]int{}
-	out, err := gitRun(projectPath, 30*time.Second, "log", "--no-merges", "-n", itoa(churnWindow),
+	out, err := gitRunContext(ctx, projectPath, 30*time.Second, "log", "--no-merges", "-n", itoa(churnWindow),
 		"--pretty=format:", "--name-only", sha)
 	if err != nil {
 		return counts

@@ -3,9 +3,7 @@
 // 矩阵与洞察为 React 原生渲染，仅走 sidecar HTTP（dev:web 亦可用）。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { ArchRefs } from '@shared/types'
-import { archRefs } from '../api'
-import { apiCallFor, useStore } from '../store'
+import { useStore } from '../store'
 import ArchMatrix from './ArchMatrix'
 import ArchInsightsView from './ArchInsights'
 import ArchAiPanel, { type ArchAiContext } from './ArchAiPanel'
@@ -16,7 +14,7 @@ import { useResolvedTheme } from '../utils/useResolvedTheme'
 type Mode = 'snapshot' | 'delta' | 'matrix' | 'insights'
 
 const ARCH_LOAD_STAGES = [
-  { label: '正在读取源码与 Git 引用…', percent: 25 },
+  { label: '正在读取源码…', percent: 25 },
   { label: '正在生成架构数据…', percent: 65 },
   { label: '正在渲染架构图…', percent: 90 }
 ]
@@ -27,10 +25,11 @@ const ARCH_ERROR_TEXTS: Record<string, string> = {
   'no-commits': '该仓库暂无提交，无法生成架构快照',
   'unknown-ref': '未找到该 ref 对应的提交',
   'no-source': '未找到可分析的源码文件（支持 ts/js/go/py/rs/java 等）',
-  'not-a-repo': '当前项目不是 Git 仓库'
+  'not-a-repo': '只有 Git 项目可以查看历史版本'
 }
 
-export function archErrorText(code: string): string {
+export function archErrorText(code: string, ref?: string): string {
+  if (code === 'not-a-repo' && ref === 'HEAD') return '当前服务不支持分析普通目录，请更新项目所在的 Timber 服务后重试。'
   return ARCH_ERROR_TEXTS[code] ?? `架构分析失败：${code}`
 }
 
@@ -76,12 +75,14 @@ export function injectArchChrome(html: string): string {
 export default function ArchitectureView({ aiPanelHost }: { aiPanelHost: HTMLDivElement | null }) {
   const activeProjectId = useStore((s) => s.activeProjectId)
   const ensureArchSpec = useStore((s) => s.ensureArchSpec)
-  const archHtmlCache = useStore((s) => s.archHtmlCache)
+  const refs = useStore((s) => s.gitRefs)
   const archDeltaRequest = useStore((s) => s.archDeltaRequest)
 
-  const [refs, setRefs] = useState<ArchRefs | null>(null)
-  const [mode, setMode] = useState<Mode>('snapshot')
-  const [snapRef, setSnapRef] = useState('HEAD')
+  const [selectedMode, setMode] = useState<Mode>('snapshot')
+  const [selectedRef, setSnapRef] = useState('HEAD')
+  const canCompare = Boolean(refs?.head)
+  const mode = selectedMode === 'delta' && !canCompare ? 'snapshot' : selectedMode
+  const snapRef = canCompare ? selectedRef : 'HEAD'
   // 对比模式默认「选中提交 → HEAD」
   const [baseRef, setBaseRef] = useState(() => useStore.getState().selectedSha ?? 'HEAD~1')
   const [headRef, setHeadRef] = useState('HEAD')
@@ -119,35 +120,29 @@ export default function ArchitectureView({ aiPanelHost }: { aiPanelHost: HTMLDiv
 
   const getAiContext = async (optimize = false): Promise<ArchAiContext> => {
     const ref = optimize ? 'HEAD' : mode === 'delta' ? headRef : snapRef
-    if (!optimize && displayingCurrent && current) return { spec: current.spec, ref: 'HEAD', mode: 'current' }
-    const result = await ensureArchSpec(ref)
-    if (!result.ok) return { ref, mode, sourceError: archErrorText(result.error) }
-    const context: ArchAiContext = { spec: result.spec, ref, mode: optimize ? 'current' : mode }
+    // 无版本引用时，AI 直接依据当前目录，不向它传入一个不存在的 HEAD。
+    const aiRef = canCompare ? ref : ''
+    if (!optimize && displayingCurrent && current) return { spec: current.spec, ref: aiRef, mode: 'current' }
+    const result = await ensureArchSpec(ref, optimize)
+    if (!result.ok) return { ref: aiRef, mode, sourceError: archErrorText(result.error, ref) }
+    const context: ArchAiContext = { spec: result.spec, ref: aiRef, mode: optimize ? 'current' : mode }
     if (!optimize && mode === 'delta') {
       const base = await ensureArchSpec(baseRef)
-      if (!base.ok) throw new Error(archErrorText(base.error))
+      if (!base.ok) throw new Error(archErrorText(base.error, baseRef))
       context.baseSpec = base.spec
       context.baseRef = baseRef
     }
     return context
   }
 
-  // 可选 ref 清单（HEAD + branches + tags）
-  useEffect(() => {
-    if (!activeProjectId) return
-    archRefs(activeProjectId, apiCallFor(activeProjectId))
-      .then(setRefs)
-      .catch(() => setRefs(null))
-  }, [activeProjectId])
-
   // 历史详情「查看架构对比」跳入：消费 delta 请求参数
   useEffect(() => {
-    if (!archDeltaRequest) return
+    if (!archDeltaRequest || !canCompare) return
     setMode('delta')
     setBaseRef(archDeltaRequest.base)
     setHeadRef(archDeltaRequest.head)
     useStore.setState({ archDeltaRequest: null })
-  }, [archDeltaRequest])
+  }, [archDeltaRequest, canCompare])
 
   // ref 下拉选项（对比模式的 head 默认跟随选中提交）
   const refOptions = useMemo(() => {
@@ -184,25 +179,25 @@ export default function ArchitectureView({ aiPanelHost }: { aiPanelHost: HTMLDiv
         }
         let result: { ok: boolean; html?: string; error?: string }
         if (mode === 'snapshot') {
-          const r = await ensureArchSpec(snapRef)
+          const r = await ensureArchSpec(snapRef, bustCache)
           if (stale()) return
           if (!r.ok) {
-            setError(archErrorText(r.error))
+            setError(archErrorText(r.error, snapRef))
             setHtml(null)
             return
           }
           setLoadStage(2)
           result = await b.archRender(JSON.stringify(r.spec), key)
         } else {
-          const [baseR, headR] = await Promise.all([ensureArchSpec(baseRef), ensureArchSpec(headRef)])
+          const [baseR, headR] = await Promise.all([ensureArchSpec(baseRef, bustCache), ensureArchSpec(headRef, bustCache)])
           if (stale()) return
           if (!baseR.ok) {
-            setError(archErrorText(baseR.error))
+            setError(archErrorText(baseR.error, baseRef))
             setHtml(null)
             return
           }
           if (!headR.ok) {
-            setError(archErrorText(headR.error))
+            setError(archErrorText(headR.error, headRef))
             setHtml(null)
             return
           }
@@ -242,30 +237,22 @@ export default function ArchitectureView({ aiPanelHost }: { aiPanelHost: HTMLDiv
     return () => { ++loadSeq.current }
   }, [load])
 
-  // 刷新：快照/对比丢弃 HTML 缓存重渲；矩阵丢弃 spec 缓存；洞察通知子组件重拉
+  // 一并失效源码分析和画布缓存，确保新文件不只出现在某一种架构视图中。
   const refresh = (): void => {
-    const id = activeProjectId
-    if (!id) return
+    if (!activeProjectId) return
+    void useStore.getState().refreshGitRefs()
     if (displayingCurrent && current) {
       setAiHtml(null)
       setCurrent({ ...current })
       return
     }
-    if (mode === 'matrix') {
-      const next = new Map(useStore.getState().archSpecCache)
-      next.delete(snapRef)
-      useStore.setState({ archSpecCache: next })
+    const next = new Map(useStore.getState().archSpecCache)
+    for (const ref of mode === 'delta' ? [baseRef, headRef] : [snapRef]) next.delete(ref)
+    useStore.setState({ archSpecCache: next, archHtmlCache: new Map() })
+    if (mode === 'matrix' || mode === 'insights') {
       setRefreshSeq((s) => s + 1)
       return
     }
-    if (mode === 'insights') {
-      setRefreshSeq((s) => s + 1)
-      return
-    }
-    const key = mode === 'snapshot' ? `${id}:${snapRef}` : `${id}:${baseRef}..${headRef}`
-    const next = new Map(archHtmlCache)
-    next.delete(key)
-    useStore.setState({ archHtmlCache: next })
     void load(true)
   }
 
@@ -279,9 +266,9 @@ export default function ArchitectureView({ aiPanelHost }: { aiPanelHost: HTMLDiv
             <button className={mode === 'snapshot' ? 'active' : ''} onClick={() => { setMode('snapshot'); setSnapRef('HEAD') }}>
               当前架构
             </button>
-            <button className={mode === 'delta' ? 'active' : ''} onClick={() => setMode('delta')}>
+            {canCompare && <button className={mode === 'delta' ? 'active' : ''} onClick={() => setMode('delta')}>
               对比
-            </button>
+            </button>}
             <button className={mode === 'matrix' ? 'active' : ''} onClick={() => setMode('matrix')}>
               矩阵
             </button>
@@ -316,7 +303,7 @@ export default function ArchitectureView({ aiPanelHost }: { aiPanelHost: HTMLDiv
                 </select>
               </label>
             </>
-          ) : (
+          ) : canCompare ? (
             <label className="av-field">
               {mode === 'snapshot' ? '版本' : 'ref'}
               <select value={snapRef} onChange={(e) => setSnapRef(e.target.value)}>
@@ -325,9 +312,9 @@ export default function ArchitectureView({ aiPanelHost }: { aiPanelHost: HTMLDiv
                 ))}
               </select>
             </label>
-          )}
+          ) : <span className="av-current-label">当前目录</span>}
           {displayingCurrent && <span className="av-current-label" title={current?.prompt}>AI 已更新</span>}
-          <button className="av-refresh" onClick={refresh} title="重新渲染">⟳</button>
+          <button className="av-refresh" onClick={refresh} title={displayingCurrent ? '重新渲染当前图' : '重新分析架构'}>⟳</button>
         </div>
         <div className="av-body av-ai-main">
           {mode === 'matrix' ? <ArchMatrix refName={snapRef} refreshSeq={refreshSeq} /> : mode === 'insights' ? <ArchInsightsView refName={snapRef} refreshSeq={refreshSeq} /> : displayingCurrent ? (
@@ -348,7 +335,7 @@ export default function ArchitectureView({ aiPanelHost }: { aiPanelHost: HTMLDiv
         </div>
       </div>
       {aiPanelHost && createPortal(
-        <ArchAiPanel projectId={activeProjectId} projectKey={projectKey} contextRef={mode === 'delta' ? `${baseRef} → ${headRef}` : snapRef}
+        <ArchAiPanel projectId={activeProjectId} projectKey={projectKey} contextRef={mode === 'delta' ? `${baseRef} → ${headRef}` : canCompare ? snapRef : '当前目录'}
           getContext={getAiContext} onRendered={(html, spec, prompt) => {
           const next = { spec, prompt, updatedAt: new Date().toISOString() }
           saveCurrentArchitecture(projectKey, next)

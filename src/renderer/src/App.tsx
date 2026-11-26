@@ -1,5 +1,5 @@
 import { useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react'
-import { useStore } from './store'
+import { useStore, workspaceView } from './store'
 import TitleBar from './components/TitleBar'
 import Sidebar from './components/Sidebar'
 import ResourceView from './components/ResourceView'
@@ -15,8 +15,9 @@ import AddProjectDialog from './components/AddProjectDialog'
 import Logo from './components/Logo'
 
 export default function App() {
-  const { init, ready, fatalError, annPanelOpen, annPanelWidth, extPageUrl, closeExtPage, settingsOpen, view, activeProjectId } = useStore()
-  const resourceFocused = useStore((s) => s.resourceFocused && !!s.activeTabId && s.view === 'resources' && !s.settingsOpen)
+  const { init, ready, fatalError, annPanelOpen, annPanelWidth, extPageUrl, closeExtPage, settingsOpen, activeProjectId } = useStore()
+  const view = useStore(workspaceView)
+  const resourceFocused = useStore((s) => s.resourceFocused && !!s.activeTabId && workspaceView(s) === 'resources' && !s.settingsOpen)
   const [archAiHost, setArchAiHost] = useState<HTMLDivElement | null>(null)
 
   /** 架构 AI 复用右侧栏的宽度偏好与左缘拖拽调宽。 */

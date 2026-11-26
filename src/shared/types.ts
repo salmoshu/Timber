@@ -333,10 +333,13 @@ export type EntireSearchResult =
 
 /** 架构快照可选 ref 清单 */
 export interface ArchRefs {
+  ok: true
   head: string
   branches: { name: string; sha: string; ref?: string }[]
   tags: { name: string; sha: string; ref?: string }[]
 }
+
+export type ArchRefsResult = ArchRefs | { ok: false; error: string }
 
 /** archify architecture v1 spec（字段宽松，渲染在 main 进程 archify 完成） */
 export interface ArchSpec {

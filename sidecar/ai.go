@@ -293,7 +293,7 @@ const aiArchSpecRules = `硬性要求：
 7. 文字务必简短：label ≤ 8 个字符；sublabel ≤ 12 个字符（拿不准就省略）；connections 一律不要写 label 字段（自动布线下文字极易与组件重叠导致校验失败）。格子渲染空间优先用 layout 的 cellW/cellH 加大，不要塞长文本。`
 
 // aiArchCliPrelude CLI 模式前言：agent 可自行浏览工作区
-const aiArchCliPrelude = `你是架构绘图 agent。请分析当前工作目录中的项目（可用 git ls-files、浏览目录树、阅读关键源码与配置文件了解模块结构），然后输出一份 archify 架构图 spec。只读取文件，不要创建或修改任何文件。`
+const aiArchCliPrelude = `你是架构绘图 agent。请浏览当前工作目录的目录树、阅读关键源码与配置文件，了解模块结构，然后输出一份 archify 架构图 spec。如果项目使用 Git，可用 git ls-files 辅助浏览。只读取文件，不要创建或修改任何文件。`
 
 // aiArchApiPrelude API 模式前言：模型读不到工作区，只能依据下发的结构上下文
 const aiArchApiPrelude = `你是架构绘图助手。你无法访问文件系统；请仅依据下方「项目结构上下文」（由源码静态分析生成的 archify spec JSON，组件与连线反映真实代码结构）理解项目，输出一份 archify 架构图 spec。`
@@ -303,7 +303,7 @@ func buildAiArchPrompt(prompt, ref string) string {
 	b.WriteString(aiArchCliPrelude)
 	b.WriteString("\n\n")
 	b.WriteString(aiArchSpecRules)
-	if ref != "" {
+	if ref != "" && ref != "HEAD" {
 		b.WriteString("\n\n用户指定参考 git ref：" + ref + "（可用 git show/git log 查看，勿切换工作区）。")
 	}
 	b.WriteString("\n\n用户描述：" + prompt + "\n")
@@ -376,30 +376,18 @@ func buildAiArchApiPrompt(req aiArchRequest, digest string) string {
 
 // projectDigest 为 API 模式生成项目上下文：优先复用/生成确定性架构 spec
 // （源码分析产物，与架构视图同源），失败退回 git 文件清单。
-func (s *server) projectDigest(p *Project, ref string) string {
-	if ref == "" {
-		ref = "HEAD"
+func (s *server) projectDigest(ctx context.Context, p *Project, ref string) string {
+	if data, problem, err := archSpecJSON(ctx, p, ref); err == nil && problem == "" {
+		return "\n\n项目结构上下文（源码静态分析生成，组件/连线反映真实代码结构）：\n" + string(data)
 	}
-	if shaOut, err := gitRun(p.Path, 15*time.Second, "rev-parse", "--verify", ref+"^{commit}"); err == nil {
-		sha := strings.TrimSpace(shaOut)
-		// 与 handleArchSpec 同一套缓存：多数情况直接命中，避免每次生成重新分析
-		if data, err := os.ReadFile(filepath.Join(p.Path, ".timber", "arch", sha+".v2.json")); err == nil {
-			return "\n\n项目结构上下文（源码静态分析生成，组件/连线反映真实代码结构）：\n" + string(data)
-		}
-		if a, err := analyzeProject(p, ref, sha); err == nil && len(a.files) > 0 {
-			if data, err := json.Marshal(buildSpec(p, a)); err == nil {
-				return "\n\n项目结构上下文（源码静态分析生成，组件/连线反映真实代码结构）：\n" + string(data)
-			}
-		}
-	}
-	if out, err := gitRun(p.Path, 15*time.Second, "ls-files"); err == nil {
+	if out, err := gitRunContext(ctx, p.Path, 15*time.Second, "ls-files"); err == nil && strings.TrimSpace(out) != "" {
 		lines := strings.Split(strings.TrimSpace(out), "\n")
 		if len(lines) > 400 {
 			lines = append(lines[:400], "…（已截断）")
 		}
 		return "\n\n项目结构上下文（git 文件清单）：\n" + strings.Join(lines, "\n")
 	}
-	return "\n\n项目结构上下文：不可用（非 git 项目或分析失败），请基于用户描述与当前架构上下文作答。\n"
+	return "\n\n项目结构上下文：未找到可分析的源码，或无法读取源码。请基于用户描述与当前架构上下文作答。\n"
 }
 
 // aiHttpErrorMessage 提取 OpenAI 兼容服务返回的核心错误，避免把整段 JSON/HTML 当作唯一提示。
@@ -769,7 +757,7 @@ func (s *server) handleAiArch(w http.ResponseWriter, r *http.Request) {
 
 	var text, raw string
 	if useApi {
-		prompt := buildAiArchApiPrompt(req, s.projectDigest(p, strings.TrimSpace(req.Ref)))
+		prompt := buildAiArchApiPrompt(req, s.projectDigest(ctx, p, strings.TrimSpace(req.Ref)))
 		emitter.progress(aiArchProgress{Stage: "context", Status: "done", Label: "项目上下文已就绪"})
 		emitter.progress(aiArchProgress{Stage: "agent", Status: "running", Label: "API 正在生成回答"})
 		var err error

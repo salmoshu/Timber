@@ -79,10 +79,10 @@ v0.7.2 参考 MarkText 完善编辑器设置：正文与代码字体使用可搜
 | --- | --- | --- |
 | 桌面壳 | Electron 33 + electron-vite | 单实例、外链浮层、自动更新 |
 | 前端 | React 18 + Zustand + Monaco + Muya + CodeMirror 5 | 三视图切换与源码导航；Muya 源码内置于 `vendor/marktext-muya`；可纯 Web 预览（`pnpm dev:web`） |
-| 本地服务 | Go（timberd sidecar） | Git 历史提取、仓库静态分析（目录→组件、import→连接）、文档扫描/批注/搜索、WSL/SSH 远端接入 |
+| 本地服务 | Go（timberd sidecar） | Git 历史提取、源码静态分析（目录→组件、import→连接）、文档扫描/批注/搜索、WSL/SSH 远端接入 |
 | 架构渲染 | [Archify](https://github.com/tt-a1i/archify)（vendor 于 `vendor/archify`，MIT） | JSON IR → 自包含交互 HTML；`architecture-delta` 计算两版本架构差异 |
 
-数据流：sidecar 从 Git 提取提交与代码结构 → 主进程调用 archify 渲染/比对 → 渲染层以 iframe 呈现交互架构图。
+普通项目文件夹可直接生成当前架构图、依赖矩阵和静态洞察，无需初始化 Git。Git 项目还可浏览历史、分析指定版本并对比架构变化。
 
 ## 开发
 

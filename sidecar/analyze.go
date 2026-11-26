@@ -3,11 +3,15 @@ package main
 // analyze.go：架构 spec 生成与公共分析 —— analyzeProject 为 spec 与 insights 两端点的
 // 公共分析入口（文件枚举/import 解析/符号/行数/git churn/IPC 配对只跑一遍），buildSpec
 // 从产物组装 archify architecture v1 spec（sublabel 含行数/热度，connections 含 import
-// 与 IPC 两类边），缓存于 <项目>/.timber/arch/<sha>.v2.json。
+// 与 IPC 两类边）。历史分析按 SHA 缓存，当前目录直接从磁盘读取。
 // 另含 arch refs 端点（分支/标签列表，供架构视图 ref 下拉）。
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"os"
 	"path"
@@ -143,78 +147,118 @@ func (s *server) handleArchSpec(w http.ResponseWriter, r *http.Request) {
 	if p == nil {
 		return
 	}
-	if !isGitRepo(p.Path) {
-		writeNotRepo(w)
-		return
-	}
-	ref := r.URL.Query().Get("ref")
+	data, problem, err := archSpecJSON(r.Context(), p, r.URL.Query().Get("ref"))
+	writeArchJSON(w, data, problem, err)
+}
+
+type archTarget struct {
+	fromDisk bool
+	sha      string // 当前目录可以没有提交，Git 项目仍可用 SHA 补充提交热度。
+}
+
+func resolveArchTarget(ctx context.Context, projectPath, ref string) (archTarget, string) {
+	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		ref = "HEAD"
 	}
-	if strings.HasPrefix(ref, "-") { // 防选项注入
-		writeJSON(w, 200, map[string]any{"ok": false, "error": "unknown-ref"})
-		return
+	if strings.HasPrefix(ref, "-") {
+		return archTarget{}, "unknown-ref"
 	}
-	shaOut, err := gitRun(p.Path, 15*time.Second, "rev-parse", "--verify", ref+"^{commit}")
-	if err != nil {
-		if ref == "HEAD" {
-			writeJSON(w, 200, map[string]any{"ok": false, "error": "no-commits"})
-		} else {
-			writeJSON(w, 200, map[string]any{"ok": false, "error": "unknown-ref"})
-		}
-		return
+	target := archTarget{fromDisk: ref == "HEAD"}
+	sha, err := gitRunContext(ctx, projectPath, 15*time.Second, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+	if err == nil {
+		target.sha = strings.TrimSpace(sha)
+		return target, ""
 	}
-	sha := strings.TrimSpace(shaOut)
-
-	// 缓存命中直接回传；文件名带 spec 内容格式版本（v2：sublabel 含行数/热度、
-	// connections 并入 IPC 边）——spec 内容格式变更须 bump vN，旧版本文件不再读取。
-	cacheDir := filepath.Join(p.Path, ".timber", "arch")
-	cacheFile := filepath.Join(cacheDir, sha+".v2.json")
-	if data, err := os.ReadFile(cacheFile); err == nil {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		_, _ = w.Write(data)
-		return
+	if target.fromDisk {
+		return target, "" // 普通目录、无提交的仓库、未安装 Git 都可以分析当前源码。
 	}
-
-	a, err := analyzeProject(p, ref, sha)
-	if err != nil {
-		writeError(w, 500, err.Error())
-		return
+	if !isGitRepo(projectPath) {
+		return archTarget{}, "not-a-repo"
 	}
-	if len(a.files) == 0 {
-		writeJSON(w, 200, map[string]any{"ok": false, "error": "no-source"})
-		return
-	}
-	spec := buildSpec(p, a)
-	data, err := json.Marshal(spec)
-	if err != nil {
-		writeError(w, 500, err.Error())
-		return
-	}
-	// 原子写缓存：tmp + rename
-	if err := os.MkdirAll(cacheDir, 0o755); err == nil {
-		tmp := cacheFile + ".tmp"
-		if err := os.WriteFile(tmp, data, 0o644); err == nil {
-			_ = os.Rename(tmp, cacheFile)
-		}
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_, _ = w.Write(data)
+	return archTarget{}, "unknown-ref"
 }
 
-// collectSourceFiles 枚举源码文件：HEAD 用磁盘扫描，其余 ref 用 git ls-tree + git show。
-func collectSourceFiles(p *Project, ref, sha string) ([]srcFile, error) {
-	if ref == "HEAD" {
-		return scanSourceFiles(p.Path)
+func archSpecJSON(ctx context.Context, p *Project, ref string) ([]byte, string, error) {
+	return loadArchJSON(ctx, p, ref, ".spec.v3.json", buildSpec)
+}
+
+func loadArchJSON[T any](ctx context.Context, p *Project, ref, suffix string, build func(*Project, *analysis) T) ([]byte, string, error) {
+	target, problem := resolveArchTarget(ctx, p.Path, ref)
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	if problem != "" {
+		return nil, problem, nil
+	}
+	var cacheFile string
+	if !target.fromDisk {
+		// 只缓存不可变的 Git 快照。当前目录不能用 HEAD SHA 作为缓存键，否则本地修改不会生效。
+		cacheFile = filepath.Join(p.Path, ".timber", "arch", target.sha+suffix)
+		if data, err := os.ReadFile(cacheFile); err == nil {
+			return data, "", nil
+		}
+	}
+	a, err := analyzeProject(ctx, p, target)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(a.files) == 0 {
+		return nil, "no-source", nil
+	}
+	data, err := json.Marshal(build(p, a))
+	if err != nil {
+		return nil, "", err
+	}
+	if cacheFile != "" {
+		cacheArchJSON(cacheFile, data)
+	}
+	return data, "", nil
+}
+
+func cacheArchJSON(name string, data []byte) {
+	dir := filepath.Dir(name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(dir, ".arch-*.tmp")
+	if err != nil {
+		return
+	}
+	defer os.Remove(tmp.Name())
+	_, writeErr := tmp.Write(data)
+	closeErr := tmp.Close()
+	if writeErr == nil && closeErr == nil {
+		_ = os.Rename(tmp.Name(), name)
+	}
+}
+
+func writeArchJSON(w http.ResponseWriter, data []byte, problem string, err error) {
+	if problem != "" {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": problem})
+	} else if err != nil {
+		writeError(w, 500, err.Error())
+	} else {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_, _ = w.Write(data)
+	}
+}
+
+// collectSourceFiles 枚举当前目录，或读取指定 Git 提交中的文件快照。
+func collectSourceFiles(ctx context.Context, p *Project, target archTarget) ([]srcFile, error) {
+	if target.fromDisk {
+		return scanSourceFiles(ctx, p.Path)
 	}
 	prefix := repoPrefix(p.Path)
-	out, err := gitRun(p.Path, 30*time.Second, "ls-tree", "-r", "--name-only", sha)
+	out, err := gitRunContext(ctx, p.Path, 30*time.Second, "ls-tree", "-r", "--full-tree", "--name-only", "-z", target.sha)
 	if err != nil {
 		return nil, err
 	}
 	files := []srcFile{}
-	for _, ln := range strings.Split(out, "\n") {
-		repoRel := strings.TrimRight(ln, "\r")
+	for _, repoRel := range strings.Split(out, "\x00") {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		rel := strings.TrimPrefix(repoRel, prefix)
 		if prefix != "" && rel == repoRel {
 			continue // 不在项目子树内
@@ -222,7 +266,7 @@ func collectSourceFiles(p *Project, ref, sha string) ([]srcFile, error) {
 		if !sourceExts[strings.ToLower(path.Ext(rel))] {
 			continue
 		}
-		content, err := gitRun(p.Path, 15*time.Second, "show", sha+":"+repoRel)
+		content, err := gitRunContext(ctx, p.Path, 15*time.Second, "show", target.sha+":"+repoRel)
 		if err != nil || len(content) > maxArchFileBytes {
 			continue
 		}
@@ -231,20 +275,30 @@ func collectSourceFiles(p *Project, ref, sha string) ([]srcFile, error) {
 	return files, nil
 }
 
-// scanSourceFiles 磁盘扫描（ref=HEAD）。
-func scanSourceFiles(root string) ([]srcFile, error) {
+// scanSourceFiles 只扫描项目目录内的常规源码文件，不跟随符号链接。
+func scanSourceFiles(ctx context.Context, root string) ([]srcFile, error) {
 	files := []srcFile{}
-	err := filepath.Walk(root, func(abs string, info os.FileInfo, err error) error {
+	err := filepath.WalkDir(root, func(abs string, entry fs.DirEntry, err error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		if err != nil {
+			if abs == root {
+				return err
+			}
 			return nil
 		}
-		if info.IsDir() {
-			if abs != root && archSkipDirs[info.Name()] {
+		if entry.IsDir() {
+			if abs != root && (archSkipDirs[entry.Name()] || skipName(entry.Name())) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if !sourceExts[strings.ToLower(filepath.Ext(info.Name()))] || info.Size() > maxArchFileBytes {
+		if !entry.Type().IsRegular() || !sourceExts[strings.ToLower(filepath.Ext(entry.Name()))] {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil || info.Size() > maxArchFileBytes {
 			return nil
 		}
 		content, err := os.ReadFile(abs)
@@ -281,12 +335,12 @@ type analysis struct {
 }
 
 // analyzeProject 跑一次完整分析。无源码文件不视为错误：返回的 analysis.files 为空。
-func analyzeProject(p *Project, ref, sha string) (*analysis, error) {
-	files, err := collectSourceFiles(p, ref, sha)
+func analyzeProject(ctx context.Context, p *Project, target archTarget) (*analysis, error) {
+	files, err := collectSourceFiles(ctx, p, target)
 	if err != nil {
 		return nil, err
 	}
-	a := &analysis{sha: sha, files: files}
+	a := &analysis{sha: target.sha, files: files}
 	if len(files) == 0 {
 		return a, nil
 	}
@@ -296,16 +350,27 @@ func analyzeProject(p *Project, ref, sha string) (*analysis, error) {
 	}
 	sortCompDirs(a.dirs)
 	a.idOf = make(map[string]string, len(a.dirs))
+	usedIDs := make(map[string]bool, len(a.dirs))
 	for _, d := range a.dirs {
-		a.idOf[d] = kebabID(d)
+		id := kebabID(d)
+		if usedIDs[id] {
+			id += "-" + archDirHash(d)
+		}
+		a.idOf[d] = id
+		usedIDs[id] = true
 	}
 	// 单文件预分析：import / 顶层符号 / 行数（Go 文件走 go/ast）
 	a.infos = make(map[string]*fileInfo, len(files))
 	for _, f := range files {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		a.infos[f.path] = analyzeFile(f)
 	}
 	// git churn：近 300 提交窗口内各文件的触及提交数
-	a.churn = gitChurn(p.Path, sha)
+	if target.sha != "" {
+		a.churn = gitChurn(ctx, p.Path, target.sha)
+	}
 	// IPC 通道扫描（组件 id 级）
 	a.rendCh = map[string]map[string]bool{}
 	a.mainCh = map[string]map[string]bool{}
@@ -320,7 +385,7 @@ func analyzeProject(p *Project, ref, sha string) (*analysis, error) {
 		}
 	}
 	// import 目录级边（import 取自单文件预分析结果）
-	a.counts = importEdges(p, a.groups, a.dirs, files, a.idOf, a.infos)
+	a.counts = importEdges(a.groups, a.dirs, files, a.idOf, a.infos, detectGoModule(ctx, p.Path, target, files))
 	return a, nil
 }
 
@@ -426,7 +491,16 @@ func kebabID(dir string) string {
 			b.WriteByte('-')
 		}
 	}
-	return strings.Trim(b.String(), "-")
+	clean := strings.Trim(b.String(), "-")
+	if clean == "" || clean[0] < 'a' || clean[0] > 'z' || clean == "root" {
+		return "component-" + archDirHash(dir)
+	}
+	return clean
+}
+
+func archDirHash(dir string) string {
+	sum := sha256.Sum256([]byte(dir))
+	return hex.EncodeToString(sum[:5])
 }
 
 // ---- import 提取与解析 ----
@@ -628,9 +702,9 @@ type dirEdge struct{ from, to string }
 
 // importEdges 把 import 解析聚合为目录级边计数；import 取自各文件预分析结果
 // （Go 文件为 go/ast 精确结果，其余语言为正则近似）。
-func importEdges(p *Project, groups map[string][]srcFile, dirs []string, files []srcFile, idOf map[string]string, infos map[string]*fileInfo) map[dirEdge]int {
+func importEdges(groups map[string][]srcFile, dirs []string, files []srcFile, idOf map[string]string, infos map[string]*fileInfo, goModule string) map[dirEdge]int {
 	rsv := newResolver(dirs, files)
-	rsv.goModPath = detectGoModule(p.Path, files)
+	rsv.goModPath = goModule
 	counts := map[dirEdge]int{}
 	for _, f := range files {
 		fileDir := path.Dir(f.path)
@@ -836,15 +910,19 @@ func buildSpec(p *Project, a *analysis) *archSpec {
 	}
 
 	// meta
+	spec.Meta = archMeta{
+		Title:          p.Name + " · 当前目录",
+		QualityProfile: "showcase",
+		Output:         "architecture.html",
+	}
+	if a.sha == "" {
+		return spec
+	}
 	short := a.sha
 	if len(short) > 7 {
 		short = short[:7]
 	}
-	spec.Meta = archMeta{
-		Title:          p.Name + " @ " + short,
-		QualityProfile: "showcase",
-		Output:         "architecture.html",
-	}
+	spec.Meta.Title = p.Name + " @ " + short
 	repo := &archRepo{Revision: a.sha}
 	if out, err := gitRun(p.Path, 10*time.Second, "config", "--get", "remote.origin.url"); err == nil {
 		if url := strings.TrimSpace(out); url != "" {
@@ -862,20 +940,29 @@ func buildSpec(p *Project, a *analysis) *archSpec {
 }
 
 // detectGoModule 读取 go.mod 的 module 路径（用于把 module 内 import 映射回目录）。
-func detectGoModule(root string, files []srcFile) string {
-	var data []byte
+func detectGoModule(ctx context.Context, root string, target archTarget, files []srcFile) string {
+	hasGo := false
 	for _, f := range files {
-		if f.path == "go.mod" {
-			data = f.content
+		if strings.EqualFold(path.Ext(f.path), ".go") {
+			hasGo = true
 			break
 		}
 	}
-	if data == nil {
-		if d, err := os.ReadFile(filepath.Join(root, "go.mod")); err == nil {
-			data = d
-		}
+	if !hasGo {
+		return ""
 	}
-	for _, ln := range strings.Split(string(data), "\n") {
+	var data string
+	if target.fromDisk {
+		moduleFile := filepath.Join(root, "go.mod")
+		if info, err := os.Lstat(moduleFile); err == nil && info.Mode().IsRegular() && info.Size() <= maxArchFileBytes {
+			if raw, err := os.ReadFile(moduleFile); err == nil {
+				data = string(raw)
+			}
+		}
+	} else if raw, err := gitRunContext(ctx, root, 15*time.Second, "show", target.sha+":"+repoPrefix(root)+"go.mod"); err == nil && len(raw) <= maxArchFileBytes {
+		data = raw
+	}
+	for _, ln := range strings.Split(data, "\n") {
 		if rest, ok := strings.CutPrefix(strings.TrimSpace(ln), "module "); ok {
 			return strings.TrimSpace(rest)
 		}

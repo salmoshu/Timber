@@ -47,23 +47,26 @@ export default function ArchMatrix({ refName, refreshSeq }: Props) {
     setLoading(true)
     setError(null)
     void (async () => {
-      const r = await ensureArchSpec(refName)
-      if (stale) return
-      if (!r.ok) {
-        setError(archErrorText(r.error))
-        setSpec(null)
-        setCycles(null)
-        setLoading(false)
-        return
-      }
-      setSpec(r.spec)
       try {
-        const ins = await archInsights(id, refName, apiCallFor(id))
-        if (!stale) setCycles(ins.ok ? ins.cycles : null)
-      } catch {
-        if (!stale) setCycles(null)
+        const r = await ensureArchSpec(refName)
+        if (stale) return
+        if (!r.ok) {
+          setError(archErrorText(r.error, refName))
+          setSpec(null)
+          setCycles(null)
+          return
+        }
+        setSpec(r.spec)
+        const ins = await archInsights(id, refName, apiCallFor(id)).catch(() => null)
+        if (!stale) setCycles(ins?.ok ? ins.cycles : null)
+      } catch (err) {
+        if (!stale) {
+          setError(err instanceof Error ? err.message : String(err))
+          setSpec(null)
+        }
+      } finally {
+        if (!stale) setLoading(false)
       }
-      if (!stale) setLoading(false)
     })()
     return () => {
       stale = true
@@ -106,7 +109,7 @@ export default function ArchMatrix({ refName, refreshSeq }: Props) {
 
   if (loading) return <div className="hv-loading">架构矩阵加载中…</div>
   if (error) return <div className="hv-empty">{error}</div>
-  if (!spec || matrix.comps.length === 0) return <div className="hv-empty">该 ref 未分析出组件</div>
+  if (!spec || matrix.comps.length === 0) return <div className="hv-empty">未分析出组件</div>
 
   return (
     <div className="av-matrix-wrap">

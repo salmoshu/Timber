@@ -15,6 +15,7 @@ interface Props {
 
 export default function ArchInsightsView({ refName, refreshSeq }: Props) {
   const activeProjectId = useStore((s) => s.activeProjectId)
+  const hasHistory = useStore((s) => Boolean(s.gitRefs?.head))
   const [data, setData] = useState<ArchInsightsData | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -27,18 +28,12 @@ export default function ArchInsightsView({ refName, refreshSeq }: Props) {
     let stale = false
     setLoading(true)
     setError(null)
-    setSessionPairs(null)
-    entireCoupling(id, 200, apiCallFor(id))
-      .then((r) => {
-        if (!stale && r.ok) setSessionPairs(r.pairs)
-      })
-      .catch(() => {})
     archInsights(id, refName, apiCallFor(id))
       .then((r) => {
         if (stale) return
         if (r.ok) setData(r)
         else {
-          setError(archErrorText(r.error))
+          setError(archErrorText(r.error, refName))
           setData(null)
         }
       })
@@ -55,6 +50,16 @@ export default function ArchInsightsView({ refName, refreshSeq }: Props) {
       stale = true
     }
   }, [activeProjectId, refName, refreshSeq])
+
+  useEffect(() => {
+    setSessionPairs(null)
+    if (!activeProjectId || !hasHistory) return
+    let stale = false
+    entireCoupling(activeProjectId, 200, apiCallFor(activeProjectId))
+      .then((r) => { if (!stale && r.ok) setSessionPairs(r.pairs) })
+      .catch(() => {})
+    return () => { stale = true }
+  }, [activeProjectId, hasHistory, refreshSeq])
 
   // 组件 id → 展示名（环/边/通道清单里的 id 统一转 label）
   const labelOf = useMemo(() => {
@@ -97,6 +102,7 @@ export default function ArchInsightsView({ refName, refreshSeq }: Props) {
   if (error) return <div className="hv-empty">{error}</div>
   if (!data) return null
 
+  const showHistoryStats = hasHistory && !!data.sha
   const hotspots = [...data.components]
     .filter((c) => c.heat > 0)
     .sort((a, b) => b.heat - a.heat)
@@ -126,10 +132,10 @@ export default function ArchInsightsView({ refName, refreshSeq }: Props) {
             <div className="ai-num">{data.stats.ipcChannels}</div>
             <div className="ai-cap">IPC 通道</div>
           </div>
-          <div className="ai-card">
+          {showHistoryStats && <div className="ai-card">
             <div className="ai-num">{data.stats.hotspots}</div>
             <div className="ai-cap">热点</div>
-          </div>
+          </div>}
         </div>
       </section>
 
@@ -146,7 +152,7 @@ export default function ArchInsightsView({ refName, refreshSeq }: Props) {
       </section>
 
       {/* 热点组件：heat 降序 Top 8，条形图 */}
-      <section className="ai-section">
+      {showHistoryStats && <section className="ai-section">
         <h3 className="ai-title">热点组件</h3>
         {hotspots.length === 0 ? (
           <div className="ai-none">近 300 提交内无源码变更</div>
@@ -161,7 +167,7 @@ export default function ArchInsightsView({ refName, refreshSeq }: Props) {
             </div>
           ))
         )}
-      </section>
+      </section>}
 
       {/* 最强耦合：count 降序 Top 8 */}
       <section className="ai-section">
@@ -183,7 +189,7 @@ export default function ArchInsightsView({ refName, refreshSeq }: Props) {
       </section>
 
       {/* 会话耦合（隐性依赖）：无 Entire 数据时整节不渲染 */}
-      {hiddenCoupling.length > 0 && (
+      {showHistoryStats && hiddenCoupling.length > 0 && (
         <section className="ai-section">
           <h3 className="ai-title">会话耦合（隐性依赖）</h3>
           <div className="ai-note">同一 AI 会话中一起修改的文件对（来自 Entire 记录），已排除静态 import 关系</div>
@@ -222,7 +228,7 @@ export default function ArchInsightsView({ refName, refreshSeq }: Props) {
               <span className="ai-comp-label">{c.label}</span>
               <span className="ai-comp-dir">（{c.dir}）</span>
               <span className="ai-comp-meta">
-                · {c.files} 文件 · {c.lines} 行 · {c.lang} · 热度 {c.heat}
+                · {c.files} 文件 · {c.lines} 行 · {c.lang}{showHistoryStats && ` · 热度 ${c.heat}`}
               </span>
             </summary>
             <div className="ai-comp-body">

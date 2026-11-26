@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { ArchRefs, CommitInfo } from '@shared/types'
-import { archRefs } from '../api'
-import { apiCallFor, useStore, type HistoryMode } from '../store'
+import type { CommitInfo } from '@shared/types'
+import { useStore, type HistoryMode } from '../store'
 import CommitDetail from './CommitDetail'
 import HistorySessions from './HistorySessions'
 import { HistoryActivity, HistoryGraph } from './HistoryVisuals'
@@ -69,19 +68,10 @@ export function HistoryList() {
   const search = useStore((s) => s.commitsQuery)
   const ref = useStore((s) => s.commitsRef)
   const selectedSha = useStore((s) => s.selectedSha)
-  const { loadMoreCommits, loadCommits } = useStore.getState()
+  const refs = useStore((s) => s.gitRefs)
+  const { loadMoreCommits, loadCommits, refreshGitRefs } = useStore.getState()
   const [query, setQuery] = useState(search)
-  const [refs, setRefs] = useState<ArchRefs | null>(null)
   const list = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!projectId) return
-    let disposed = false
-    archRefs(projectId, apiCallFor(projectId)).then((value) => {
-      if (!disposed) setRefs(value)
-    }).catch(() => {})
-    return () => { disposed = true }
-  }, [projectId])
 
   useEffect(() => {
     if (query.trim() === search) return
@@ -103,7 +93,10 @@ export function HistoryList() {
       <div className="history-side-head">
         <strong>提交历史</strong>
         <span aria-live="polite">{loading ? '加载中' : `${total} 条提交`}</span>
-        <button type="button" className="history-icon" aria-label="刷新提交历史" title="刷新提交历史" onClick={() => void loadCommits(query.trim(), ref)}>⟳</button>
+        <button type="button" className="history-icon" aria-label="刷新提交历史" title="刷新提交历史" onClick={() => {
+          void refreshGitRefs()
+          void loadCommits(query.trim(), ref)
+        }}>⟳</button>
       </div>
       <div className="history-filters">
         <div className="history-search">
