@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { createSafeArchitectureSpec, isLegacySingleColumnRepair } from '../src/main/architecture-layout.ts'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const cli = path.join(root, 'vendor/archify/bin/archify.mjs')
@@ -105,4 +106,40 @@ test('an authored viewBox keeps its strict top-boundary validation', (t) => {
   assert.equal(report.ok, false)
   assert.equal(report.diagnostics[0].code, 'layout/boundary-out-of-bounds')
   assert.equal(report.diagnostics[0].evidence.overflow.top, 2)
+})
+
+test('saved one-column repair recovers the authored landscape grid without dropping content', (t) => {
+  const width = 160
+  const components = Array.from({ length: 28 }, (_, i) => ({
+    id: `module_${i}`, type: 'backend', label: `Module ${i + 1}`, sublabel: 'Source-backed subsystem',
+    row: 2 * Math.floor(i / 6), col: 3 * (i % 6), size: [width, 80], pos: [40, 40 + 112 * i],
+  }))
+  const connections = Array.from({ length: 30 }, (_, i) => {
+    const from = i % 28
+    const to = (i + (i < 27 ? 1 : 6)) % 28
+    const x = 88 + width + 20 * i
+    return { from: components[from].id, to: components[to].id, fromSide: 'right', toSide: 'right',
+      via: [[x, components[from].pos[1] + 40], [x, components[to].pos[1] + 40]],
+      ...(i % 3 === 0 ? { label: 'calls' } : {}) }
+  })
+  const source = fixture({
+    meta: { title: 'Saved portrait repair', output: 'architecture.html', quality_profile: 'standard' },
+    components, boundaries: [], connections,
+  })
+  assert.ok(isLegacySingleColumnRepair(source))
+  assert.ok(!isLegacySingleColumnRepair({ ...source, meta: { ...source.meta, quality_profile: 'showcase' } }))
+  const repaired = createSafeArchitectureSpec(source)
+  assert.ok(!isLegacySingleColumnRepair(repaired))
+  assert.equal(new Set(repaired.components.map(({ pos }) => pos[0])).size, 6)
+  assert.equal(new Set(repaired.components.map(({ pos }) => pos[1])).size, 5)
+  assert.deepEqual(repaired.components.map(({ row, col }) => [row, col]), components.map(({ row, col }) => [row / 2, col / 3]))
+  assert.deepEqual(repaired.connections.map(({ from, to, label }) => [from, to, label]), connections.map(({ from, to, label }) => [from, to, label]))
+
+  const before = validate(temporarySpec(t, source).input)
+  const after = validate(temporarySpec(t, repaired).input)
+  assert.equal(before.status, 0, before.stdout)
+  assert.equal(after.status, 0, after.stdout)
+  assert.ok(before.report.viewBox[0] / before.report.viewBox[1] < 0.4)
+  const ratio = after.report.viewBox[0] / after.report.viewBox[1]
+  assert.ok(ratio >= 1.5 && ratio <= 2.2, `Content geometry was not landscape: ${after.report.viewBox}`)
 })

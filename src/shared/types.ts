@@ -347,20 +347,50 @@ export interface ArchSpec {
   diagram_type: string
   meta?: {
     title?: string
+    output?: string
     quality_profile?: string
+    viewBox?: [number, number]
     repository?: { url?: string; revision?: string; provider?: string }
+  }
+  layout?: {
+    mode?: 'grid'
+    origin?: [number, number]
+    cols?: number
+    gapX?: number
+    gapY?: number
+    cellW?: number
+    cellH?: number
   }
   components?: {
     id: string
     type?: string
     label?: string
     sublabel?: string
+    tag?: string
+    row?: number
+    col?: number
     pos?: [number, number]
     size?: [number, number]
     sources?: { path: string }[]
   }[]
-  boundaries?: { kind?: string; label?: string; wraps?: string[] }[]
-  connections?: { id?: string; from: string; to: string; label?: string }[]
+  boundaries?: { kind?: string; label?: string; wraps?: string[]; pad?: number }[]
+  connections?: {
+    id?: string
+    from: string
+    to: string
+    label?: string
+    variant?: 'default' | 'emphasis' | 'security' | 'dashed'
+    route?: string
+    via?: [number, number][]
+    fromSide?: string
+    toSide?: string
+    channelX?: number
+    channelY?: number
+    labelAt?: [number, number]
+    labelDx?: number
+    labelDy?: number
+    labelSegment?: number
+  }[]
 }
 
 /** Named, editable snapshots. The live source diagram is not a saved entry. */
@@ -502,7 +532,7 @@ export interface TimberBridge {
   /** sidecar 自动重启后新 base/token（更新渲染层缓存） */
   onApiInfoChanged(cb: (info: ApiInfo) => void): () => void
   /** archify 渲染架构快照 HTML（自包含字符串，主进程带缓存） */
-  archRender(specJson: string, cacheKey: string): Promise<{ ok: boolean; html?: string; error?: string }>
+  archRender(specJson: string, cacheKey: string): Promise<{ ok: boolean; html?: string; error?: string; spec?: ArchSpec }>
   readArchLibrary(projectKey: string): Promise<ArchitectureLibrary | null>
   writeArchLibrary(projectKey: string, library: ArchitectureLibrary): Promise<void>
   /** archify 架构对比：返回 delta HTML 与回执 */

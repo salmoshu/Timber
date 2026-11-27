@@ -872,6 +872,21 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       check(!fs.existsSync(path.join(ordinaryDir, '.git')), 'Architecture analysis initialized Git in a plain folder')
       checks.push('ordinary folder architecture, refreshed sources, matrix and static insights with no Git history')
 
+      const repairedSavedGraph = await evaluate(`(async () => {
+        const components = Array.from({ length: 28 }, (_, index) => ({ id: 'module_' + index, type: 'backend', label: 'Module ' + index,
+          row: Math.floor(index / 6), col: index % 6, pos: [40, 40 + 112 * index], size: [160, 80] }))
+        const old = { diagram_type: 'architecture', schema_version: 1, meta: { title: 'Saved portrait', quality_profile: 'standard', output: 'architecture.html' },
+          components, connections: [], boundaries: [] }
+        const result = await window.timber.archRender(JSON.stringify(old), 'current:portrait-migration-smoke')
+        const svg = new DOMParser().parseFromString(result.html || '', 'text/html').querySelector('.diagram-container > svg')
+        const [, , width, height] = (svg?.getAttribute('viewBox') || '').split(/\\s+/).map(Number)
+        return { ok: result.ok, error: result.error, ratio: width / height, columns: new Set(result.spec?.components?.map(node => node.pos[0])).size }
+      })()`)
+      check(repairedSavedGraph.ok && repairedSavedGraph.columns === 6 && repairedSavedGraph.ratio >= 1.5 && repairedSavedGraph.ratio <= 2.2,
+        'A valid old single-column save did not reflow through desktop archRender: ' + JSON.stringify(repairedSavedGraph))
+      checks.push('desktop renderer reflows old single-column architecture saves into a real landscape SVG')
+
+
       const chooseProject = (name) => evaluate(`[...document.querySelectorAll('.proj-item button, button.proj-item')].find(button => button.textContent.includes(${JSON.stringify(name)})).click()`)
       const canvas = async () => {
         let result

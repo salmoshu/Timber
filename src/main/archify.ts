@@ -7,12 +7,15 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import type { ArchSpec } from '../shared/types'
+import { createSafeArchitectureSpec, isLegacySingleColumnRepair } from './architecture-layout'
 
 export interface ArchResult {
   ok: boolean
   html?: string
   receipt?: unknown
   error?: string
+  spec?: ArchSpec
 }
 
 // vendor/archify 根目录：dev 取仓库内，打包后取 extraResources 拷贝位置
@@ -52,51 +55,61 @@ export async function renderArchHtml(specJson: string, cacheKey: string): Promis
 
 async function renderArchHtmlIn(specJson: string, cacheKey: string, dir: string): Promise<ArchResult> {
   try {
-    const hash = keyHash(cacheKey, specJson)
-    const outPath = join(dir, `${hash}.html`)
-    if (existsSync(outPath)) {
-      return { ok: true, html: readFileSync(outPath, 'utf-8') }
-    }
-    const specPath = join(dir, `${hash}.spec.json`)
     // vendor 渲染器对带 sources/meta.repository 的 spec 强制 --repo-root 证据校验（要求 git 顶层
     // 目录 + origin 匹配），对本地项目过于苛刻；渲染前剥离证据字段（不影响图形内容）
-    const spec = JSON.parse(specJson) as {
-      meta?: { repository?: unknown; output?: string }
-      components?: Array<{ sources?: unknown }>
-    }
+    const spec = JSON.parse(specJson) as ArchSpec
     if (spec.meta) {
       delete spec.meta.repository
       // 渲染器 schema 要求 meta.output；契约 spec 未含，补默认值（实际输出以 argv[3] 为准）
       spec.meta.output ??= 'architecture.html'
     }
     for (const c of spec.components ?? []) delete c.sources
-    writeAtomic(specPath, JSON.stringify(spec))
 
-    const script = join(vendorBase, 'renderers', 'architecture', 'render-architecture.mjs')
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(process.execPath, [script, specPath, outPath], {
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', ARCHIFY_QUALITY_PROFILE: 'showcase' },
-        windowsHide: true
-      })
-      let stderr = ''
-      child.stderr?.on('data', (d) => {
-        stderr += d.toString()
-      })
-      const timer = setTimeout(() => {
-        child.kill()
-        reject(new Error('archify 渲染超时（60s）'))
-      }, 60_000)
-      child.on('error', (err) => {
-        clearTimeout(timer)
-        reject(err)
-      })
-      child.on('exit', (code) => {
-        clearTimeout(timer)
-        if (code === 0 && existsSync(outPath)) resolve()
-        else reject(new Error(`archify 渲染失败 code=${code}：${stderr.trim()}`))
-      })
-    })
-    return { ok: true, html: readFileSync(outPath, 'utf-8') }
+    const render = async (candidate: ArchSpec, salt: string, profile: 'showcase' | 'standard'): Promise<string> => {
+      const json = JSON.stringify(candidate)
+      const hash = keyHash(cacheKey + salt, json)
+      const outPath = join(dir, `${hash}.html`)
+      if (!existsSync(outPath)) {
+        const specPath = join(dir, `${hash}.spec.json`)
+        writeAtomic(specPath, json)
+        const script = join(vendorBase, 'renderers', 'architecture', 'render-architecture.mjs')
+        await new Promise<void>((resolve, reject) => {
+          const child = spawn(process.execPath, [script, specPath, outPath], {
+            env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', ARCHIFY_QUALITY_PROFILE: profile },
+            windowsHide: true
+          })
+          let stderr = ''
+          child.stderr?.on('data', (data) => { stderr += data.toString() })
+          const timer = setTimeout(() => {
+            child.kill()
+            reject(new Error('archify 渲染超时（60s）'))
+          }, 60_000)
+          child.on('error', (error) => {
+            clearTimeout(timer)
+            reject(error)
+          })
+          child.on('exit', (code) => {
+            clearTimeout(timer)
+            if (code === 0 && existsSync(outPath)) resolve()
+            else reject(new Error(`archify 渲染失败 code=${code}：${stderr.trim()}`))
+          })
+        })
+      }
+      return readFileSync(outPath, 'utf-8')
+    }
+
+    // Older saves contain a validated one-column repair, so waiting for a
+    // validation error would never give them a chance to reflow.
+    if (!isLegacySingleColumnRepair(spec)) {
+      try {
+        return { ok: true, html: await render(spec, '', 'showcase') }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        if (!/Architecture layout validation failed/i.test(message)) throw error
+      }
+    }
+    const fallback = createSafeArchitectureSpec(spec)
+    return { ok: true, html: await render(fallback, '\nlandscape-layout', 'standard'), spec: fallback }
   } catch (err) {
     return { ok: false, error: String(err instanceof Error ? err.message : err) }
   }
