@@ -363,6 +363,20 @@ export interface ArchSpec {
   connections?: { id?: string; from: string; to: string; label?: string }[]
 }
 
+/** Named, editable snapshots. The live source diagram is not a saved entry. */
+export interface SavedArchitecture {
+  id: string
+  name: string
+  spec: ArchSpec | null
+  prompt?: string
+  updatedAt: string
+}
+
+export interface ArchitectureLibrary {
+  activeId: string | null
+  diagrams: SavedArchitecture[]
+}
+
 /** arch/spec 响应：成功为 spec 本体（顶层含 diagram_type），失败为 { ok:false, error } */
 export type ArchResult = { ok: true; spec: ArchSpec } | { ok: false; error: string }
 
@@ -489,6 +503,8 @@ export interface TimberBridge {
   onApiInfoChanged(cb: (info: ApiInfo) => void): () => void
   /** archify 渲染架构快照 HTML（自包含字符串，主进程带缓存） */
   archRender(specJson: string, cacheKey: string): Promise<{ ok: boolean; html?: string; error?: string }>
+  readArchLibrary(projectKey: string): Promise<ArchitectureLibrary | null>
+  writeArchLibrary(projectKey: string, library: ArchitectureLibrary): Promise<void>
   /** archify 架构对比：返回 delta HTML 与回执 */
   archDelta(
     baseJson: string,

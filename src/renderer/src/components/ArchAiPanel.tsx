@@ -275,7 +275,7 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
   projectKey: string
   contextRef: string
   getContext: (optimize?: boolean) => Promise<ArchAiContext>
-  onRendered: (html: string, spec: ArchSpec, prompt: string) => void
+  onRendered: (spec: ArchSpec, prompt: string) => Promise<void>
 }) {
   const ai = useStore((s) => s.settings.ai)
   const prefs = useStore((s) => s.settings.aiAgent)
@@ -467,9 +467,9 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
         fail({ title: '架构渲染失败', detail: rendered.error ?? '渲染器未返回画布。', hint: '请缩小调整范围后重试。' })
         return
       }
-      onRendered(rendered.html, spec, prompt)
+      await onRendered(spec, prompt)
       progress({ stage: 'render', label: '架构校验完成', status: 'done' })
-      finish(run, 'done', { result: action === 'optimize' ? '已按源码重新生成架构' : '已更新当前架构', model: result.model || model })
+      finish(run, 'done', { result: action === 'optimize' ? '已按源码生成并保存架构图' : '已保存架构图的更新', model: result.model || model })
     } catch (error) {
       if (!signal.aborted) {
         fail({ title: '无法完成请求', detail: error instanceof Error ? error.message : String(error), hint: '检查连接后重试。', showSettings: true })

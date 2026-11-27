@@ -4,9 +4,12 @@ import TitleBar from './components/TitleBar'
 import Sidebar from './components/Sidebar'
 import ResourceView from './components/ResourceView'
 import AppDialog from './components/AppDialog'
-import { hasDialog } from './utils/dialogs'
+import { askInput, hasDialog } from './utils/dialogs'
 import HistoryView from './components/HistoryView'
 import ArchitectureView from './components/ArchitectureView'
+import ArchitectureLibraryPane from './components/ArchitectureLibraryPane'
+import { availableDiagramName, updateArchitectureLibrary } from './utils/architecture'
+import { filterKeyForProject } from './utils/settings'
 import Toasts from './components/Toasts'
 import UpdateCard from './components/UpdateCard'
 import SettingsView from './components/SettingsView'
@@ -19,6 +22,30 @@ export default function App() {
   const view = useStore(workspaceView)
   const resourceFocused = useStore((s) => s.resourceFocused && !!s.activeTabId && workspaceView(s) === 'resources' && !s.settingsOpen)
   const [archAiHost, setArchAiHost] = useState<HTMLDivElement | null>(null)
+  const [architecturePresenting, setArchitecturePresenting] = useState(false)
+  const [creatingDiagram, setCreatingDiagram] = useState(false)
+  const project = useStore((s) => s.projects.find((p) => p.id === s.activeProjectId))
+  const architectureKey = project && project.kind !== 'file' ? filterKeyForProject(project) : ''
+  const presentation = architecturePresenting && view === 'architecture' && !settingsOpen
+
+  const newDiagram = async (): Promise<void> => {
+    if (!activeProjectId || !architectureKey || creatingDiagram) return
+    setCreatingDiagram(true)
+    try {
+      const requested = await askInput('可按用途命名。留空时自动编号。', '', '新建架构图')
+      if (requested === null) return
+      const store = useStore.getState()
+      const result = store.activeProjectId === activeProjectId ? await store.ensureArchSpec('HEAD') : null
+      const id = crypto.randomUUID()
+      await updateArchitectureLibrary(architectureKey, (library) => ({ activeId: id, diagrams: [...library.diagrams, {
+        id, name: availableDiagramName(library, requested), spec: result?.ok ? result.spec : null, updatedAt: new Date().toISOString()
+      }] }))
+    } catch (error) {
+      useStore.getState().toast('err', `新建架构图失败：${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      setCreatingDiagram(false)
+    }
+  }
 
   /** 架构 AI 复用右侧栏的宽度偏好与左缘拖拽调宽。 */
   const startArchAiResize = (e: ReactMouseEvent): void => {
@@ -115,14 +142,17 @@ export default function App() {
 
   return (
     <div className="app">
-      <div className="app-surface">
+      <div className={`app-surface${presentation ? ' architecture-presenting' : ''}`}>
         <TitleBar />
         <div className={`app-body${resourceFocused ? ' resource-focused' : ''}`}>
           {settingsOpen ? <SettingsView /> : (
             <>
-              <Sidebar />
+              <Sidebar projectExtra={view === 'architecture' && architectureKey ? <ArchitectureLibraryPane key={architectureKey}
+                projectKey={architectureKey} creating={creatingDiagram} onNew={() => void newDiagram()} /> : null} />
               <main className="reader-wrap">
-                {view === 'history' ? <HistoryView /> : view === 'architecture' ? <ArchitectureView key={activeProjectId} aiPanelHost={archAiHost} /> : <ResourceView />}
+                {view === 'history' ? <HistoryView /> : view === 'architecture' ? <ArchitectureView key={activeProjectId}
+                  aiPanelHost={archAiHost} projectKey={architectureKey} creating={creatingDiagram} onNew={() => void newDiagram()}
+                  onPresentationChange={setArchitecturePresenting} /> : <ResourceView />}
               </main>
               {view === 'resources' && annPanelOpen && <Sidebar section="files" />}
               {view === 'history' && annPanelOpen && <Sidebar key={activeProjectId} section="history" />}

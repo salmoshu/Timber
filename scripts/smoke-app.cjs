@@ -305,7 +305,8 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await evaluate("document.querySelector('[data-section=\"ai\"]').click()")
       await wait(() => evaluate("!!document.querySelector('[aria-label=\"一键优化提示词\"]')"), 'Architecture optimization prompt is missing from AI settings')
       const defaultPrompt = await evaluate("document.querySelector('[aria-label=\"一键优化提示词\"]').value")
-      check(defaultPrompt.includes('完全基于当前项目的源码') && defaultPrompt.includes('不要参考现有 AI 画布'), 'Default optimization prompt does not enforce source-backed generation')
+      check(defaultPrompt.includes('完全基于当前项目的源码') && defaultPrompt.includes('不要参考现有 AI 画布') &&
+        defaultPrompt.includes('跨边界连接') && !defaultPrompt.includes('4～12'), 'Default optimization prompt does not preserve source-backed detail')
       await evaluate(`(() => {
         const input = document.querySelector('[aria-label="一键优化提示词"]')
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '自定义架构提示词')
@@ -859,7 +860,151 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       check(!fs.existsSync(path.join(ordinaryDir, '.git')), 'Architecture analysis initialized Git in a plain folder')
       checks.push('ordinary folder architecture, refreshed sources, matrix and static insights with no Git history')
 
-      await evaluate("[...document.querySelectorAll('.proj-item')].find(button => button.textContent.includes('Project folder')).click()")
+      const chooseProject = (name) => evaluate(`[...document.querySelectorAll('.proj-item button, button.proj-item')].find(button => button.textContent.includes(${JSON.stringify(name)})).click()`)
+      const canvas = async () => {
+        let result
+        await wait(async () => {
+          for (const frame of win.webContents.mainFrame.frames) {
+            if (await frame.executeJavaScript("!!document.getElementById('btn-present')").catch(() => false)) { result = frame; return true }
+          }
+          return false
+        }, 'The architecture presentation control did not load')
+        return result
+      }
+      const waitStage = (active) => wait(() => evaluate(`document.querySelector('.app-surface').classList.contains('architecture-presenting') === ${active}`), 'Presentation stage did not synchronize with the application')
+      const sidebars = () => evaluate(`['.project-sidebar', '.architecture-sidebar'].map(selector => !!document.querySelector(selector)?.getClientRects().length)`)
+      await chooseArchMode('架构图')
+      check(await evaluate("!!document.querySelector('.av-new-diagram:not(:disabled)') && !!document.querySelector('.sb-arch-row[aria-pressed=true]')"), 'First architecture visit did not offer a new diagram or a source diagram')
+      check((await sidebars()).every(Boolean), 'Presentation fixture did not start with both sidebars open')
+      const sourceCanvas = await canvas()
+      await sourceCanvas.executeJavaScript("document.getElementById('btn-present').click()")
+      await waitStage(true)
+      check((await sidebars()).every(visible => !visible) && await evaluate(`(() => {
+        const app = document.querySelector('.app-surface').getBoundingClientRect()
+        const map = document.querySelector('.av-frame').getBoundingClientRect()
+        return ['x', 'y', 'width', 'height'].every(prop => Math.abs(app[prop] - map[prop]) < 1)
+      })()`), 'Architecture presentation did not use the entire application surface')
+      await sourceCanvas.executeJavaScript("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+      await waitStage(false)
+      check((await sidebars()).every(Boolean), 'Both sidebars did not restore after leaving presentation stage')
+
+      const newDiagram = async (name, selector) => {
+        await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`)
+        await wait(() => evaluate("document.querySelector('.app-dialog h2')?.textContent === '新建架构图'"), 'New architecture dialog did not open')
+        await fill('.app-dialog input', name)
+        await evaluate("document.querySelector('.app-dialog button[type=submit]').click()")
+        await wait(() => evaluate(`document.querySelector('.sb-arch-row[aria-pressed=true] span')?.textContent === ${JSON.stringify(name)} && document.querySelector('.av-frame')?.title === ${JSON.stringify(name)}`), 'A named architecture diagram was not saved and rendered: ' + name)
+      }
+      const diagramMenu = async (name, action) => {
+        await evaluate(`[...document.querySelectorAll('.sb-arch-row')].find(button => button.querySelector('span')?.textContent === ${JSON.stringify(name)}).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 200 }))`)
+        await wait(() => evaluate("!!document.querySelector('.ctx-menu')"), 'Diagram context menu did not open')
+        await evaluate(`[...document.querySelectorAll('.ctx-item')].find(button => button.textContent === ${JSON.stringify(action)}).click()`)
+      }
+      await newDiagram('部署拓扑', '.av-new-diagram')
+      await newDiagram('模块依赖', '.sb-arch-new')
+      await evaluate(`(async () => {
+        const original = window.fetch
+        const library = await window.timber.readArchLibrary(${JSON.stringify(ordinaryDir)})
+        const seed = library.diagrams.find(item => item.id === library.activeId).spec
+        window.__restoreNamedFetch = () => { window.fetch = original }
+        window.fetch = (input, init) => {
+          const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url, location.href)
+          if (!url.pathname.endsWith('/ai/arch')) return original(input, init)
+          window.__namedRequest = JSON.parse(init.body)
+          return new Promise(resolve => {
+            window.__resolveNamedRequest = () => resolve(new Response(JSON.stringify({ ok: true, spec: { ...seed, meta: { ...seed.meta, title: 'AI 更新的规格' } } }), {
+              headers: { 'Content-Type': 'application/json' }
+            }))
+          })
+        }
+      })()`)
+      await wait(() => evaluate("!!document.querySelector('.av-ai-optimize:not(:disabled)')"), 'Named optimization did not become available')
+      await evaluate("document.querySelector('.av-ai-optimize').click()")
+      await wait(() => evaluate("window.__namedRequest?.action === 'optimize' && window.__namedRequest.prompt.includes('跨边界连接')"), 'One-click optimization did not send the detailed prompt')
+      const openDiagram = (name) => evaluate(`[...document.querySelectorAll('.sb-arch-row')].find(button => button.querySelector('span')?.textContent === ${JSON.stringify(name)}).click()`)
+      await openDiagram('部署拓扑')
+      await wait(() => evaluate("document.querySelector('.av-frame')?.title === '部署拓扑'"), 'Could not switch diagrams while optimization ran')
+      await evaluate("window.__resolveNamedRequest()")
+      await wait(() => evaluate(`(async () => {
+        const library = await window.timber.readArchLibrary(${JSON.stringify(ordinaryDir)})
+        return library.diagrams.find(item => item.name === '模块依赖').spec.meta.title === 'AI 更新的规格'
+      })()`), 'The optimization result was not saved to the diagram that started it')
+      check(await evaluate(`(async () => {
+        const library = await window.timber.readArchLibrary(${JSON.stringify(ordinaryDir)})
+        return document.querySelector('.av-frame')?.title === '部署拓扑' && library.diagrams.find(item => item.name === '部署拓扑').spec.meta.title !== 'AI 更新的规格'
+      })()`), 'An in-flight optimization replaced the diagram the user switched to')
+      await evaluate("window.__restoreNamedFetch()")
+      await openDiagram('模块依赖')
+      await wait(() => evaluate("document.querySelector('.av-frame')?.title === '模块依赖'"), 'Could not reopen the optimized diagram')
+      checks.push('in-flight optimization updates only its original saved diagram')
+      await diagramMenu('部署拓扑', '重命名…')
+      await fill('.app-dialog input', '部署架构')
+      await evaluate("document.querySelector('.app-dialog button[type=submit]').click()")
+      await wait(() => evaluate("[...document.querySelectorAll('.sb-arch-row span')].some(label => label.textContent === '部署架构') && document.querySelector('.av-frame')?.title === '模块依赖'"), 'Renaming one diagram replaced the other')
+      await diagramMenu('部署架构', '删除…')
+      await evaluate("document.querySelector('.app-dialog button[type=submit]').click()")
+      await wait(() => evaluate("document.querySelector('.sb-arch-count')?.textContent === '1' && document.querySelector('.av-frame')?.title === '模块依赖'"), 'Deleting one diagram deleted or replaced another')
+
+      await evaluate("document.querySelector('.tb-set[title=\"AI 对话侧栏\"]').click()")
+      check((await sidebars()).join(',') === 'true,false', 'Could not start with only one sidebar open')
+      const savedCanvas = await canvas()
+      await savedCanvas.executeJavaScript("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true }))")
+      await waitStage(true)
+      await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+      await waitStage(false)
+      check((await sidebars()).join(',') === 'true,false', 'Leaving presentation changed the previously closed sidebar')
+      checks.push('presentation uses the full app and restores both open and mixed sidebar preferences')
+
+      await chooseProject('Project folder')
+      await wait(() => evaluate("document.querySelector('.tb-view-trigger')?.dataset.view === 'history'"), 'The Git project did not remember its history view')
+      await chooseProject('Ordinary folder')
+      await wait(() => evaluate("document.querySelector('.tb-view-trigger')?.dataset.view === 'architecture' && document.querySelector('.av-frame')?.title === '模块依赖'"), 'The other project did not remember its own architecture view and diagram')
+
+      const knownOffline = Array.from({ length: 9 }, (_, i) => ({ id: `fixture-${i}`, name: `Offline project ${i}`, path: `/code/project-${i}`, docCount: 0 }))
+      const localCount = await evaluate("document.querySelectorAll('.sb-proj-list button.proj-item').length")
+      const previousDefault = `完全基于当前项目的源码、配置和 Git 事实重新生成架构图，不要参考现有 AI 画布的命名、分组、布局或推测。
+
+- 先识别系统入口、核心业务模块、数据模型、外部服务和主要调用链，优先保留主流程。
+- 每个组件和连接都必须有源码或配置证据；没有证据的关系省略，不要编造服务、模块或依赖。
+- 以调用方 → 入口 → 核心业务 → 数据/外部依赖组织结构，控制为 4～12 个组件，文字简短，避免交叉与遮挡。
+- 这是全量再生成，不是局部调整。输出完整 archify spec，不输出解释文字。`
+      await evaluate(`(async () => {
+        const library = await window.timber.readArchLibrary(${JSON.stringify(ordinaryDir)})
+        const legacy = library.diagrams[0]
+        localStorage.setItem(${JSON.stringify(`timber-current-architecture:${projectDir}`)}, JSON.stringify({ ...legacy, spec: { ...legacy.spec, meta: { ...legacy.spec.meta, title: '旧版保存架构' } } }))
+        const settings = JSON.parse(localStorage.getItem('timber-settings'))
+        localStorage.setItem('timber-settings', JSON.stringify({ ...settings, ai: { ...settings.ai, architecturePrompt: ${JSON.stringify(previousDefault)} } }))
+        localStorage.setItem('timber-remotes', ${JSON.stringify(JSON.stringify([{
+          id: 'remote-smoke', name: 'Offline fixture', host: '127.0.0.1', port: 9, token: 'smoke', connected: false,
+          projects: knownOffline, projectPaths: [...knownOffline.map(row => row.path), '/code/registration-pending']
+        }]))})
+      })()`)
+      win.webContents.reload()
+      await wait(() => evaluate("document.querySelector('.tb-view-trigger')?.dataset.view === 'architecture' && document.querySelector('.av-frame')?.title === '模块依赖'").catch(() => false), 'The project view or named diagram was lost on restart')
+      await evaluate("document.querySelector('.tb-set[title=\"设置\"]').click()")
+      await wait(() => evaluate("!!document.querySelector('[data-section=\"ai\"]')"), 'Settings did not open after restart')
+      await evaluate("document.querySelector('[data-section=\"ai\"]').click()")
+      await wait(() => evaluate("!!document.querySelector('[aria-label=\"一键优化提示词\"]')"), 'Optimization prompt setting did not reopen')
+      check(await evaluate("document.querySelector('[aria-label=\"一键优化提示词\"]').value.includes('跨边界连接')"), 'The previously installed default prompt was not migrated')
+      await evaluate("document.querySelector('.st-close').click()")
+      await wait(() => evaluate("!!document.querySelector('.sb-proj-list')"), 'Project sidebar did not reopen after checking the migrated prompt')
+      const projectsLayout = await evaluate(`(() => {
+        const list = document.querySelector('.sb-proj-list')
+        list.scrollTop = list.scrollHeight
+        return { label: document.querySelector('.sb-proj-toggle').textContent.trim(), count: list.childElementCount,
+          height: list.clientHeight, scroll: list.scrollTop, pending: list.lastElementChild?.textContent.includes('registration-pending') }
+      })()`)
+      check(projectsLayout.label === `项目（${localCount + 10}）` && projectsLayout.count === localCount + 10 && projectsLayout.height <= 358 && projectsLayout.scroll > 0 && projectsLayout.pending,
+        'The project list did not count offline projects once and scroll after ten rows: ' + JSON.stringify(projectsLayout))
+      await evaluate("document.querySelector('.sb-proj-list').scrollTop = 0")
+      checks.push('per-project workspace memory across switches and restart, named diagrams, and scrolling offline projects')
+
+      await chooseProject('Project folder')
+      await wait(() => evaluate("document.querySelector('.tb-view-trigger')?.dataset.view === 'history'"), 'The Git project lost its history preference on restart')
+      await chooseView('architecture')
+      await wait(() => evaluate("document.querySelector('.sb-arch-row[aria-pressed=true] span')?.textContent === '旧版保存架构' && document.querySelector('.av-frame')?.title === '旧版保存架构'"), 'Legacy architecture did not migrate into the new library')
+      check(fs.readdirSync(path.join(temp, 'profile/architecture-library')).filter(name => name.endsWith('.json')).length === 2, 'Saved diagrams were not stored separately by project')
+      checks.push('the previous default prompt and saved diagram migrate without losing the original architecture')
       await wait(() => evaluate("[...document.querySelectorAll('.av-mode button')].some(button => button.textContent.trim() === '对比') && !!document.querySelector('.av-toolbar select option[value=smoke-base]')"), 'Returning to Git did not restore architecture comparison or tag selection')
       await chooseView('history')
       await evaluate("[...document.querySelectorAll('.proj-item')].find(button => button.textContent.includes('second.markdown')).click()")

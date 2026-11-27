@@ -72,6 +72,8 @@ const bridge: TimberBridge = {
     return () => ipcRenderer.removeListener('api-info-changed', listener)
   },
   archRender: (specJson, cacheKey) => ipcRenderer.invoke('arch:render', specJson, cacheKey),
+  readArchLibrary: (projectKey) => ipcRenderer.invoke('arch:library:read', projectKey),
+  writeArchLibrary: (projectKey, library) => ipcRenderer.invoke('arch:library:write', projectKey, library),
   archDelta: (baseJson, headJson, cacheKey) =>
     ipcRenderer.invoke('arch:delta', baseJson, headJson, cacheKey)
 }

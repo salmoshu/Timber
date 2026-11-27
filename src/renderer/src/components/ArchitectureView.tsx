@@ -1,14 +1,16 @@
 // 架构视图：快照 / 对比（delta）/ 矩阵（DSM）/ 洞察 四种模式。
 // 快照与对比把 archify 自包含 HTML 经 iframe 呈现（需 Electron 主进程渲染）；
 // 矩阵与洞察为 React 原生渲染，仅走 sidecar HTTP（dev:web 亦可用）。
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import type { ArchSpec, SavedArchitecture } from '@shared/types'
 import { useStore } from '../store'
 import ArchMatrix from './ArchMatrix'
 import ArchInsightsView from './ArchInsights'
 import ArchAiPanel, { type ArchAiContext } from './ArchAiPanel'
-import { readCurrentArchitecture, saveCurrentArchitecture } from '../utils/architecture'
-import { filterKeyForProject, isDarkTheme, THEME_PALETTES, type ThemeId } from '../utils/settings'
+import ArchitectureFrame from './ArchitectureFrame'
+import { availableDiagramName, selectArchitecture, updateArchitectureLibrary, useArchitectureLibrary } from '../utils/architecture'
+import { isDarkTheme, THEME_PALETTES, type ThemeId } from '../utils/settings'
 import { useResolvedTheme } from '../utils/useResolvedTheme'
 
 type Mode = 'snapshot' | 'delta' | 'matrix' | 'insights'
@@ -72,7 +74,13 @@ export function injectArchChrome(html: string): string {
   return i < 0 ? html + style : `${html.slice(0, i)}${style}\n${html.slice(i)}`
 }
 
-export default function ArchitectureView({ aiPanelHost }: { aiPanelHost: HTMLDivElement | null }) {
+export default function ArchitectureView({ aiPanelHost, projectKey, creating, onNew, onPresentationChange }: {
+  aiPanelHost: HTMLDivElement | null
+  projectKey: string
+  creating: boolean
+  onNew(): void
+  onPresentationChange(active: boolean): void
+}) {
   const activeProjectId = useStore((s) => s.activeProjectId)
   const ensureArchSpec = useStore((s) => s.ensureArchSpec)
   const refs = useStore((s) => s.gitRefs)
@@ -92,37 +100,58 @@ export default function ArchitectureView({ aiPanelHost }: { aiPanelHost: HTMLDiv
   const [error, setError] = useState<string | null>(null)
   // 矩阵/洞察的刷新代际：点击 ⟳ 自增，子组件据此重拉
   const [refreshSeq, setRefreshSeq] = useState(0)
-  const project = useStore((s) => s.projects.find((p) => p.id === s.activeProjectId))
-  const projectKey = project ? filterKeyForProject(project) : activeProjectId ?? ''
-  const [current, setCurrent] = useState(() => readCurrentArchitecture(projectKey))
-  const [aiHtml, setAiHtml] = useState<string | null>(null)
-  const displayingCurrent = mode === 'snapshot' && snapRef === 'HEAD' && current !== null
+  const { library, revision, error: libraryError } = useArchitectureLibrary(projectKey)
+  const libraryPending = Boolean(projectKey) && !library && !libraryError
+  const current = library?.diagrams.find((item) => item.id === library.activeId)
+  const displayingCurrent = mode === 'snapshot' && snapRef === 'HEAD' && Boolean(current)
+  const [savedPreview, setSavedPreview] = useState<{ diagram: SavedArchitecture; seq: number; html?: string; error?: string } | null>(null)
+  const [savedRefresh, setSavedRefresh] = useState(0)
+  const [startingFromSource, setStartingFromSource] = useState(false)
+  const preview = savedPreview?.diagram === current && savedPreview?.seq === savedRefresh ? savedPreview : null
+
+  const previousRevision = useRef(revision)
+  useEffect(() => {
+    if (previousRevision.current === revision) return
+    previousRevision.current = revision
+    setMode('snapshot')
+    setSnapRef('HEAD')
+  }, [revision])
+
+  const location = useMemo(() => ({ mode, snapRef, baseRef, headRef, revision }), [mode, snapRef, baseRef, headRef, revision])
+  const latestLocation = useRef(location)
+  useLayoutEffect(() => { latestLocation.current = location }, [location])
 
   const theme = useResolvedTheme()
 
   // iframe srcDoc 前统一套用主题并注入滚动条样式（缓存命中分支同走此路径，切换主题即时生效）
   const themedHtml = useMemo(() => (html ? injectArchChrome(applyArchTheme(html, theme)) : null), [html, theme])
-  const aiThemedHtml = useMemo(
-    () => (aiHtml ? injectArchChrome(applyArchTheme(aiHtml, theme)) : null),
-    [aiHtml, theme]
+  const savedThemedHtml = useMemo(
+    () => (preview?.html ? injectArchChrome(applyArchTheme(preview.html, theme)) : null),
+    [preview?.html, theme]
   )
 
   useEffect(() => {
-    if (!current || !window.timber) return
+    if (!displayingCurrent || !current?.spec) return
+    const bridge = window.timber
+    if (!bridge) {
+      setSavedPreview({ diagram: current, seq: savedRefresh, error: '架构渲染需要 Timber 桌面应用' })
+      return
+    }
+    const spec = { ...current.spec, meta: { ...current.spec.meta, title: current.name } }
     let stale = false
-    window.timber.archRender(JSON.stringify(current.spec), `current:${activeProjectId}`).then((result) => {
+    bridge.archRender(JSON.stringify(spec), `current:${activeProjectId}:${current.id}`).then((result) => {
       if (stale) return
-      if (result.ok && result.html) setAiHtml(result.html)
-      else setError(`当前架构加载失败：${result.error ?? 'unknown'}`)
-    }).catch((err) => { if (!stale) setError(String(err)) })
+      setSavedPreview(result.ok && result.html ? { diagram: current, seq: savedRefresh, html: result.html } :
+        { diagram: current, seq: savedRefresh, error: result.error ?? '渲染器没有返回架构图' })
+    }).catch((error) => { if (!stale) setSavedPreview({ diagram: current, seq: savedRefresh, error: String(error) }) })
     return () => { stale = true }
-  }, [current, activeProjectId])
+  }, [current, displayingCurrent, activeProjectId, savedRefresh])
 
   const getAiContext = async (optimize = false): Promise<ArchAiContext> => {
     const ref = optimize ? 'HEAD' : mode === 'delta' ? headRef : snapRef
     // 无版本引用时，AI 直接依据当前目录，不向它传入一个不存在的 HEAD。
     const aiRef = canCompare ? ref : ''
-    if (!optimize && displayingCurrent && current) return { spec: current.spec, ref: aiRef, mode: 'current' }
+    if (!optimize && displayingCurrent && current?.spec) return { spec: current.spec, ref: aiRef, mode: 'current' }
     const result = await ensureArchSpec(ref, optimize)
     if (!result.ok) return { ref: aiRef, mode, sourceError: archErrorText(result.error, ref) }
     const context: ArchAiContext = { spec: result.spec, ref: aiRef, mode: optimize ? 'current' : mode }
@@ -133,6 +162,40 @@ export default function ArchitectureView({ aiPanelHost }: { aiPanelHost: HTMLDiv
       context.baseRef = baseRef
     }
     return context
+  }
+
+  const saveAiDiagram = async (spec: ArchSpec, prompt: string): Promise<void> => {
+    const target = displayingCurrent && current ? current.id : null
+    const fromId = library?.activeId ?? null
+    await updateArchitectureLibrary(projectKey, (state) => {
+      const updatedAt = new Date().toISOString()
+      if (target) {
+        if (!state.diagrams.some((item) => item.id === target)) throw new Error('本次请求对应的架构图已删除')
+        return { ...state, diagrams: state.diagrams.map((item) => item.id === target ? { ...item, spec, prompt, updatedAt } : item) }
+      }
+      const id = crypto.randomUUID()
+      const name = availableDiagramName(state, spec.meta?.title || 'AI 架构图')
+      // 从源码或历史生成时另存一张图。如果用户已打开别的图，不抢占正在查看的画布。
+      const open = state.activeId === fromId && latestLocation.current === location
+      return { activeId: open ? id : state.activeId, diagrams: [...state.diagrams, { id, name, spec, prompt, updatedAt }] }
+    })
+  }
+
+  const reportSaveError = (error: unknown): void => useStore.getState().toast('err', `架构图保存失败：${error instanceof Error ? error.message : String(error)}`)
+  const fillDraft = async (): Promise<void> => {
+    if (!current || current.spec || startingFromSource) return
+    setStartingFromSource(true)
+    try {
+      const result = await ensureArchSpec('HEAD', true)
+      if (!result.ok) {
+        if (useStore.getState().activeProjectId === activeProjectId) useStore.getState().toast('err', archErrorText(result.error, 'HEAD'))
+        return
+      }
+      await updateArchitectureLibrary(projectKey, (state) => ({ ...state, diagrams: state.diagrams.map((item) =>
+        item.id === current.id && !item.spec ? { ...item, spec: result.spec, updatedAt: new Date().toISOString() } : item
+      ) }))
+    } catch (error) { reportSaveError(error) }
+    finally { setStartingFromSource(false) }
   }
 
   // 历史详情「查看架构对比」跳入：消费 delta 请求参数
@@ -161,7 +224,7 @@ export default function ArchitectureView({ aiPanelHost }: { aiPanelHost: HTMLDiv
       const id = activeProjectId
       if (!id) return
       // 矩阵/洞察由各自子组件加载（React 渲染，无需 Electron）
-      if (mode === 'matrix' || mode === 'insights' || displayingCurrent) return
+      if (mode === 'matrix' || mode === 'insights' || displayingCurrent || (mode === 'snapshot' && libraryPending)) return
       const b = window.timber
       if (!b) {
         setError('架构渲染需要 Electron 环境')
@@ -228,7 +291,7 @@ export default function ArchitectureView({ aiPanelHost }: { aiPanelHost: HTMLDiv
         }
       }
     },
-    [activeProjectId, mode, snapRef, baseRef, headRef, ensureArchSpec, displayingCurrent]
+    [activeProjectId, mode, snapRef, baseRef, headRef, ensureArchSpec, displayingCurrent, libraryPending]
   )
 
   // 参数变化时自动加载（缓存命中即时呈现）
@@ -241,9 +304,9 @@ export default function ArchitectureView({ aiPanelHost }: { aiPanelHost: HTMLDiv
   const refresh = (): void => {
     if (!activeProjectId) return
     void useStore.getState().refreshGitRefs()
-    if (displayingCurrent && current) {
-      setAiHtml(null)
-      setCurrent({ ...current })
+    if (displayingCurrent) {
+      if (current?.spec) setSavedRefresh((n) => n + 1)
+      else void fillDraft()
       return
     }
     const next = new Map(useStore.getState().archSpecCache)
@@ -264,7 +327,7 @@ export default function ArchitectureView({ aiPanelHost }: { aiPanelHost: HTMLDiv
         <div className="av-toolbar">
           <div className="av-mode seg">
             <button className={mode === 'snapshot' ? 'active' : ''} onClick={() => { setMode('snapshot'); setSnapRef('HEAD') }}>
-              当前架构
+              架构图
             </button>
             {canCompare && <button className={mode === 'delta' ? 'active' : ''} onClick={() => setMode('delta')}>
               对比
@@ -313,12 +376,26 @@ export default function ArchitectureView({ aiPanelHost }: { aiPanelHost: HTMLDiv
               </select>
             </label>
           ) : <span className="av-current-label">当前目录</span>}
-          {displayingCurrent && <span className="av-current-label" title={current?.prompt}>AI 已更新</span>}
-          <button className="av-refresh" onClick={refresh} title={displayingCurrent ? '重新渲染当前图' : '重新分析架构'}>⟳</button>
+          {mode === 'snapshot' && <span className="av-diagram-name" title={displayingCurrent ? current?.name : '根据源码即时分析'}>
+            {displayingCurrent ? current?.name : '源码图'}
+          </span>}
+          <div className="av-actions">
+            {displayingCurrent && <button className="av-source" onClick={() => void selectArchitecture(projectKey, null).catch(reportSaveError)}>查看源码图</button>}
+            <button className="av-new-diagram" onClick={onNew} disabled={creating || !library} title={libraryError ?? '新建独立保存的架构图'}>
+              {creating ? '正在新建…' : '＋ 新建架构图'}
+            </button>
+            <button className="av-refresh" onClick={refresh} disabled={startingFromSource || libraryPending} title={displayingCurrent ? '刷新所选架构图' : '重新分析架构'}>⟳</button>
+          </div>
         </div>
         <div className="av-body av-ai-main">
-          {mode === 'matrix' ? <ArchMatrix refName={snapRef} refreshSeq={refreshSeq} /> : mode === 'insights' ? <ArchInsightsView refName={snapRef} refreshSeq={refreshSeq} /> : displayingCurrent ? (
-            aiThemedHtml ? <iframe className="av-frame" sandbox="allow-scripts" srcDoc={aiThemedHtml} title="当前架构图" /> : <div className="hv-loading">{error ?? '当前架构加载中…'}</div>
+          {mode === 'matrix' ? <ArchMatrix refName={snapRef} refreshSeq={refreshSeq} /> : mode === 'insights' ? <ArchInsightsView refName={snapRef} refreshSeq={refreshSeq} /> : displayingCurrent && current ? (
+            !current.spec ? <div className="hv-empty av-empty-draft">
+              <strong>这张架构图还没有内容</strong><span>可以从源码图开始，也可以在右侧让 AI 按源码生成。</span>
+              <button className="av-new-diagram" onClick={() => void fillDraft()} disabled={startingFromSource}>{startingFromSource ? '正在分析…' : '从源码生成'}</button>
+            </div> : savedThemedHtml ? <ArchitectureFrame html={savedThemedHtml} title={current.name} onPresentationChange={onPresentationChange} />
+              : preview?.error ? <div className="hv-empty">架构图渲染失败：{preview.error}</div> : <div className="hv-loading">正在加载架构图…</div>
+          ) : mode === 'snapshot' && libraryPending ? (
+            <div className="hv-loading">正在读取项目架构图…</div>
           ) : (
             <>
               {loading && (
@@ -329,22 +406,14 @@ export default function ArchitectureView({ aiPanelHost }: { aiPanelHost: HTMLDiv
                 </div>
               )}
               {!loading && error && <div className="hv-empty">{error}</div>}
-              {!loading && !error && themedHtml && <iframe className="av-frame" sandbox="allow-scripts" srcDoc={themedHtml} title="架构图" />}
+              {!loading && !error && themedHtml && <ArchitectureFrame html={themedHtml} title="架构图" onPresentationChange={onPresentationChange} />}
             </>
           )}
         </div>
       </div>
       {aiPanelHost && createPortal(
-        <ArchAiPanel projectId={activeProjectId} projectKey={projectKey} contextRef={mode === 'delta' ? `${baseRef} → ${headRef}` : canCompare ? snapRef : '当前目录'}
-          getContext={getAiContext} onRendered={(html, spec, prompt) => {
-          const next = { spec, prompt, updatedAt: new Date().toISOString() }
-          saveCurrentArchitecture(projectKey, next)
-          setCurrent(next)
-          setAiHtml(html)
-          setError(null)
-          setMode('snapshot')
-          setSnapRef('HEAD')
-        }} />,
+        <ArchAiPanel projectId={activeProjectId} projectKey={projectKey} contextRef={displayingCurrent && current ? current.name : mode === 'delta' ? `${baseRef} → ${headRef}` : canCompare ? snapRef : '当前目录'}
+          getContext={getAiContext} onRendered={saveAiDiagram} />,
         aiPanelHost
       )}
     </>

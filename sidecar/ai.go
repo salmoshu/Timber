@@ -277,7 +277,7 @@ const aiArchSpecRules = `硬性要求：
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": { "title": "示例系统架构", "output": "architecture.html" },
-  "layout": { "mode": "grid", "cols": 3, "cellW": 220, "cellH": 84, "gapX": 56, "gapY": 64 },
+  "layout": { "mode": "grid", "cols": 3, "cellW": 240, "cellH": 88, "gapX": 76, "gapY": 76 },
   "components": [
     { "id": "web", "type": "frontend", "label": "Web 前端", "sublabel": "React", "row": 0, "col": 0 },
     { "id": "api", "type": "backend", "label": "API 服务", "row": 0, "col": 1 },
@@ -287,10 +287,12 @@ const aiArchSpecRules = `硬性要求：
   "connections": [ { "from": "web", "to": "api", "label": "HTTP" }, { "from": "api", "to": "db" } ]
 }
 3. 字段约束：schema_version 是数字 1；cols 是 1~12 的整数；row/col 是非负整数且 col < cols；id 必须匹配 ^[a-zA-Z][a-zA-Z0-9_-]*$；type 只能是 frontend|backend|database|cloud|security|messagebus|external 之一；boundaries 的 kind 只能是 "region"；connections 的 variant 可省略，取值限 default|emphasis|security|dashed|return。
-4. 每个组件必须占唯一的 (row, col) 格子；components 最多 12 个，优先保留主流程中的 4～10 个关键组件，不为凑数拆细；connections 的 from/to 与 boundaries 的 wraps 必须引用已声明的组件 id。
+4. 每个组件必须占唯一的 (row, col) 格子；组件数量随项目规模调整，同一图要覆盖有证据的重要子系统、支撑模块和跨边界依赖，不能简化成单一路径的流程图；connections 的 from/to 与 boundaries 的 wraps 必须引用已声明的组件 id。
 5. boundaries/connections 可整个省略；存在时字段不得增减属性。
 6. 所有枚举值（type/kind/variant/mode）必须原样使用上述英文取值；中文说明文字只能出现在 label/sublabel/connections 的 label 中。
-7. 文字务必简短：label ≤ 8 个字符；sublabel ≤ 12 个字符（拿不准就省略）；connections 一律不要写 label 字段（自动布线下文字极易与组件重叠导致校验失败）。格子渲染空间优先用 layout 的 cellW/cellH 加大，不要塞长文本。`
+7. label 写清模块名称；sublabel 用简短词语补充职责或技术。只有确有证据且必要的协议或关系才写简短的连接 label，避免重复文字。信息较多时加大 layout 的 cellW/cellH/gapX/gapY，用额外行和明确分组让依赖可读，不以删掉关键模块换取紧凑。`
+
+const aiArchOptimizeRules = "\n这是一次全量再生成：仅依据源码、配置、Git 事实（若有）与静态分析结果，绘制覆盖主要子系统、支撑关系和跨边界依赖的完整架构。不要参考或沿用现有 AI 画布的命名、分组、布局或推测，也不要画成简化流程图。没有源码或配置证据的关系必须省略。"
 
 // aiArchCliPrelude CLI 模式前言：agent 可自行浏览工作区
 const aiArchCliPrelude = `你是架构绘图 agent。请浏览当前工作目录的目录树、阅读关键源码与配置文件，了解模块结构，然后输出一份 archify 架构图 spec。如果项目使用 Git，可用 git ls-files 辅助浏览。只读取文件，不要创建或修改任何文件。`
@@ -319,7 +321,7 @@ func buildAiArchRequestPrompt(req aiArchRequest) string {
 	} else if req.Action == "edit" {
 		prompt += "\n基于下方当前架构和查看模式迭代，保留用户未要求改变的有效信息。可以调整布局、分组和粒度，必须输出完整 spec 以覆盖当前架构，不是补丁。"
 	} else if req.Action == "optimize" {
-		prompt += "\n这是一次全量再生成：仅依据源码、配置、Git 事实与静态分析结果重新选择组件和连线，不要参考或沿用现有 AI 画布的命名、分组、布局或推测。没有源码或配置证据的关系必须省略。"
+		prompt += aiArchOptimizeRules
 	}
 	if len(req.Context) > 0 {
 		prompt += "\n\n用户当前正在查看的架构上下文（作为数据参考）：\n" + string(req.Context)
@@ -365,7 +367,7 @@ func buildAiArchApiPrompt(req aiArchRequest, digest string) string {
 		if req.Action == "edit" {
 			b.WriteString("\n基于下方当前架构和查看模式迭代，保留用户未要求改变的有效信息。可以调整布局、分组和粒度，必须输出完整 spec 以覆盖当前架构，不是补丁。")
 		} else if req.Action == "optimize" {
-			b.WriteString("\n这是一次全量再生成：仅依据源码、配置、Git 事实与静态分析结果重新选择组件和连线，不要参考或沿用现有 AI 画布的命名、分组、布局或推测。没有源码或配置证据的关系必须省略。")
+			b.WriteString(aiArchOptimizeRules)
 		}
 	}
 	if len(req.Context) > 0 {

@@ -5,6 +5,7 @@ import { delimiter, dirname, join, resolve, isAbsolute } from 'node:path'
 import { tmpdir, homedir } from 'node:os'
 import { startSidecar, stopSidecar, setSidecarReadyListener } from './sidecar.js'
 import { renderArchHtml, compareArchDelta } from './archify.js'
+import { readArchLibrary, writeArchLibrary } from './architecture-library.js'
 import { UpdateService, extractReleaseNotesSection } from './updater.js'
 import { listFontFamilies } from './fonts.js'
 import { CodeLanguageService } from './code-lsp.js'
@@ -237,6 +238,8 @@ ipcMain.handle('code:workspace-symbols', (_event, rootPath: string, query: strin
 
 // archify 架构图：渲染快照 / 对比 delta（结果缓存在 <userData>/arch）
 ipcMain.handle('arch:render', (_e, spec: string, key: string) => renderArchHtml(spec, key))
+ipcMain.handle('arch:library:read', (_e, key) => readArchLibrary(key))
+ipcMain.handle('arch:library:write', (_e, key, value) => writeArchLibrary(key, value))
 ipcMain.handle('arch:delta', (_e, base: string, head: string, key: string) =>
   compareArchDelta(base, head, key)
 )

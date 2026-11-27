@@ -90,6 +90,28 @@ interface ProjectWorkspace {
 
 const WORKSPACES_KEY = 'timber-project-workspaces-v1'
 const ACTIVE_PROJECT_KEY = 'timber-active-project'
+const projectViews = new Map<string, AppView>()
+const projectViewKey = (id: string): string => `timber-workspace-view-v1:${id}`
+
+function readProjectView(id: string): AppView {
+  const remembered = projectViews.get(id)
+  if (remembered) return remembered
+  try {
+    const value = localStorage.getItem(projectViewKey(id))
+    if (value === 'resources' || value === 'architecture' || value === 'history') return value
+  } catch { /* View preferences are optional. */ }
+  return 'resources'
+}
+
+function rememberProjectView(id: string, view: AppView): void {
+  projectViews.set(id, view)
+  try { localStorage.setItem(projectViewKey(id), view) } catch { /* Keep the preference for this session. */ }
+}
+
+function forgetProjectView(id: string): void {
+  projectViews.delete(id)
+  try { localStorage.removeItem(projectViewKey(id)) } catch { /* The project is already removed. */ }
+}
 
 function loadProjectWorkspaces(): Map<string, ProjectWorkspace> {
   const workspaces = new Map<string, ProjectWorkspace>()
@@ -692,6 +714,7 @@ export const useStore = create<State>((set, get) => ({
     const project = s.projects.find((item) => item.id === s.activeProjectId)
     if (v !== 'resources' && (!project || project.kind === 'file')) return
     if (v === 'history' && !s.gitRefs) return
+    if (project) rememberProjectView(project.id, v)
     if (v !== 'resources' && s.view !== v && !s.annPanelOpen) {
       set({ view: v, annPanelOpen: true, annPanelWidth: clamp(s.annPanelWidth, ANN_MIN_W, annDynMax(s.sidebarCollapsed, s.sidebarWidth)) })
     } else {
@@ -835,12 +858,14 @@ export const useStore = create<State>((set, get) => ({
   },
 
   openFile(path) {
-    set({ view: 'resources' })
+    get().setView('resources')
     void get().openTab(path.replace(/\\/g, '/'), { pinned: false })
   },
 
   openArchDelta(base, head) {
     if (!get().gitRefs?.head) return
+    const id = get().activeProjectId
+    if (id) rememberProjectView(id, 'architecture')
     set({ archDeltaRequest: { base, head }, view: 'architecture' })
   },
 
@@ -1058,9 +1083,12 @@ export const useStore = create<State>((set, get) => ({
       try {
         const project = await api<Project>('POST', '/api/projects', { path })
         const localProjects = [...get().localProjects.filter((item) => item.id !== project.id), project]
-        set({ localProjects, projects: mergeProjects(localProjects, get().remotes, get().projects), view: 'resources', settingsOpen: false })
+        set({ localProjects, projects: mergeProjects(localProjects, get().remotes, get().projects), settingsOpen: false })
         await get().selectProject(project.id)
-        if (project.file) await get().openTab(project.file, { pinned: true })
+        if (get().activeProjectId === project.id) {
+          get().setView('resources')
+          if (project.file) await get().openTab(project.file, { pinned: true })
+        }
       } catch (error) {
         get().toast('err', `打开文件失败：${error instanceof Error ? error.message : error}`)
       }
@@ -1132,6 +1160,7 @@ export const useStore = create<State>((set, get) => ({
       )
       saveRemotes(remotes)
       projectWorkspaces.delete(id)
+      forgetProjectView(id)
       persistProjectWorkspacesSoon()
       const activeId = get().activeProjectId
       set({ remotes, projects: get().projects.filter((x) => x.id !== id) })
@@ -1146,6 +1175,7 @@ export const useStore = create<State>((set, get) => ({
     try {
       await api('DELETE', `/api/projects/${id}`)
       projectWorkspaces.delete(id)
+      forgetProjectView(id)
       persistProjectWorkspacesSoon()
       // 本地过滤，省去整表重拉
       const localProjects = get().localProjects.filter((x) => x.id !== id)
@@ -1185,7 +1215,7 @@ export const useStore = create<State>((set, get) => ({
     try { localStorage.setItem(ACTIVE_PROJECT_KEY, id) } catch { /* 忽略不可用存储 */ }
     set({
       activeProjectId: id,
-      view: s.projects.find((project) => project.id === id)?.kind === 'file' ? 'resources' : s.view,
+      view: s.projects.find((project) => project.id === id)?.kind === 'file' ? 'resources' : readProjectView(id),
       gitRefs: null,
       tree: null,
       treeLoading: true,

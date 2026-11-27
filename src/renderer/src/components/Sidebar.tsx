@@ -1,5 +1,5 @@
 import { askConfirm, askInput } from '../utils/dialogs'
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { CODE_EXTS, apiFor, isDocumentTabPath, useStore } from '../store'
 import { DOC_FORMAT_GROUPS } from '@shared/types'
 import type { DocNode, Project, RemoteConfig, SearchResponse } from '@shared/types'
@@ -39,6 +39,8 @@ function joinPath(parent: string, name: string): string {
 }
 
 type TreeTab = 'docs' | 'recent' | 'git'
+
+const remotePathKey = (path: string): string => path.replace(/\\/g, '/').replace(/\/+$/, '')
 
 const EXT_ICONS: Record<string, string> = {
   '.md': 'MD', '.markdown': 'MD', '.mdown': 'MD', '.mkd': 'MD', '.mdx': 'MD',
@@ -381,7 +383,7 @@ function RecentFilesPanel({ projectId, onMenu }: { projectId: string; onMenu(e: 
   )
 }
 
-export default function Sidebar({ section = 'projects' }: { section?: 'projects' | 'files' | 'history' }) {
+export default function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' | 'files' | 'history'; projectExtra?: ReactNode }) {
   const {
     projects,
     activeProjectId,
@@ -431,7 +433,6 @@ export default function Sidebar({ section = 'projects' }: { section?: 'projects'
 
   const [projCollapsed, setProjCollapsed] = useState(false)
   const [showHidden, setShowHidden] = useState(false)
-  const [showAllProjects, setShowAllProjects] = useState(false)
   const [requestedTab, setTab] = useState<TreeTab>('docs')
   const tab = requestedTab === 'git' && !gitRefs ? 'docs' : requestedTab
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
@@ -494,7 +495,7 @@ export default function Sidebar({ section = 'projects' }: { section?: 'projects'
     return () => window.clearTimeout(timer)
   }, [filter, tab, activeProjectId, settings])
 
-  const onReconnect = async (remoteId: string, projectId?: string) => {
+  const onReconnect = async (remoteId: string, projectId?: string, path?: string) => {
     const key = projectId ? `${remoteId}:${projectId}` : remoteId
     setConnecting((s) => new Set(s).add(key))
     try {
@@ -502,6 +503,10 @@ export default function Sidebar({ section = 'projects' }: { section?: 'projects'
       // 从项目占位发起的重连：成功后直接选中该项目（v0.6.0，此前需再点一次才切换）；
       // 失败由 reconnectRemote 内部 toast 报错，不切换
       if (ok && projectId) await selectProject(`${remoteId}:${projectId}`)
+      if (ok && path) {
+        const project = useStore.getState().projects.find((p) => p.remoteId === remoteId && remotePathKey(p.path) === remotePathKey(path))
+        if (project) await selectProject(project.id)
+      }
     } finally {
       setConnecting((s) => {
         const next = new Set(s)
@@ -812,8 +817,6 @@ export default function Sidebar({ section = 'projects' }: { section?: 'projects'
   }
 
   const visibleProjects = projects.filter((p) => showHidden || !hiddenIds.includes(p.id))
-  const displayedProjects = showAllProjects ? visibleProjects : visibleProjects.slice(0, 12)
-  const hiddenCount = projects.filter((p) => hiddenIds.includes(p.id)).length
   const docsOnly = active ? filterDocsForProject(settings, active) : false
   const shownTree = docsOnly ? tree : codeTree
   const shownTreeLoading = docsOnly ? treeLoading : codeTreeLoading
@@ -828,14 +831,26 @@ export default function Sidebar({ section = 'projects' }: { section?: 'projects'
   }
   // 未连接的远程连接：重启后不自动重连，占位显示 + ⟳ 手动重连（zcode 式）；
   // v0.5.6 起分项目管理——连接在线但仅部分项目接入时，其余项目同样显示占位
-  const disconnectedRemotes = remotes
-    .map((r) => {
-      const snaps = r.projects ?? []
-      if (!r.connected) return { remote: r, snaps }
-      if (r.connectedProjectIds === undefined) return { remote: r, snaps: [] as typeof snaps }
-      return { remote: r, snaps: snaps.filter((sp) => !r.connectedProjectIds!.includes(sp.id)) }
+  const remoteRows = useMemo(() => remotes.map((remote) => {
+    const live = new Set(projects.filter((p) => p.remoteId === remote.id).map((p) => remotePathKey(p.path)))
+    const known = new Set(live)
+    const offline = (remote.projects ?? []).filter((project) => {
+      const key = remotePathKey(project.path)
+      if (known.has(key)) return false
+      known.add(key)
+      return true
     })
-    .filter((e) => !e.remote.connected || e.snaps.length > 0)
+    const pending = (remote.projectPaths ?? []).filter((path) => {
+      const key = remotePathKey(path)
+      if (known.has(key)) return false
+      known.add(key)
+      return true
+    })
+    return { remote, offline, pending, count: known.size }
+  }), [projects, remotes])
+  const projectCount = projects.filter((p) => !p.remoteId).length + remoteRows.reduce((sum, row) => sum + row.count, 0)
+  const hiddenCount = [...projects.map((p) => p.id), ...remoteRows.flatMap(({ remote, offline }) => offline.map((p) => `${remote.id}:${p.id}`))]
+    .filter((id) => hiddenIds.includes(id)).length
 
   // 折叠态：不渲染侧栏（折叠/展开统一由标题栏 ☰ 按钮控制）
   if (section === 'projects' && sidebarCollapsed) return null
@@ -847,14 +862,14 @@ export default function Sidebar({ section = 'projects' }: { section?: 'projects'
       aria-label={section === 'projects' ? '项目列表' : section === 'files' ? '项目文件' : '提交历史'}
     >
       <div className="sb-resizer" onMouseDown={startResize} title="拖拽调整宽度" />
-      {section === 'projects' && <div className={`sb-projects ${showAllProjects ? 'show-all' : ''}`}>
+      {section === 'projects' && <div className="sb-projects">
         <button className="proj-import proj-create" onClick={openAddProject}>
           ＋ 新建项目
         </button>
         <div className="sb-head-row">
         <button className="sb-proj-toggle" onClick={() => setProjCollapsed(!projCollapsed)}>
           <Chevron open={!projCollapsed} />
-          项目（{visibleProjects.length}）
+          项目（{projectCount}）
           {hiddenCount > 0 && (
             <span
               className="sb-hidden-count"
@@ -871,7 +886,7 @@ export default function Sidebar({ section = 'projects' }: { section?: 'projects'
         </div>
         {!projCollapsed && (
           <div className="sb-proj-list">
-            {displayedProjects.map((p) => {
+            {visibleProjects.map((p) => {
               const hidden = hiddenIds.includes(p.id)
               return (
                 <button
@@ -886,9 +901,9 @@ export default function Sidebar({ section = 'projects' }: { section?: 'projects'
                 </button>
               )
             })}
-            {disconnectedRemotes.flatMap(({ remote: r, snaps }) => {
+            {remoteRows.flatMap(({ remote: r, offline, pending, count }) => {
               // 无项目快照：保留连接名占位（否则该连接无从重连/移除）
-              if (snaps.length === 0) {
+              if (!count && !r.connected) {
                 return [
                   <div
                     key={r.id}
@@ -910,12 +925,14 @@ export default function Sidebar({ section = 'projects' }: { section?: 'projects'
               }
               // 断开后按原项目名占位（而非连接名）；点击/⟳ 只接入该项目（分项目管理），
               // 右键可移除单个项目；连接在线时接入是本地操作（秒回）
-              return snaps.map((sp) => {
+              return [...offline.flatMap((sp) => {
                 const proj: Project = { ...sp, id: `${r.id}:${sp.id}`, remoteId: r.id, addedAt: '' }
-                return (
+                const hidden = hiddenIds.includes(proj.id)
+                if (hidden && !showHidden) return []
+                return [(
                   <div
                     key={proj.id}
-                    className="proj-item proj-remote-off"
+                    className={`proj-item proj-remote-off${hidden ? ' blocked' : ''}`}
                     onClick={() => void onReconnect(r.id, sp.id)}
                     onContextMenu={(e) => offlineProjectMenu(e, r, proj)}
                     title={`${displayName(proj)}\n${sp.path}\n${r.connected ? '未接入' : '未连接'}${!r.connected && r.lastError ? `（上次失败：${r.lastError}）` : ''}\n（点击接入；右键：接入/移除）`}
@@ -933,18 +950,20 @@ export default function Sidebar({ section = 'projects' }: { section?: 'projects'
                       ⟳
                     </button>
                   </div>
-                )
-              })
+                )]
+              }), ...pending.map((path) => (
+                <div key={`${r.id}:path:${path}`} className="proj-item proj-remote-off" title={`${path}\n${r.name} · 尚未接入`}>
+                  <span className="proj-name">🌐 {path.replace(/\\/g, '/').split('/').filter(Boolean).at(-1) ?? path}</span>
+                  <button className={`proj-reconnect ${connecting.has(r.id) ? 'spin' : ''}`} title="重新连接"
+                    disabled={connecting.has(r.id)} onClick={() => void onReconnect(r.id, undefined, path)}>⟳</button>
+                </div>
+              ))]
             })}
-            {visibleProjects.length > 12 && (
-              <button className="proj-more" onClick={() => setShowAllProjects(!showAllProjects)}>
-                {showAllProjects ? '收起项目' : `更多项目（${visibleProjects.length - 12}）`}
-              </button>
-            )}
           </div>
         )}
       </div>}
 
+      {section === 'projects' && projectExtra}
       {section === 'files' && !active && <div className="sb-empty">选择项目后浏览文件</div>}
       {section === 'files' && active && (
         <>

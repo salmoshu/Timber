@@ -14,12 +14,20 @@ export interface AiSettings {
   architecturePrompt: string
 }
 
-export const DEFAULT_ARCHITECTURE_PROMPT = `完全基于当前项目的源码、配置和 Git 事实重新生成架构图，不要参考现有 AI 画布的命名、分组、布局或推测。
+const LEGACY_ARCHITECTURE_PROMPT = `完全基于当前项目的源码、配置和 Git 事实重新生成架构图，不要参考现有 AI 画布的命名、分组、布局或推测。
 
 - 先识别系统入口、核心业务模块、数据模型、外部服务和主要调用链，优先保留主流程。
 - 每个组件和连接都必须有源码或配置证据；没有证据的关系省略，不要编造服务、模块或依赖。
 - 以调用方 → 入口 → 核心业务 → 数据/外部依赖组织结构，控制为 4～12 个组件，文字简短，避免交叉与遮挡。
 - 这是全量再生成，不是局部调整。输出完整 archify spec，不输出解释文字。`
+
+export const DEFAULT_ARCHITECTURE_PROMPT = `完全基于当前项目的源码、配置和可用的 Git 事实重新生成架构图，不要参考现有 AI 画布的命名、分组、布局或推测。
+
+- 画一张信息充足的系统架构图，不要把它简化成一条主流程。先盘点子系统、入口与接口、业务与公共模块、数据存储、后台任务、消息通道及外部集成，保留项目中实际存在且职责独立的部分。
+- 用边界组织服务、进程、包或部署单元。在分组内保留关键子模块的职责和技术，用有方向的连线展示调用、数据读写、消息或 IPC 等依赖。主路径之外的重要支撑关系、跨边界连接和并行路径也要呈现。
+- 按项目规模决定组件数量，不要为了凑固定数量而省略模块或拆碎实现。只聚合职责相同的内部细节，缩短文字、拉开分组和连线的间距，保持图可读。
+- 每个组件、边界和连接均须有源码、配置或静态分析证据。无法确认的关系不画，不用虚构的服务或协议补全。
+- 这是全量再生成，输出一份完整、可渲染的 archify architecture spec。不输出解释文字。`
 
 export interface AppSettings {
   theme: ThemeId | 'system'
@@ -115,11 +123,12 @@ export function filterDocsForProject(
 function normalizeAi(raw: unknown): AiSettings {
   const a = (raw && typeof raw === 'object' ? raw : {}) as Partial<AiSettings>
   const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+  const prompt = str(a.architecturePrompt).trim()
   return {
     baseUrl: str(a.baseUrl).trim(),
     apiKey: str(a.apiKey).trim(),
     model: str(a.model).trim(),
-    architecturePrompt: str(a.architecturePrompt).trim() || DEFAULT_ARCHITECTURE_PROMPT
+    architecturePrompt: !prompt || prompt === LEGACY_ARCHITECTURE_PROMPT ? DEFAULT_ARCHITECTURE_PROMPT : prompt
   }
 }
 
