@@ -306,7 +306,7 @@ const aiArchSpecRules = `硬性要求：
 6. 所有枚举值（type/kind/variant/mode）必须原样使用上述英文取值；中文说明文字只能出现在 label/sublabel/connections 的 label 中。
 7. label 写清模块名称；sublabel 用简短词语补充职责或技术。只有确有证据且必要的协议或关系才写简短的连接 label，避免重复文字。信息较多时加大 layout 的 cellW/cellH/gapX/gapY，用额外行和明确分组让依赖可读，不以删掉关键模块换取紧凑。`
 
-const aiArchOptimizeRules = "\n这是一次全量再生成：仅依据源码、配置、Git 事实（若有）与静态分析结果，绘制覆盖主要子系统、支撑关系和跨边界依赖的完整架构。不要参考或沿用现有 AI 画布的命名、分组、布局或推测，也不要画成简化流程图。没有源码或配置证据的关系必须省略。"
+const aiArchOptimizeRules = "\n这是一次全量再生成：仅依据源码、配置、Git 事实（若有）与静态分析结果，按用户指定的范围完整呈现主要子系统、关键支撑关系和跨边界依赖。静态分析结果仅作为证据，不要求逐项入图。不要参考或沿用现有 AI 画布的命名、分组、布局或推测，也不要画成简化流程图。没有源码或配置证据的关系必须省略。"
 
 // aiArchCliPrelude CLI 模式前言：agent 可自行浏览工作区
 const aiArchCliPrelude = `你是架构绘图 agent。请浏览当前工作目录的目录树、阅读关键源码与配置文件，了解模块结构，然后输出一份 archify 架构图 spec。如果项目使用 Git，可用 git ls-files 辅助浏览。只读取文件，不要创建或修改任何文件。`

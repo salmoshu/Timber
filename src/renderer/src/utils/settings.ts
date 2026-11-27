@@ -26,13 +26,27 @@ const LEGACY_ARCHITECTURE_PROMPT = `完全基于当前项目的源码、配置�
 - 以调用方 → 入口 → 核心业务 → 数据/外部依赖组织结构，控制为 4～12 个组件，文字简短，避免交叉与遮挡。
 - 这是全量再生成，不是局部调整。输出完整 archify spec，不输出解释文字。`
 
-export const DEFAULT_ARCHITECTURE_PROMPT = `完全基于当前项目的源码、配置和可用的 Git 事实重新生成架构图，不要参考现有 AI 画布的命名、分组、布局或推测。
+const PREVIOUS_ARCHITECTURE_PROMPT = `完全基于当前项目的源码、配置和可用的 Git 事实重新生成架构图，不要参考现有 AI 画布的命名、分组、布局或推测。
 
 - 画一张信息充足的系统架构图，不要把它简化成一条主流程。先盘点子系统、入口与接口、业务与公共模块、数据存储、后台任务、消息通道及外部集成，保留项目中实际存在且职责独立的部分。
 - 用边界组织服务、进程、包或部署单元。在分组内保留关键子模块的职责和技术，用有方向的连线展示调用、数据读写、消息或 IPC 等依赖。主路径之外的重要支撑关系、跨边界连接和并行路径也要呈现。
 - 按项目规模决定组件数量，不要为了凑固定数量而省略模块或拆碎实现。只聚合职责相同的内部细节，缩短文字、拉开分组和连线的间距，保持图可读。
 - 每个组件、边界和连接均须有源码、配置或静态分析证据。无法确认的关系不画，不用虚构的服务或协议补全。
 - 这是全量再生成，输出一份完整、可渲染的 archify architecture spec。不输出解释文字。`
+
+export const DEFAULT_ARCHITECTURE_PROMPT = `基于当前项目的源码和可验证的运行关系，重新生成一张「运行时核心架构图」。读者应能一眼看懂数据从哪里进、在哪里做解算决策、定位结果从哪里出。不要按目录、类名或依赖清单逐项画图。
+
+StarRTK 和定位解算相关的术语仅用于源码证实适用的项目。其他项目按实际业务理解下文的解算决策和定位结果，使用自身的核心决策和输出。
+
+1. 先找出主线。对 StarRTK，优先核实 RTCM 实时输入、RINEX 后处理输入、解码与历元处理、解算模式分派、定位结果选择与输出。入口在左，解算核心居中，结果在右。只有源码证实两路输入汇合时才合并。SPP、RTD 和 RTK 若是可选路径，就画成支路，不要串成固定顺序。
+
+2. 只展开影响定位结果的细节。优先保留观测修正、差分观测、模糊度固定与回退等关键环节，前提是源码证实它们参与当前链路。用短标签标明真实的选择条件。通用矩阵运算、坐标工具、共享数据结构和解析库，默认并入所属模块的副标题，不单独画节点。
+
+3. 不画 CMake、构建脚本、CI、打包发布、单元测试、回归测试、基准测试和文档，也不画与它们相连的边。构建配置可用来核实模块归属，但不属于运行流程。日志、性能监控、离线结果评估默认省略。运行配置若确实决定解算模式或门限，只在对应决策点标注。
+
+4. 让主线最醒目。主链横向贯穿画布，少数关键连线使用 variant: "emphasis"，支路排在相关节点旁边，普通依赖线不加粗。保持有效内容接近 16:9，优先并排放置独立分支，避免重新堆成竖长图。
+
+5. 输出前逐个检查节点。删掉它以后，读者是否会误解数据输入、解算过程、分支选择或结果输出？如果不会，就合并或省略。区分实际调用、数据传递和静态引用，不把 include 或链接关系画成运行流程。只输出完整、可渲染的 Archify architecture spec JSON。`
 
 export interface AppSettings {
   theme: ThemeId | 'system'
@@ -127,17 +141,19 @@ export function filterDocsForProject(
   return s.resourceFilterDocsByProject[filterKeyForProject(p)] === true
 }
 
-/** 兼容未保存深化时限的旧配置。 */
+/** 迁移旧默认提示词和时限，保留用户自己编辑的提示词。 */
 function normalizeAi(raw: unknown): AiSettings {
   const a = (raw && typeof raw === 'object' ? raw : {}) as Partial<AiSettings>
   const str = (v: unknown): string => (typeof v === 'string' ? v : '')
   const prompt = str(a.architecturePrompt).trim()
+  const comparablePrompt = prompt.replace(/\r\n/g, '\n')
+  const retiredDefault = comparablePrompt === LEGACY_ARCHITECTURE_PROMPT || comparablePrompt === PREVIOUS_ARCHITECTURE_PROMPT
   const timeout = a.architectureOptimizeTimeoutMinutes
   return {
     baseUrl: str(a.baseUrl).trim(),
     apiKey: str(a.apiKey).trim(),
     model: str(a.model).trim(),
-    architecturePrompt: !prompt || prompt === LEGACY_ARCHITECTURE_PROMPT ? DEFAULT_ARCHITECTURE_PROMPT : prompt,
+    architecturePrompt: !prompt || retiredDefault ? DEFAULT_ARCHITECTURE_PROMPT : prompt,
     architectureOptimizeTimeoutMinutes: typeof timeout === 'number' && Number.isInteger(timeout) && timeout >= 1 &&
       timeout <= MAX_ARCHITECTURE_OPTIMIZE_TIMEOUT_MINUTES ? timeout : DEFAULT_ARCHITECTURE_OPTIMIZE_TIMEOUT_MINUTES
   }
