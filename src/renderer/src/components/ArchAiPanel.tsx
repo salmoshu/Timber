@@ -437,6 +437,7 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
       change((value) => updateTurn(value, run, (current) => ({ ...current, ref: context.ref })), false)
       const result = await archAiGenerate(projectId, prompt, signal, apiCallFor(projectId), {
         action, agent: backend, options: archRuntimeOptionsForAgent(options, backend), context,
+        optimizeTimeoutMinutes: action === 'optimize' ? ai.architectureOptimizeTimeoutMinutes : undefined,
         ai: backend === 'api' && hasApi ? { ...ai, model } : undefined, history, onProgress: progress
       })
       if (signal.aborted) return

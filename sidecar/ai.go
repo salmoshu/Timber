@@ -23,6 +23,7 @@ import (
 
 // aiArchTimeout 单次生成上限；读文件/调接口再成图，给足 10 分钟
 const aiArchTimeout = 10 * time.Minute
+const aiArchDefaultOptimizeTimeout = 30 * time.Minute
 
 // aiConfig 渲染端设置页下发的 OpenAI 兼容接口配置
 type aiConfig struct {
@@ -48,16 +49,29 @@ type aiConversationExchange struct {
 }
 
 type aiArchRequest struct {
-	Prompt   string                   `json:"prompt"`
-	Ref      string                   `json:"ref,omitempty"`
-	Action   string                   `json:"action,omitempty"`
-	Agent    string                   `json:"agent,omitempty"`
-	Options  aiCliOptions             `json:"options,omitempty"`
-	Context  json.RawMessage          `json:"context,omitempty"`
-	AI       aiConfig                 `json:"ai,omitempty"`
-	Stream   bool                     `json:"stream,omitempty"`
-	Markdown bool                     `json:"markdown,omitempty"`
-	History  []aiConversationExchange `json:"history,omitempty"`
+	Prompt                 string                   `json:"prompt"`
+	Ref                    string                   `json:"ref,omitempty"`
+	Action                 string                   `json:"action,omitempty"`
+	Agent                  string                   `json:"agent,omitempty"`
+	Options                aiCliOptions             `json:"options,omitempty"`
+	Context                json.RawMessage          `json:"context,omitempty"`
+	AI                     aiConfig                 `json:"ai,omitempty"`
+	Stream                 bool                     `json:"stream,omitempty"`
+	Markdown               bool                     `json:"markdown,omitempty"`
+	History                []aiConversationExchange `json:"history,omitempty"`
+	OptimizeTimeoutMinutes int64                    `json:"optimizeTimeoutMinutes,omitempty"`
+}
+
+func (r aiArchRequest) generationTimeout() (time.Duration, string) {
+	if r.Action != "optimize" {
+		return aiArchTimeout, fmt.Sprintf("AI 生成超时（%d 分钟）", aiArchTimeout/time.Minute)
+	}
+	timeout := aiArchDefaultOptimizeTimeout
+	const maxMinutes = int64((1<<63 - 1) / time.Minute)
+	if r.OptimizeTimeoutMinutes >= 1 && r.OptimizeTimeoutMinutes <= maxMinutes {
+		timeout = time.Duration(r.OptimizeTimeoutMinutes) * time.Minute
+	}
+	return timeout, fmt.Sprintf("AI 深化超过 %d 分钟，源码图可继续查看", timeout/time.Minute)
 }
 
 // aiArchResponse 统一 200 返回（错误在 error 字段分层：no-cli/exec/timeout/parse/api），前端按类提示
@@ -745,7 +759,8 @@ func (s *server) handleAiArch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), aiArchTimeout)
+	timeout, timeoutMessage := req.generationTimeout()
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
 	// 回执公共字段：backend（cli|api）+ 对应标识
@@ -766,7 +781,7 @@ func (s *server) handleAiArch(w http.ResponseWriter, r *http.Request) {
 		text, err = runAiHttp(ctx, req.AI, prompt)
 		raw = text
 		if ctx.Err() == context.DeadlineExceeded {
-			base.Ok, base.Error, base.Message = false, "timeout", "AI 接口超时（180 秒），可简化描述后重试"
+			base.Ok, base.Error, base.Message = false, "timeout", timeoutMessage
 			emitter.result(base)
 			return
 		}
@@ -797,7 +812,7 @@ func (s *server) handleAiArch(w http.ResponseWriter, r *http.Request) {
 			raw, err = runAiArchCli(ctx, cli, p.Path, prompt, retryOptions, onProgress)
 		}
 		if ctx.Err() == context.DeadlineExceeded {
-			base.Ok, base.Error, base.Message, base.Output = false, "timeout", "AI 生成超时（10 分钟），可简化描述后重试", tailStr(raw, 500)
+			base.Ok, base.Error, base.Message, base.Output = false, "timeout", timeoutMessage, tailStr(raw, 500)
 			emitter.result(base)
 			return
 		}

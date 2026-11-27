@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { aiCliLogin, aiTest } from '../api'
 import { useStore } from '../store'
 import { AGENT_LABELS, CLI_AGENTS, DEFAULT_AGENT_OPTIONS, type ArchAgentKind, type ArchAgentPreferences, type CliAgent } from '../utils/archAgentOptions'
-import { DEFAULT_ARCHITECTURE_PROMPT } from '../utils/settings'
+import { DEFAULT_ARCHITECTURE_OPTIMIZE_TIMEOUT_MINUTES, DEFAULT_ARCHITECTURE_PROMPT, MAX_ARCHITECTURE_OPTIMIZE_TIMEOUT_MINUTES } from '../utils/settings'
 import { connectionLabel, useAgentConnections } from '../utils/useAgentConnections'
 import AgentOptionFields from './AgentOptionFields'
 import { IconCopy } from './icons'
@@ -25,10 +25,20 @@ export default function AgentSettings() {
   const [showKey, setShowKey] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null)
+  const [timeoutDraft, setTimeoutDraft] = useState<string | null>(null)
   const legacy = !!(ai.baseUrl || ai.apiKey || ai.model)
   const apiReady = !!(ai.baseUrl && ai.apiKey && ai.model)
   const update = (patch: Partial<ArchAgentPreferences>) => setSetting('aiAgent', { ...useStore.getState().settings.aiAgent, ...patch })
   const sendKey = window.timber?.platform === 'darwin' ? '⌘ + Enter' : 'Ctrl + Enter'
+
+  const commitTimeout = (input: HTMLInputElement): void => {
+    const current = useStore.getState().settings.ai
+    const minutes = input.valueAsNumber
+    if (input.validity.valid && Number.isInteger(minutes) && minutes !== current.architectureOptimizeTimeoutMinutes) {
+      setSetting('ai', { ...current, architectureOptimizeTimeoutMinutes: minutes })
+    }
+    setTimeoutDraft(null)
+  }
 
   useEffect(() => {
     window.addEventListener('focus', refresh)
@@ -148,6 +158,22 @@ export default function AgentSettings() {
               <option value="enter">Enter</option><option value="mod-enter">{sendKey}</option>
             </select>
           </label>
+        </div>
+      </section>
+
+      <section className="ai-settings-section">
+        <div className="st-row">
+          <label className="st-label" htmlFor="architecture-optimize-timeout">AI 深化超时（分钟）</label>
+          <input id="architecture-optimize-timeout" className="st-input" style={{ width: '7rem' }}
+            type="number" min={1} max={MAX_ARCHITECTURE_OPTIMIZE_TIMEOUT_MINUTES} step={1}
+            aria-describedby="architecture-optimize-timeout-hint"
+            value={timeoutDraft ?? ai.architectureOptimizeTimeoutMinutes} onChange={(event) => setTimeoutDraft(event.target.value)}
+            onBlur={(event) => commitTimeout(event.currentTarget)} onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.blur() }
+            }} />
+          <div className="st-hint" id="architecture-optimize-timeout-hint">
+            一键优化的 AI 阶段时限，源码图就绪后开始计时。默认 {DEFAULT_ARCHITECTURE_OPTIMIZE_TIMEOUT_MINUTES} 分钟。
+          </div>
         </div>
       </section>
 

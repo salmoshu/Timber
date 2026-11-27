@@ -304,6 +304,18 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await screenshot('settings-nord.png')
       await evaluate("document.querySelector('[data-section=\"ai\"]').click()")
       await wait(() => evaluate("!!document.querySelector('[aria-label=\"一键优化提示词\"]')"), 'Architecture optimization prompt is missing from AI settings')
+      const timeoutField = '#architecture-optimize-timeout'
+      check(await evaluate(`document.querySelector('${timeoutField}')?.valueAsNumber === 30`), 'Architecture deepening did not default to 30 minutes')
+      const setTimeoutMinutes = async (value) => {
+        await evaluate(`document.querySelector('${timeoutField}').focus()`)
+        await fill(timeoutField, value)
+        await evaluate(`document.querySelector('${timeoutField}').blur()`)
+      }
+      await setTimeoutMinutes('47')
+      check(await evaluate("JSON.parse(localStorage.getItem('timber-settings')).ai.architectureOptimizeTimeoutMinutes === 47"), 'Custom timeout did not persist')
+      await setTimeoutMinutes('0')
+      check(await evaluate(`document.querySelector('${timeoutField}').valueAsNumber === 47`), 'Invalid timeout replaced the saved value')
+      checks.push('30-minute architecture deepening default, editable minutes and invalid-value handling')
       const defaultPrompt = await evaluate("document.querySelector('[aria-label=\"一键优化提示词\"]').value")
       check(defaultPrompt.includes('完全基于当前项目的源码') && defaultPrompt.includes('不要参考现有 AI 画布') &&
         defaultPrompt.includes('跨边界连接') && !defaultPrompt.includes('4～12'), 'Default optimization prompt does not preserve source-backed detail')
@@ -921,6 +933,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await wait(() => evaluate("!!document.querySelector('.av-ai-optimize:not(:disabled)')"), 'Named optimization did not become available')
       await evaluate("document.querySelector('.av-ai-optimize').click()")
       await wait(() => evaluate("window.__namedRequest?.action === 'optimize' && window.__namedRequest.prompt.includes('跨边界连接')"), 'One-click optimization did not send the detailed prompt')
+      check(await evaluate("window.__namedRequest.optimizeTimeoutMinutes === 47"), 'Optimization did not use the configured timeout after reload')
       const openDiagram = (name) => evaluate(`[...document.querySelectorAll('.sb-arch-row')].find(button => button.querySelector('span')?.textContent === ${JSON.stringify(name)}).click()`)
       await openDiagram('部署拓扑')
       await wait(() => evaluate("document.querySelector('.av-frame')?.title === '部署拓扑'"), 'Could not switch diagrams while optimization ran')

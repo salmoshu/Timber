@@ -12,7 +12,12 @@ export interface AiSettings {
   apiKey: string
   model: string
   architecturePrompt: string
+  architectureOptimizeTimeoutMinutes: number
 }
+
+export const DEFAULT_ARCHITECTURE_OPTIMIZE_TIMEOUT_MINUTES = 30
+// Match the largest whole-minute value representable by Go's time.Duration (int64 nanoseconds).
+export const MAX_ARCHITECTURE_OPTIMIZE_TIMEOUT_MINUTES = Math.floor(2 ** 63 / 60_000_000_000)
 
 const LEGACY_ARCHITECTURE_PROMPT = `完全基于当前项目的源码、配置和 Git 事实重新生成架构图，不要参考现有 AI 画布的命名、分组、布局或推测。
 
@@ -82,7 +87,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoSaveDelayMs: 2000,
   docFormats: ['md', 'html', 'txt'],
   resourceFilterDocsByProject: {},
-  ai: { baseUrl: '', apiKey: '', model: '', architecturePrompt: DEFAULT_ARCHITECTURE_PROMPT },
+  ai: {
+    baseUrl: '', apiKey: '', model: '', architecturePrompt: DEFAULT_ARCHITECTURE_PROMPT,
+    architectureOptimizeTimeoutMinutes: DEFAULT_ARCHITECTURE_OPTIMIZE_TIMEOUT_MINUTES
+  },
   aiAgent: DEFAULT_AGENT_PREFERENCES
 }
 
@@ -119,16 +127,19 @@ export function filterDocsForProject(
   return s.resourceFilterDocsByProject[filterKeyForProject(p)] === true
 }
 
-/** 清洗 AI 配置：字段须为字符串（旧版本无该字段时回默认空配置） */
+/** 兼容未保存深化时限的旧配置。 */
 function normalizeAi(raw: unknown): AiSettings {
   const a = (raw && typeof raw === 'object' ? raw : {}) as Partial<AiSettings>
   const str = (v: unknown): string => (typeof v === 'string' ? v : '')
   const prompt = str(a.architecturePrompt).trim()
+  const timeout = a.architectureOptimizeTimeoutMinutes
   return {
     baseUrl: str(a.baseUrl).trim(),
     apiKey: str(a.apiKey).trim(),
     model: str(a.model).trim(),
-    architecturePrompt: !prompt || prompt === LEGACY_ARCHITECTURE_PROMPT ? DEFAULT_ARCHITECTURE_PROMPT : prompt
+    architecturePrompt: !prompt || prompt === LEGACY_ARCHITECTURE_PROMPT ? DEFAULT_ARCHITECTURE_PROMPT : prompt,
+    architectureOptimizeTimeoutMinutes: typeof timeout === 'number' && Number.isInteger(timeout) && timeout >= 1 &&
+      timeout <= MAX_ARCHITECTURE_OPTIMIZE_TIMEOUT_MINUTES ? timeout : DEFAULT_ARCHITECTURE_OPTIMIZE_TIMEOUT_MINUTES
   }
 }
 
