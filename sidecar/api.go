@@ -15,15 +15,17 @@ import (
 const maxDocBytes = 8 << 20 // 8MB
 
 type server struct {
-	token    string
-	registry *registry
-	anns     *annotationStore
-	assets   string
-	remotes  *remoteRegistry
+	token     string
+	registry  *registry
+	anns      *annotationStore
+	assets    string
+	remotes   *remoteRegistry
+	knowledge *knowledgeStore
 }
 
 func (s *server) routes(mux *http.ServeMux) {
 	s.anns = newAnnotationStore()
+	s.registerKnowledge(mux)
 
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true, "version": version})

@@ -6,7 +6,8 @@ import { IconChevronDown, IconClose, IconMaximize, IconMinimize, IconPanelLeft, 
 const VIEWS: { key: AppView; label: string; description: string }[] = [
   { key: 'resources', label: '资源', description: '文件、代码与文档' },
   { key: 'architecture', label: '架构', description: '项目结构与依赖' },
-  { key: 'history', label: '历史', description: '提交、分支与 AI 会话' }
+  { key: 'history', label: '历史', description: '提交、分支与 AI 会话' },
+  { key: 'knowledge', label: '知识库', description: '跨项目 Git 快照、检索与问答' }
 ]
 
 export default function TitleBar() {
@@ -139,7 +140,7 @@ export default function TitleBar() {
                   aria-checked={item.key === view}
                   data-view={item.key}
                   tabIndex={-1}
-                  disabled={item.key !== 'resources' && !folderProject}
+                  disabled={(item.key === 'architecture' || item.key === 'history') && !folderProject}
                   onClick={() => {
                     setViewMenuOpen(false)
                     viewTrigger.current?.focus()
@@ -157,6 +158,7 @@ export default function TitleBar() {
         </nav>
       </div>
       <div className="tb-btns">
+        {view !== 'knowledge' && <>
         <button
           className={`tb-set ${sidebarCollapsed || resourceFocused ? '' : 'on'}`}
           onClick={() => {
@@ -178,6 +180,7 @@ export default function TitleBar() {
         >
           <IconPanelRight />
         </button>
+        </>}
         <button
           className={`tb-set ${settingsOpen ? 'on' : ''}`}
           onClick={() => (settingsOpen ? closeSettings() : openSettings())}

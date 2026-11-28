@@ -282,7 +282,7 @@ function startResourceWatcher(): void {
 }
 
 /** 应用主视图：提交历史 / 架构图 / 资源（文档与代码合并，v0.5.9） */
-export type AppView = 'history' | 'architecture' | 'resources'
+export type AppView = 'history' | 'architecture' | 'resources' | 'knowledge'
 export type HistoryMode = 'commits' | 'graph' | 'activity' | 'sessions'
 
 /** 提交「架构影响」懒算结果（提交与其首个 parent 的 spec delta 摘要） */
@@ -710,6 +710,10 @@ export const useStore = create<State>((set, get) => ({
   },
 
   setView(v) {
+    if (v === 'knowledge') {
+      set({ view: v, resourceFocused: false })
+      return
+    }
     const s = get()
     const project = s.projects.find((item) => item.id === s.activeProjectId)
     if (v !== 'resources' && (!project || project.kind === 'file')) return

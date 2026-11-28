@@ -484,7 +484,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
 
       await evaluate("[...document.querySelectorAll('.proj-item')].find(button => button.textContent.includes('Project folder')).click()")
       await openViewMenu()
-      await wait(() => evaluate("document.querySelectorAll('.tb-view-menu button:not(:disabled)').length === 3"), 'Git folder did not enable architecture/history')
+      await wait(() => evaluate("['resources','architecture','history','knowledge'].every(view => !!document.querySelector('.tb-view-menu [data-view=' + view + ']:not(:disabled)'))"), 'Git folder did not enable all workspaces')
       await wait(() => evaluate("!!document.querySelector('.tree-doc .doc-icon')"), 'Project file tree did not finish loading')
       check(await evaluate(`(() => {
         const icon = document.querySelector('.tree-doc .doc-icon')?.getBoundingClientRect()

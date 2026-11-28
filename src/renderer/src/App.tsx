@@ -13,6 +13,7 @@ import { filterKeyForProject } from './utils/settings'
 import Toasts from './components/Toasts'
 import UpdateCard from './components/UpdateCard'
 import SettingsView from './components/SettingsView'
+import KnowledgeView from './components/KnowledgeView'
 import ExternalPage from './components/ExternalPage'
 import AddProjectDialog from './components/AddProjectDialog'
 import Logo from './components/Logo'
@@ -145,7 +146,7 @@ export default function App() {
       <div className={`app-surface${presentation ? ' architecture-presenting' : ''}`}>
         <TitleBar />
         <div className={`app-body${resourceFocused ? ' resource-focused' : ''}`}>
-          {settingsOpen ? <SettingsView /> : (
+          {settingsOpen ? <SettingsView /> : view === 'knowledge' ? null : (
             <>
               <Sidebar projectExtra={view === 'architecture' && architectureKey ? <ArchitectureLibraryPane key={architectureKey}
                 projectKey={architectureKey} creating={creatingDiagram} onNew={() => void newDiagram()} /> : null} />
@@ -164,6 +165,7 @@ export default function App() {
               )}
             </>
           )}
+          {view === 'knowledge' && <KnowledgeView hidden={settingsOpen} />}
         </div>
         <AddProjectDialog />
         {extPageUrl && <ExternalPage url={extPageUrl} onClose={closeExtPage} />}

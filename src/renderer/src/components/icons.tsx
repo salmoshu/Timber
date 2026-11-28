@@ -118,11 +118,12 @@ export function IconChevronDown({ size = 13 }: { size?: number }) {
   )
 }
 
-export function WorkspaceIcon({ view, size = 15 }: { view: 'resources' | 'architecture' | 'history'; size?: number }) {
+export function WorkspaceIcon({ view, size = 15 }: { view: 'resources' | 'architecture' | 'history' | 'knowledge'; size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
     {view === 'resources' && <path d="M8 3h7l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h2Zm7 0v5h4M9 12h6m-6 4h6" />}
     {view === 'architecture' && <><rect x="9" y="3" width="6" height="6" rx="1" /><rect x="3" y="15" width="6" height="6" rx="1" /><rect x="15" y="15" width="6" height="6" rx="1" /><path d="M12 9v3M6 15v-3h12v3" /></>}
     {view === 'history' && <path d="M3 5v5h5m-5.3 0a9 9 0 1 1 .6 7M12 7v5l3 2" />}
+    {view === 'knowledge' && <><path d="M12 6C9 4 5 4 2.5 5.5v13c3-1.5 6.5-1.5 9.5.5 3-2 6.5-2 9.5-.5v-13C19 4 15 4 12 6Zm0 0v13" /><path d="M6 9.5c1-.2 2.1-.1 3.2.4m5.6 0c1.1-.5 2.2-.6 3.2-.4" /></>}
   </svg>
 }
 
