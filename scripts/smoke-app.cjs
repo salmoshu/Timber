@@ -48,14 +48,18 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     fs.copyFileSync(path.join(root, 'build/icon.png'), path.join(projectDir, 'large.png'))
     fs.writeFileSync(path.join(projectDir, 'index.ts'), 'export const answer = 42\n')
     for (const name of extraDocs) fs.writeFileSync(path.join(projectDir, name), `# ${name}\n`)
-    fs.writeFileSync(path.join(projectDir, longDoc), [
+    // Many short lines and task items, like a yearly journal. The old 32K
+    // character threshold missed this even though it builds hundreds of blocks.
+    const longChecklist = [
       '# Long document', 'Read the [shared reference][example] below.',
       ...Array.from({ length: 12 }, (_, section) => [
         `## Section ${section + 1}`,
-        ...Array.from({ length: 110 }, (_, i) => `Paragraph ${i + 1}. **Bold text** and ` + '`code`' + ' in a longer document to exercise incremental rendering.')
+        ...Array.from({ length: 58 }, (_, i) => i % 3 === 0 ? `- 记录 ${i + 1}` : `- [ ] 复核 ${i + 1}`)
       ]).flat(),
       '## Continuation sentinel', '[example]: https://example.com/timber'
-    ].join('\n\n'))
+    ].join('\n\n')
+    if (longChecklist.length >= 32 * 1024) throw new Error('Compact checklist fixture must stay below the old character threshold')
+    fs.writeFileSync(path.join(projectDir, longDoc), longChecklist)
     const gitCommand = (args, input) => {
       const result = spawnSync('git', args, { cwd: projectDir, encoding: 'utf8', input, stdio: 'pipe' })
       if (result.status !== 0) throw new Error('Git fixture setup failed: ' + result.stderr)
@@ -608,10 +612,19 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       })()`)
       await wait(() => evaluate("window.__longRead?.switched && document.querySelector('.prose')?.textContent.includes('second-open')"), 'The reader could not switch away while a long document was still mounting')
       const observed = await evaluate("window.__longRead")
-      check(observed.firstBatch && observed.workerMessages === 1, 'Long Markdown did not use a real parser worker and a locked first batch: ' + JSON.stringify(observed))
+      check(observed.firstBatch && observed.workerMessages === 1, 'The compact checklist did not use a real parser worker and a locked first batch: ' + JSON.stringify(observed))
       const selectTab = name => evaluate(`[...document.querySelectorAll('.doc-tab')].find(tab => tab.querySelector('.tab-name').textContent === ${JSON.stringify(name)}).click()`)
+      await evaluate(`(() => {
+        const observer = new MutationObserver(() => {
+          if (document.querySelector('.doc-tab.active .tab-name')?.textContent !== "${longDoc}") return
+          window.__longRead.selectedBeforeBody = !!document.querySelector('.reader-body .reader-preparing') && !document.querySelector('.reader-body .markdown-editor')
+          observer.disconnect()
+        })
+        observer.observe(document.querySelector('.reader-wrap'), { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] })
+      })()`)
       await selectTab(longDoc)
       await wait(() => evaluate("document.querySelector('.markdown-editor[aria-busy=false] [data-editor=muya]')?.textContent.includes('Continuation sentinel')"), 'Remaining Markdown did not finish after returning to the long tab')
+      check(await evaluate("window.__longRead.selectedBeforeBody"), 'The cached long tab did not activate before mounting its document')
       check(await evaluate(`!!document.querySelector('.prose a[href="https://example.com/timber"]') && window.__longRead.workerMessages === 1`), 'Long Markdown lost a late reference or reparsed unchanged content on return')
       await evaluate("window.__restoreLongWorker()")
 
@@ -642,7 +655,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       check(await evaluate(`(() => {
         const cm = document.querySelector('.virtual-source .CodeMirror').CodeMirror
         const { from, to } = cm.getViewport()
-        return cm.lineCount() > 2000 && to - from < 180 && cm.getScrollInfo().height > cm.getScrollInfo().clientHeight
+        return cm.lineCount() > 1300 && to - from < 180 && cm.getScrollInfo().height > cm.getScrollInfo().clientHeight
       })()`), 'Long source rendered beyond the visible region instead of virtualizing lines')
       await wait(() => evaluate("document.querySelectorAll('.focus-outline-item').length === 14"), 'The source outline did not finish loading')
       await fill('.focus-outline-filter input', 'Continuation sentinel')
@@ -670,7 +683,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await evaluate("document.querySelector('.resource-focus-button').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))")
       await wait(() => evaluate("!document.querySelector('.resource-focused, .focus-outline') && document.querySelector('.resource-focus-button').getAttribute('aria-pressed') === 'false'"), 'Escape did not restore the resource layout')
       check(await evaluate(`Math.abs(document.querySelector('.reader-wrap').getBoundingClientRect().width - ${beforeFocus}) < 2`), 'Leaving focus mode changed sidebar layout preferences')
-      checks.push('true worker parse, cancellable progressive render, reference integrity and deep scroll restoration')
+      checks.push('compact long checklist selects its tab before mounting, with worker parsing, cancellable progressive rendering and deep scroll restoration')
       checks.push('virtual source scroll and outline navigation, paged outline and tab-menu PDF export')
       checks.push('focus fills workspace with header, persistent outline, filter, jump, collapse and Escape restores sidebars')
 

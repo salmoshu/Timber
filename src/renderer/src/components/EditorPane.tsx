@@ -15,7 +15,7 @@ import { useWritingPreferences } from '../utils/writingPreferences'
 import { clipboardImageFiles, saveMarkdownImages } from '../utils/markdownImages'
 import { applyCodeMirrorCommand, applyCodeMirrorEdit, createSourceRuntime } from '../utils/sourceEditorRuntime'
 import { getMarkdownEditor, registerMarkdownEditor } from '../utils/markdownEditorRuntime'
-import { LONG_MARKDOWN_LENGTH } from '../utils/parseLongMarkdown'
+import { isLongDocument } from '../utils/parseLongMarkdown'
 
 interface SourceSession {
   value: string
@@ -43,7 +43,7 @@ export default function EditorPane() {
     const editorSettings = useStore.getState().settings
     const key = JSON.stringify([projectId, tabId, docPath])
     const saved = savedSessions.get(key)
-    const large = initialValue.length >= LONG_MARKDOWN_LENGTH
+    const large = isLongDocument(initialValue)
     host.classList.toggle('virtual-source', large)
     const cm = CodeMirror(host, {
       value: saved?.value ?? initialValue,

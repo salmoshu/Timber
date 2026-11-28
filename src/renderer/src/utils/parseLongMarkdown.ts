@@ -14,7 +14,17 @@ export const MARKDOWN_PARSE_OPTIONS = {
 }
 
 export type MarkdownParseOptions = typeof MARKDOWN_PARSE_OPTIONS
-export const LONG_MARKDOWN_LENGTH = 32 * 1024
+
+// A compact checklist can create as many editor blocks as much longer prose.
+export function isLongDocument(text: string): boolean {
+  if (text.length >= 32 * 1024) return true
+  let offset = -1
+  for (let line = 1; line < 400; line++) {
+    offset = text.indexOf('\n', offset + 1)
+    if (offset === -1) return false
+  }
+  return true
+}
 
 // Keep only the two most recently parsed long documents. No live DOM or plugin listeners are retained.
 const recent: { markdown: string; state: TState[] }[] = []

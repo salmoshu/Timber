@@ -1,5 +1,5 @@
 import AnnotationPanel, { DocumentOutline } from './AnnotationPanel'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
 import MarkdownView, { selectionAnchor } from './MarkdownView'
 import EditorPane from './EditorPane'
@@ -20,6 +20,28 @@ const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'ico']
 /** 模块级滚动记忆（tabId → scrollTop）：切视图（文档/代码/架构/历史）会卸载 Reader，
  *  store 的 tab.scrollTop 只在切标签/项目时保存，覆盖不到卸载场景；这里持续记录、重挂载恢复 */
 const scrollMem = new Map<string, number>()
+
+/** This mounts inside the keyed reader body, so every new tab gets a paint before editor setup. */
+function AfterTabPaint({ children }: { children: ReactNode }) {
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    let task = 0
+    const show = (): void => {
+      clearTimeout(fallback)
+      cancelAnimationFrame(frame)
+      setReady(true)
+    }
+    // A task after rAF lets the browser paint the active tab first. Minimized windows may pause rAF.
+    const frame = requestAnimationFrame(() => { task = window.setTimeout(show, 0) })
+    const fallback = window.setTimeout(show, 100)
+    return () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(task)
+      clearTimeout(fallback)
+    }
+  }, [])
+  return ready ? children : <div className="re-hint reader-preparing" role="status">正在准备正文…</div>
+}
 
 /** 在 .prose 内查找关键词首个出现处，滚动并短暂高亮 */
 function locateKeyword(keyword: string): boolean {
@@ -237,7 +259,7 @@ export default function Reader() {
         <TabsBar />
         <div className="reader-empty">
           {docLoading ? (
-            <div className="re-hint">读取中…</div>
+            <div className="re-hint" role="status">读取中…</div>
           ) : docError && activeTabId ? (
             <div className="re-error">
               <div className="re-error-icon">⚠</div>
@@ -323,6 +345,7 @@ export default function Reader() {
         ref={proseWrapRef}
         key={`${activeProjectId}/${activeTabId}/${activeDoc.path}`}
       >
+        <AfterTabPaint>
         {paged && isMd ? (
           pagedEdit ? (
             // 对照编辑（v0.6.11）：左侧所见即所得编辑，右侧 A4 分页实时重排
@@ -391,7 +414,7 @@ export default function Reader() {
         ) : (
           <pre className="txt-view">{activeDoc.content}</pre>
         )}
-
+        </AfterTabPaint>
       </div>
       <div
         className={`document-margin ${marginExpanded ? 'expanded' : ''} ${annotationsOpen ? '' : 'hidden'}`}

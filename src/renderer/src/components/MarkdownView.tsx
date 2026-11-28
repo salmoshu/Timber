@@ -16,7 +16,7 @@ import { saveMarkdownImages, saveMarkdownImageSource } from '../utils/markdownIm
 import { createMuyaRuntime, executeMuyaCommand, insertMarkdownInMuya } from '../utils/muyaRuntime'
 import { getMarkdownEditor, registerMarkdownEditor } from '../utils/markdownEditorRuntime'
 import { useWritingPreferences } from '../utils/writingPreferences'
-import { LONG_MARKDOWN_LENGTH, MARKDOWN_PARSE_OPTIONS, parseLongMarkdown } from '../utils/parseLongMarkdown'
+import { isLongDocument, MARKDOWN_PARSE_OPTIONS, parseLongMarkdown } from '../utils/parseLongMarkdown'
 
 interface Props {
   annotations: Annotation[]
@@ -340,7 +340,8 @@ function MarkdownView({ annotations, onSelectAnn }: Props) {
     setCodeViewer(null)
     const saved = savedStates.get(key)
     const before = useStore.getState()
-    const shouldBatch = (draft: string): boolean => draft.length >= LONG_MARKDOWN_LENGTH && (!saved || saved.draft === draft)
+    // When returning from source mode with edits, keep its single undo boundary.
+    const shouldBatch = (draft: string): boolean => isLongDocument(draft) && (!saved || saved.draft === draft)
     setProgressive(shouldBatch(before.draft))
     host.setAttribute('aria-busy', 'true')
     void rawBaseFor(projectId).then(async (rawBase) => {

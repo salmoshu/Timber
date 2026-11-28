@@ -456,6 +456,7 @@ input, textarea { user-select: text; }
 }
 .re-title { font-size: 17px; font-weight: 600; color: var(--ink2); }
 .re-hint { font-size: 13px; max-width: 420px; text-align: center; line-height: 1.9; }
+.reader-preparing { margin: 48px auto; color: var(--ink3); }
 /* 打开失败的错误卡片：标签栏保留，正文给出关闭出口 */
 .re-error {
   display: flex; flex-direction: column; align-items: center; gap: 8px;
