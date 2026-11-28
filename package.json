@@ -19,6 +19,7 @@
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit",
     "test:architecture": "node --experimental-strip-types --test scripts/test-architecture.mjs",
+    "test:architecture:ui": "node scripts/smoke-architecture-switch.cjs",
     "test:agent-options": "node --experimental-strip-types --test scripts/test-agent-options.mjs",
     "test:code": "node scripts/build-code-tools.mjs && node scripts/test-code-intelligence.mjs && node scripts/test-code-navigation.mjs",
     "test:code:ui": "node scripts/smoke-code.cjs",

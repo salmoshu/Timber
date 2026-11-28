@@ -891,11 +891,14 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       const canvas = async () => {
         let result
         await wait(async () => {
+          const frameName = await evaluate("[...document.querySelectorAll('.av-frame')].find(frame => frame.getClientRects().length)?.name")
+          if (!frameName) return false
           for (const frame of win.webContents.mainFrame.frames) {
+            if (frame.name !== frameName) continue
             if (await frame.executeJavaScript("!!document.getElementById('btn-present')").catch(() => false)) { result = frame; return true }
           }
           return false
-        }, 'The architecture presentation control did not load')
+        }, 'The visible architecture presentation control did not load')
         return result
       }
       const waitStage = (active) => wait(() => evaluate(`document.querySelector('.app-surface').classList.contains('architecture-presenting') === ${active}`), 'Presentation stage did not synchronize with the application')

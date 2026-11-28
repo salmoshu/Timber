@@ -321,6 +321,24 @@ export default function ArchitectureView({ aiPanelHost, projectKey, creating, on
 
   if (!activeProjectId) return <div className="hv-empty">请先在左侧选择项目</div>
 
+  const waitingForLibrary = mode === 'snapshot' && libraryPending
+  const emptyDraft = displayingCurrent && current && !current.spec
+  const canvasError = displayingCurrent
+    ? preview?.error && `架构图渲染失败：${preview.error}`
+    : !waitingForLibrary && !loading ? error : null
+  const canvasHtml = displayingCurrent
+    ? savedThemedHtml : waitingForLibrary || loading ? null : themedHtml
+  const canvasTitle = displayingCurrent && current ? current.name : '架构图'
+  const progress = !displayingCurrent && !waitingForLibrary && loading
+    ? ARCH_LOAD_STAGES[Math.max(0, loadStage - 1)] : null
+  const canvasPlaceholder = progress ? (
+    <div className="hv-loading av-load-progress" role="progressbar" aria-label="架构初始化进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent}>
+      <div className="av-load-progress-label">{progress.label}</div>
+      <div className="av-load-progress-track"><span style={{ width: `${progress.percent}%` }} /></div>
+      <div className="av-load-progress-meta">第 {loadStage} / 3 阶段 · {progress.percent}%</div>
+    </div>
+  ) : <div className="hv-loading">{waitingForLibrary ? '正在读取项目架构图…' : '正在加载架构图…'}</div>
+
   return (
     <>
       <div className="arch-view">
@@ -388,26 +406,14 @@ export default function ArchitectureView({ aiPanelHost, projectKey, creating, on
           </div>
         </div>
         <div className="av-body av-ai-main">
-          {mode === 'matrix' ? <ArchMatrix refName={snapRef} refreshSeq={refreshSeq} /> : mode === 'insights' ? <ArchInsightsView refName={snapRef} refreshSeq={refreshSeq} /> : displayingCurrent && current ? (
-            !current.spec ? <div className="hv-empty av-empty-draft">
+          {mode === 'matrix' ? <ArchMatrix refName={snapRef} refreshSeq={refreshSeq} /> : mode === 'insights' ? <ArchInsightsView refName={snapRef} refreshSeq={refreshSeq} /> : emptyDraft ? (
+            <div className="hv-empty av-empty-draft">
               <strong>这张架构图还没有内容</strong><span>可以从源码图开始，也可以在右侧让 AI 按源码生成。</span>
               <button className="av-new-diagram" onClick={() => void fillDraft()} disabled={startingFromSource}>{startingFromSource ? '正在分析…' : '从源码生成'}</button>
-            </div> : savedThemedHtml ? <ArchitectureFrame html={savedThemedHtml} title={current.name} onPresentationChange={onPresentationChange} />
-              : preview?.error ? <div className="hv-empty">架构图渲染失败：{preview.error}</div> : <div className="hv-loading">正在加载架构图…</div>
-          ) : mode === 'snapshot' && libraryPending ? (
-            <div className="hv-loading">正在读取项目架构图…</div>
+            </div>
           ) : (
-            <>
-              {loading && (
-                <div className="hv-loading av-load-progress" role="progressbar" aria-label="架构初始化进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={ARCH_LOAD_STAGES[Math.max(0, loadStage - 1)].percent}>
-                  <div className="av-load-progress-label">{ARCH_LOAD_STAGES[Math.max(0, loadStage - 1)].label}</div>
-                  <div className="av-load-progress-track"><span style={{ width: `${ARCH_LOAD_STAGES[Math.max(0, loadStage - 1)].percent}%` }} /></div>
-                  <div className="av-load-progress-meta">第 {loadStage} / 3 阶段 · {ARCH_LOAD_STAGES[Math.max(0, loadStage - 1)].percent}%</div>
-                </div>
-              )}
-              {!loading && error && <div className="hv-empty">{error}</div>}
-              {!loading && !error && themedHtml && <ArchitectureFrame html={themedHtml} title="架构图" onPresentationChange={onPresentationChange} />}
-            </>
+            canvasError ? <div className="hv-empty">{canvasError}</div> : <ArchitectureFrame html={canvasHtml} title={canvasTitle}
+              name={`architecture:${activeProjectId}`} placeholder={canvasPlaceholder} onPresentationChange={onPresentationChange} />
           )}
         </div>
       </div>
