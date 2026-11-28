@@ -21,6 +21,7 @@ import Logo from './components/Logo'
 export default function App() {
   const { init, ready, fatalError, annPanelOpen, annPanelWidth, extPageUrl, closeExtPage, settingsOpen, activeProjectId } = useStore()
   const view = useStore(workspaceView)
+  const [knowledgeVisited, setKnowledgeVisited] = useState(false)
   const resourceFocused = useStore((s) => s.resourceFocused && !!s.activeTabId && workspaceView(s) === 'resources' && !s.settingsOpen)
   const [archAiHost, setArchAiHost] = useState<HTMLDivElement | null>(null)
   const [architecturePresenting, setArchitecturePresenting] = useState(false)
@@ -67,6 +68,10 @@ export default function App() {
   useEffect(() => {
     void init()
   }, [init])
+
+  useEffect(() => {
+    if (view === 'knowledge') setKnowledgeVisited(true)
+  }, [view])
 
   useEffect(() => {
     const bridge = window.timber
@@ -165,7 +170,8 @@ export default function App() {
               )}
             </>
           )}
-          {view === 'knowledge' && <KnowledgeView hidden={settingsOpen} />}
+          {/* Keep the workbench alive so leaving it doesn't abort an index, search or answer. */}
+          {(knowledgeVisited || view === 'knowledge') && <KnowledgeView hidden={settingsOpen || view !== 'knowledge'} />}
         </div>
         <AddProjectDialog />
         {extPageUrl && <ExternalPage url={extPageUrl} onClose={closeExtPage} />}

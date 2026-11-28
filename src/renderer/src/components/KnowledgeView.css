@@ -130,7 +130,9 @@
 .kb-search textarea { resize: vertical; min-height: 75px; max-height: 35vh; }
 .kb-search-footer { margin: 10px 0 6px; }
 .kb-search-footer label, .kb-note { font-size: 12px; color: var(--ink2); }
+.kb-option { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .kb-search-footer select { width: auto; padding: 5px 7px; font-size: 12px; }
+.kb-writing-note { display: block; margin-top: 3px; }
 .kb-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 11px; margin-top: 10px; border: 1px solid var(--line); background: var(--paper); border-radius: var(--radius-input); overflow-wrap: anywhere; }
 .kb-status progress { flex: 1; min-width: 75px; height: 7px; accent-color: var(--accent); }
 .kb-status ul { margin: 5px 0 0; padding-left: 19px; }
@@ -138,7 +140,8 @@
 .kb-results { display: grid; gap: 10px; margin-top: 22px; }
 .kb-result-title span { color: var(--ink2); font-size: 12px; }
 .kb-answer { padding: 14px 16px 1px; user-select: text; overflow-wrap: anywhere; }
-.kb-answer header { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; }
+.kb-answer header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 9px; }
+.kb-writing-skill-tag { color: var(--accent); background: var(--accent-soft); }
 .kb-answer pre, .kb-hit pre { overflow: auto; background: var(--bg); padding: 10px; border-radius: 8px; }
 .kb-answer table { display: block; overflow: auto; border-collapse: collapse; }
 .kb-answer td, .kb-answer th { border: 1px solid var(--line); padding: 4px 8px; }

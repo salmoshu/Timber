@@ -5,14 +5,15 @@ import { useStore } from '../store'
 import { AGENT_LABELS, type ArchAgentKind } from '../utils/archAgentOptions'
 import { askConfirm } from '../utils/dialogs'
 import {
-  askKnowledge, deleteKnowledgeBase, knowledgeError, knowledgeRefLabel, listKnowledgeBases, saveKnowledgeBase,
-  searchKnowledge, type KnowledgeAnswer, type KnowledgeBase, type KnowledgeEvidence
+  askKnowledge, deleteKnowledgeBase, KNOWLEDGE_SKILL_LABELS, knowledgeError, knowledgeRefLabel, listKnowledgeBases, saveKnowledgeBase,
+  searchKnowledge, type KnowledgeAnswer, type KnowledgeBase, type KnowledgeEvidence, type KnowledgeWritingSkill
 } from '../utils/knowledge'
 import { IconSearch, WorkspaceIcon } from './icons'
 import KnowledgeSourceDialog from './KnowledgeSourceDialog'
 import './KnowledgeView.css'
 
 const lastBaseKey = 'timber-knowledge-selection-v1'
+const writingSkillKey = 'timber-knowledge-writing-skill-v1'
 const formatCount = new Intl.NumberFormat('zh-CN')
 const updatedLabel = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 
@@ -45,6 +46,12 @@ export default function KnowledgeView({ hidden = false }: { hidden?: boolean }) 
   const [checkedProjects, setCheckedProjects] = useState<string[]>([])
   const [query, setQuery] = useState('')
   const [agentOverride, setAgentOverride] = useState<ArchAgentKind>()
+  const [writingSkill, setWritingSkill] = useState<KnowledgeWritingSkill>(() => {
+    try {
+      const saved = localStorage.getItem(writingSkillKey) ?? ''
+      return Object.hasOwn(KNOWLEDGE_SKILL_LABELS, saved) ? saved as KnowledgeWritingSkill : ''
+    } catch { return '' }
+  })
   const [result, setResult] = useState<RunResult>()
   const [source, setSource] = useState<KnowledgeEvidence>()
   const [progress, setProgress] = useState<{ label: string; done?: number; total?: number }>()
@@ -84,6 +91,10 @@ export default function KnowledgeView({ hidden = false }: { hidden?: boolean }) 
     if (!baseId) return
     try { localStorage.setItem(lastBaseKey, baseId) } catch { /* Session selection remains available. */ }
   }, [baseId])
+
+  useEffect(() => {
+    try { localStorage.setItem(writingSkillKey, writingSkill) } catch { /* Keep the skill for this session. */ }
+  }, [writingSkill])
 
   useEffect(() => () => operation.current?.abort(), [])
 
@@ -167,7 +178,7 @@ export default function KnowledgeView({ hidden = false }: { hidden?: boolean }) 
       if (!withAI || !found.evidence.length) return
       setProgress({ label: '正在根据检索证据生成回答…' })
       try {
-        const answer = await askKnowledge(question, agent, found.evidence, signal)
+        const answer = await askKnowledge(question, agent, writingSkill, found.evidence, signal)
         if (!signal.aborted) setResult({ ...current, answer })
       } catch (reason) {
         if (!signal.aborted) setResult({ ...current, aiError: knowledgeError(reason) })
@@ -266,11 +277,20 @@ export default function KnowledgeView({ hidden = false }: { hidden?: boolean }) 
                 }} placeholder="例如 RTK 解算在哪个模块？也可以输入函数名、配置项或文件名。" />
               <div className="kb-search-footer">
                 <div className="kb-actions">
-                  <label htmlFor="kb-agent">问答后端</label>
-                  <select className="kb-input" id="kb-agent" value={agent} disabled={busy}
-                    onChange={(event) => setAgentOverride(event.target.value as ArchAgentKind)}>
-                    {(Object.keys(AGENT_LABELS) as ArchAgentKind[]).map((key) => <option key={key} value={key}>{AGENT_LABELS[key]}</option>)}
-                  </select>
+                  <label className="kb-option">
+                    <span>问答后端</span>
+                    <select className="kb-input" id="kb-agent" value={agent} disabled={busy}
+                      onChange={(event) => setAgentOverride(event.target.value as ArchAgentKind)}>
+                      {(Object.keys(AGENT_LABELS) as ArchAgentKind[]).map((key) => <option key={key} value={key}>{AGENT_LABELS[key]}</option>)}
+                    </select>
+                  </label>
+                  <label className="kb-option">
+                    <span>写作技能</span>
+                    <select className="kb-input" id="kb-writing-skill" value={writingSkill} disabled={busy}
+                      onChange={(event) => setWritingSkill(event.target.value as KnowledgeWritingSkill)} aria-describedby="kb-writing-note">
+                      {Object.entries(KNOWLEDGE_SKILL_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                    </select>
+                  </label>
                   <button type="button" className="kb-link" onClick={() => openSettings('ai')}>AI 设置</button>
                 </div>
                 <div className="kb-actions">
@@ -279,6 +299,7 @@ export default function KnowledgeView({ hidden = false }: { hidden?: boolean }) 
                 </div>
               </div>
               <small className="kb-note">仅检索不会调用 AI。问答会向所选后端发送问题和命中的证据片段。</small>
+              <small className="kb-note kb-writing-note" id="kb-writing-note">写作技能只润色回答，不修改项目原文或引用。</small>
             </form>
           </>}
 
@@ -300,7 +321,11 @@ export default function KnowledgeView({ hidden = false }: { hidden?: boolean }) 
               <button className="kb-link" type="button" onClick={() => openSettings('ai')}>打开 AI 设置</button>
             </div>}
             {result.answer && citedAnswer && <article className="kb-card kb-answer">
-              <header><h2>AI 回答</h2><span className="kb-tag">{AGENT_LABELS[result.answer.provider]}</span></header>
+              <header>
+                <h2>AI 回答</h2>
+                <span className="kb-tag">{AGENT_LABELS[result.answer.provider]}</span>
+                {result.answer.skill && <span className="kb-tag kb-writing-skill-tag">{KNOWLEDGE_SKILL_LABELS[result.answer.skill]}</span>}
+              </header>
               {!citedAnswer.includes('](#kb-evidence-') && <p className="kb-note">回答未给出有效引用，请以检索证据为准。</p>}
               <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}
                 components={{ a: ({ href, children }) => {
@@ -330,7 +355,7 @@ export default function KnowledgeView({ hidden = false }: { hidden?: boolean }) 
           </section>}
         </div>
       </div>
-      {source && <KnowledgeSourceDialog key={`${source.projectId}:${source.commit}:${source.path}:${source.firstLine}`}
+      {!hidden && source && <KnowledgeSourceDialog key={`${source.projectId}:${source.commit}:${source.path}:${source.firstLine}`}
         evidence={source} onClose={() => setSource(undefined)} />}
     </main>
   )

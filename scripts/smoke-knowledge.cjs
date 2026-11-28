@@ -8,6 +8,7 @@ const { pathToFileURL } = require('node:url')
 const { spawn, execFileSync } = require('node:child_process')
 const root = path.resolve(__dirname, '..')
 const temp = process.env.TIMBER_KNOWLEDGE_SMOKE_DIR
+const built = process.env.TIMBER_KNOWLEDGE_SMOKE_BUILD || path.join(root, 'out')
 
 if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   const workDir = fs.mkdtempSync(path.join(root, 'tmp', 'knowledge-smoke-'))
@@ -59,11 +60,25 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
 
   let modelCalls = 0
   let modelPrompt = ''
+  let holdModel = false
+  let releaseModel
+  let abortedModelReplies = 0
   const mock = http.createServer(async (request, response) => {
     const chunks = []
     for await (const part of request) chunks.push(part)
     modelCalls++
     modelPrompt = Buffer.concat(chunks).toString('utf8')
+    if (holdModel) {
+      holdModel = false
+      await new Promise((resolve) => {
+        releaseModel = resolve
+        response.once('close', () => {
+          if (!response.writableEnded) abortedModelReplies++
+          resolve()
+        })
+      })
+    }
+    if (response.destroyed) return
     response.writeHead(200, { 'Content-Type': 'application/json' })
     response.end(JSON.stringify({ choices: [{ message: { content: '工程中定义了历元处理 [1]。' } }] }))
   })
@@ -87,6 +102,11 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, ${JSON.stringify(value)})
     el.dispatchEvent(new Event('input', { bubbles: true }))
   })()`)
+  const choose = (selector, value) => evaluate(`(() => {
+    const el = ${element(selector)}
+    el.value = ${JSON.stringify(value)}
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+  })()`)
   const openView = async (view) => {
     await click('.tb-view-trigger')
     const option = `.tb-view-menu [data-view="${view}"]:not(:disabled)`
@@ -102,7 +122,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   async function main() {
     mock.listen(0, '127.0.0.1')
     await once(mock, 'listening')
-    await import(pathToFileURL(path.join(root, 'out/main/index.js')).href)
+    await import(pathToFileURL(path.join(built, 'main/index.js')).href)
     await wait(() => { win = BrowserWindow.getAllWindows()[0]; return !!win }, 'No main window')
     await wait(() => has('.tb-view-trigger'), 'No production renderer')
     const baseUrl = `http://127.0.0.1:${mock.address().port}/v1`
@@ -122,6 +142,8 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await wait(() => has('.kb-header'), 'Multi-project build failed')
     assert.equal(await evaluate("document.querySelector('.kb-header h1').textContent"), '跨项目解算知识')
     assert.equal(await evaluate("document.querySelectorAll('.kb-source-row').length"), 2)
+    assert.deepEqual(await evaluate("[...document.querySelector('#kb-writing-skill').options].map(option => option.value)"), ['', 'humanizer-zh', 'humanizer'])
+    assert.equal(await evaluate("document.querySelector('#kb-writing-skill').value"), '')
     checks.push('multi-project knowledge base creation')
 
     await search('rtkepoch')
@@ -135,39 +157,86 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await click('.kb-source-dialog header button')
     checks.push('offline cross-project search and exact-commit source lines')
 
+    await choose('#kb-writing-skill', 'humanizer-zh')
+    holdModel = true
     await search('rtkepoch', true)
+    await wait(() => !!releaseModel, 'Mock provider did not start answering')
+    await openView('resources')
+    await wait(() => has('.kb[hidden]'), 'Knowledge workspace should stay mounted but hidden')
+    assert.equal(await has('.kb[hidden] .kb-status button'), true)
+    await openView('knowledge')
+    await wait(() => has('.kb:not([hidden]) .kb-status button'), 'In-progress answer did not survive returning to knowledge')
+    assert.equal(await evaluate("document.querySelector('#kb-query').value"), 'rtkepoch')
+    assert.equal(await evaluate("document.querySelector('#kb-writing-skill').value"), 'humanizer-zh')
+    await openView('resources')
+    await wait(() => has('.kb[hidden]'), 'Knowledge workspace should be hidden again')
+    releaseModel()
+    await wait(() => has('.kb[hidden] .kb-answer button.kb-citation'), 'AI answer did not finish while knowledge was hidden')
+    assert.equal(abortedModelReplies, 0)
+    await openView('knowledge')
     await wait(() => has('.kb-answer button.kb-citation'), 'AI answer is missing a clickable citation')
     assert.equal(modelCalls, 1)
     assert.match(modelPrompt, /original-epoch/)
+    assert.match(modelPrompt, /# Humanizer-zh/)
     assert.doesNotMatch(modelPrompt, /uncommittedrtk|fixture-key/)
+    assert.match(await evaluate("document.querySelector('.kb-writing-skill-tag').textContent"), /Humanizer-ZH/)
     await click('.kb-answer button.kb-citation')
     await wait(() => has('.kb-source-dialog [data-cited]'), 'AI citation did not open original')
     await click('.kb-source-dialog header button')
-    checks.push('AI answer via local mock provider with interactive citations')
+    checks.push('AI answer finishes off-screen with the selected Chinese skill and exact citations')
+
+    await choose('#kb-writing-skill', 'humanizer')
+    await search('rtkepoch', true)
+    await wait(() => has('.kb-answer .kb-writing-skill-tag'), 'English skill did not appear on the answer')
+    assert.equal(modelCalls, 2)
+    assert.match(modelPrompt, /# Humanizer: remove AI writing patterns/)
+    assert.doesNotMatch(modelPrompt, /# Humanizer-zh/)
+    assert.equal(await evaluate("localStorage.getItem('timber-knowledge-writing-skill-v1')"), 'humanizer')
+    checks.push('the English skill is selectable and remembered separately from the provider')
 
     const repo = projects[0].path
     fs.writeFileSync(path.join(repo, '历元 & 时间.md'), '# 新阶段\n\nrtkepoch newrtkphase\n')
     fs.unlinkSync(path.join(repo, 'removed.md'))
     const next = commit(repo, 'updated source')
+    await evaluate(`(() => {
+      const original = window.fetch
+      window.fetch = (input, init) => {
+        if (String(input).includes('/knowledge/index')) {
+          window.fetch = original
+          return new Promise(resolve => { window.__resumeKnowledgeIndex = resolve })
+            .then(() => original.call(window, input, init))
+        }
+        return original.call(window, input, init)
+      }
+    })()`)
     await click('.kb-header .kb-actions button:first-child')
+    await wait(() => evaluate("!!window.__resumeKnowledgeIndex"), 'Index request was not issued')
+    await openView('resources')
+    await wait(() => has('.kb[hidden] .kb-status button'), 'Indexing was lost after switching workspaces')
+    await evaluate("window.__resumeKnowledgeIndex(); undefined")
+    await wait(() => has(`.kb[hidden] .kb-source-row code[title="${next}"]`), 'Index update did not complete while hidden')
+    await openView('knowledge')
     await wait(() => has(`.kb-source-row code[title="${next}"]`), 'New commit was not pinned')
     assert.match(await evaluate("document.querySelector('.kb-status').textContent"), /修改 1、移除 1/)
     await search('newrtkphase')
     assert.equal(await evaluate("document.querySelector('.kb-hit code')?.title"), next)
     await search('deprecatedrtkmarker')
     assert.equal(await has('.kb-no-results'), true)
-    checks.push('incremental update replaces modified and deleted evidence')
+    checks.push('incremental update completes in the background and replaces modified and deleted evidence')
 
+    await fill('#kb-query', 'an unsent draft')
     await openView('resources')
     await openView('knowledge')
     await wait(() => has('.kb-header'), 'Knowledge manifest did not persist')
     assert.equal(await has(`.kb-source-row code[title="${next}"]`), true)
+    assert.equal(await evaluate("document.querySelector('#kb-query').value"), 'an unsent draft')
+    assert.equal(await evaluate("document.querySelector('.kb-result-title h2')?.textContent"), 'deprecatedrtkmarker')
     await click('.kb-header .kb-danger')
     await wait(() => has('.app-dialog [type=submit]'), 'Delete confirmation did not open')
     await click('.app-dialog [type=submit]')
     await wait(() => has('.kb-empty-mark'), 'Base did not disappear after deletion')
     assert.ok(fs.existsSync(path.join(repo, '历元 & 时间.md')))
-    checks.push('workspace re-entry and delete preserve project files')
+    checks.push('workspace re-entry preserves the draft and results; deletion preserves project files')
   }
 
   main().catch(async (error) => {
@@ -177,6 +246,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     fs.writeFileSync(path.join(temp, 'result.json'), JSON.stringify({ passed: false, error: error.message, checks }))
   }).finally(() => {
     if (!process.exitCode) fs.writeFileSync(path.join(temp, 'result.json'), JSON.stringify({ passed: true, checks }))
+    releaseModel?.()
     mock.close()
     app.quit()
   })

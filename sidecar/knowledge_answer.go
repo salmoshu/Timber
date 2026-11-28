@@ -27,19 +27,26 @@ type knowledgeAnswerEvidence struct {
 type knowledgeAnswerInput struct {
 	Question string                    `json:"question"`
 	Agent    string                    `json:"agent"`
+	Skill    string                    `json:"skill"`
 	AI       aiConfig                  `json:"ai"`
 	Options  aiCliOptions              `json:"options"`
 	Evidence []knowledgeAnswerEvidence `json:"evidence"`
 }
 
-func knowledgeAnswerPrompt(input knowledgeAnswerInput, provider string) (string, int) {
+func knowledgeAnswerPrompt(input knowledgeAnswerInput, provider, instructions string) (string, int) {
 	budget := 26500
 	if provider == "kimi" && runtime.GOOS == "windows" {
 		// CreateProcess has a 32K UTF-16 limit, including quoting/escaping.
 		budget = 18500
 	}
+	// Keep the evidence allowance independent of how long the skill definition
+	// is. Kimi has a smaller argv budget, so its skill lives in the agent profile.
+	if provider == "kimi" {
+		instructions = knowledgeAnswerRules
+	}
+	budget += len(instructions) - len(knowledgeAnswerRules)
 	var out strings.Builder
-	out.WriteString(knowledgeAnswerRules)
+	out.WriteString(instructions)
 	question, _ := json.Marshal(input.Question)
 	fmt.Fprintf(&out, "\n问题 %s\n证据（每行一个 JSON 对象）：\n", question)
 	for i, item := range input.Evidence {
@@ -53,7 +60,7 @@ func knowledgeAnswerPrompt(input knowledgeAnswerInput, provider string) (string,
 	return out.String(), len(input.Evidence)
 }
 
-func knowledgeAnswerCLI(ctx context.Context, cli *aiCli, prompt string, options aiCliOptions) (string, error) {
+func knowledgeAnswerCLI(ctx context.Context, cli *aiCli, prompt, instructions string, options aiCliOptions) (string, error) {
 	dir, err := os.MkdirTemp("", "timber-knowledge-answer-")
 	if err != nil {
 		return "", err
@@ -68,8 +75,7 @@ func knowledgeAnswerCLI(ctx context.Context, cli *aiCli, prompt string, options 
 			return "", fmt.Errorf("知识库问答需要 Kimi Code 原生可执行文件，请在设置中重新安装 Kimi Code，或改用其他后端")
 		}
 		profile := filepath.Join(dir, "timber-evidence.md")
-		content := "---\nname: timber-evidence\ndescription: Answer questions from supplied Git excerpts only\ntools: []\nsubagents: []\n---\n" + knowledgeAnswerRules
-		if err := os.WriteFile(profile, []byte(content), 0600); err != nil {
+		if err := os.WriteFile(profile, []byte(knowledgeKimiProfile(instructions)), 0600); err != nil {
 			return "", err
 		}
 		defer os.Remove(profile)
@@ -114,7 +120,7 @@ func knowledgeAnswerCLI(ctx context.Context, cli *aiCli, prompt string, options 
 	if err != nil {
 		if ctx.Err() == nil && shouldRetryKimiWithoutEffort(cli.name, raw.String(), options) {
 			options.Effort = ""
-			return knowledgeAnswerCLI(ctx, cli, prompt, options)
+			return knowledgeAnswerCLI(ctx, cli, prompt, instructions, options)
 		}
 		return "", fmt.Errorf("%s 未能回答，请检查设置中的 CLI 登录状态和模型，或切换问答后端", cli.name)
 	}
@@ -140,6 +146,11 @@ func (s *server) handleKnowledgeAnswer(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "引用证据无效，请重新检索")
 			return
 		}
+	}
+	instructions, err := knowledgeAnswerInstructions(input.Skill)
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
 	}
 	agent := strings.ToLower(strings.TrimSpace(input.Agent))
 	if agent != "" && agent != "auto" && agent != "api" && agent != "kimi" && agent != "codex" {
@@ -179,7 +190,7 @@ func (s *server) handleKnowledgeAnswer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	prompt, count := knowledgeAnswerPrompt(input, provider)
+	prompt, count := knowledgeAnswerPrompt(input, provider, instructions)
 	if count == 0 {
 		writeError(w, 400, "引用片段太长，请缩小检索范围")
 		return
@@ -187,11 +198,10 @@ func (s *server) handleKnowledgeAnswer(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
 	var answer string
-	var err error
 	if useAPI {
 		answer, err = runAiHttp(ctx, input.AI, prompt)
 	} else {
-		answer, err = knowledgeAnswerCLI(ctx, cli, prompt, input.Options)
+		answer, err = knowledgeAnswerCLI(ctx, cli, prompt, instructions, input.Options)
 	}
 	if r.Context().Err() != nil {
 		return
@@ -213,5 +223,9 @@ func (s *server) handleKnowledgeAnswer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 502, "AI 未返回回答，已检索到的证据仍可查看")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"answer": limitRunes(answer, 16000), "provider": provider, "citationCount": count})
+	result := map[string]any{"answer": limitRunes(answer, 16000), "provider": provider, "citationCount": count}
+	if input.Skill != "" {
+		result["skill"] = input.Skill
+	}
+	writeJSON(w, 200, result)
 }

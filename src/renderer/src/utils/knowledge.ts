@@ -65,10 +65,19 @@ export interface KnowledgeFile {
   truncated: boolean
 }
 
+export const KNOWLEDGE_SKILL_LABELS = {
+  '': '不启用',
+  'humanizer-zh': 'Humanizer-ZH（中文）',
+  humanizer: 'Humanizer（英文）'
+} as const
+
+export type KnowledgeWritingSkill = keyof typeof KNOWLEDGE_SKILL_LABELS
+
 export interface KnowledgeAnswer {
   answer: string
   provider: ArchAgentBackend
   citationCount: number
+  skill?: Exclude<KnowledgeWritingSkill, ''>
 }
 
 const basesPath = '/api/knowledge/bases'
@@ -169,7 +178,8 @@ export function readKnowledgeFile(evidence: KnowledgeEvidence, line: number, sig
   return projectRequest<KnowledgeFile>({ projectId: evidence.projectId, name: evidence.projectName }, 'GET', `file?${params}`, signal)
 }
 
-export async function askKnowledge(question: string, agent: ArchAgentKind, evidence: KnowledgeEvidence[], signal: AbortSignal) {
+export async function askKnowledge(question: string, agent: ArchAgentKind, skill: KnowledgeWritingSkill,
+  evidence: KnowledgeEvidence[], signal: AbortSignal) {
   const { ai, aiAgent } = useStore.getState().settings
   const hasAPI = [ai.baseUrl, ai.apiKey, ai.model].every((value) => value.trim())
   const configured = agent === 'auto' && hasAPI ? 'api' : agent
@@ -177,6 +187,7 @@ export async function askKnowledge(question: string, agent: ArchAgentKind, evide
   return api<KnowledgeAnswer>('POST', '/api/knowledge/answer', {
     question,
     agent,
+    skill: skill || undefined,
     options,
     ai: configured === 'api' ? ai : undefined,
     evidence: evidence.map(({ projectName, path, commit, firstLine, lastLine, text }) =>
