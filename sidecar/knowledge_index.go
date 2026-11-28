@@ -102,6 +102,32 @@ func knowledgeTrackRef(ref string) bool {
 		strings.HasPrefix(ref, "refs/remotes/")
 }
 
+func knowledgeGitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
+	return cmd
+}
+
+func knowledgeGit(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := knowledgeGitCommand(ctx, dir, args...)
+	data, err := cmd.Output()
+	if err == nil {
+		return string(data), nil
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if exit, ok := err.(*exec.ExitError); ok {
+		if message := strings.TrimSpace(string(exit.Stderr)); message != "" {
+			return "", errors.New(message)
+		}
+	}
+	return "", err
+}
+
 func resolveKnowledgeHead(ctx context.Context, p *Project, ref string) (knowledgeHead, error) {
 	if p.Kind == "file" {
 		return knowledgeHead{}, errors.New("请选择已经有 Git 提交的工程目录")
@@ -114,13 +140,13 @@ func resolveKnowledgeHead(ctx context.Context, p *Project, ref string) (knowledg
 		return knowledgeHead{}, errors.New("无效的 Git 分支或标签")
 	}
 	if requested == "HEAD" {
-		if name, err := gitRunContext(ctx, p.Path, 8*time.Second, "symbolic-ref", "-q", "HEAD"); err == nil {
+		if name, err := knowledgeGit(ctx, p.Path, 12*time.Second, "symbolic-ref", "-q", "HEAD"); err == nil {
 			if branch := strings.TrimSpace(name); knowledgeTrackRef(branch) {
 				requested = branch
 			}
 		}
 	}
-	result, err := gitRunContext(ctx, p.Path, 12*time.Second, "rev-parse", "--verify", "--end-of-options", requested+"^{commit}")
+	result, err := knowledgeGit(ctx, p.Path, 20*time.Second, "rev-parse", "--verify", "--end-of-options", requested+"^{commit}")
 	sha := strings.TrimSpace(result)
 	if err != nil || !knowledgeIsOID(sha) {
 		if ref != "" && ref != "HEAD" {
@@ -250,22 +276,23 @@ func knowledgeEligible(rel string) bool {
 type knowledgeTreeEntry struct {
 	path string
 	oid  string
-	size int
 }
 
 func knowledgeTree(ctx context.Context, p *Project, commit string) ([]knowledgeTreeEntry, int, error) {
-	prefix, err := gitRunContext(ctx, p.Path, 8*time.Second, "rev-parse", "--show-prefix")
+	prefix, err := knowledgeGit(ctx, p.Path, 20*time.Second, "rev-parse", "--show-prefix")
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf("无法确定项目在 Git 树中的范围：%w", err)
 	}
 	prefix = strings.TrimRight(prefix, "\r\n")
-	args := []string{"ls-tree", "-r", "-l", "-z", "--full-tree", commit, "--"}
+	// Do not ask ls-tree to inspect the size of every object. Many engineering
+	// repositories track large binary datasets that won't be indexed.
+	args := []string{"ls-tree", "-r", "-z", "--full-tree", commit, "--"}
 	if prefix != "" {
 		args = append(args, ":(top,literal)"+strings.TrimSuffix(prefix, "/"))
 	}
-	data, err := gitRunContext(ctx, p.Path, 30*time.Second, args...)
+	data, err := knowledgeGit(ctx, p.Path, 90*time.Second, args...)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf("无法读取本地 Git 文件列表：%w", err)
 	}
 	tree := []knowledgeTreeEntry{}
 	skipped := 0
@@ -276,17 +303,12 @@ func knowledgeTree(ctx context.Context, p *Project, commit string) ([]knowledgeT
 		}
 		rel := strings.TrimPrefix(name, prefix)
 		fields := strings.Fields(meta)
-		if len(fields) != 4 || fields[1] != "blob" || (fields[0] != "100644" && fields[0] != "100755") ||
+		if len(fields) != 3 || fields[1] != "blob" || (fields[0] != "100644" && fields[0] != "100755") ||
 			!knowledgeIsOID(fields[2]) || !utf8.ValidString(rel) || !knowledgeEligible(rel) {
 			skipped++
 			continue
 		}
-		size, err := strconv.Atoi(fields[3])
-		if err != nil || size <= 0 || size > knowledgeFileLimit {
-			skipped++
-			continue
-		}
-		tree = append(tree, knowledgeTreeEntry{path: rel, oid: fields[2], size: size})
+		tree = append(tree, knowledgeTreeEntry{path: rel, oid: fields[2]})
 	}
 	return tree, skipped, nil
 }
@@ -297,9 +319,8 @@ type knowledgeBlobReader struct {
 	output *bufio.Reader
 }
 
-func openKnowledgeBlobs(ctx context.Context, dir string) (*knowledgeBlobReader, error) {
-	cmd := exec.CommandContext(ctx, "git", "cat-file", "--batch")
-	cmd.Dir = dir
+func openKnowledgeBlobs(ctx context.Context, dir, mode string) (*knowledgeBlobReader, error) {
+	cmd := knowledgeGitCommand(ctx, dir, "cat-file", mode)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -317,19 +338,33 @@ func openKnowledgeBlobs(ctx context.Context, dir string) (*knowledgeBlobReader, 
 	return &knowledgeBlobReader{cmd: cmd, input: in, output: bufio.NewReader(out)}, nil
 }
 
-func (reader *knowledgeBlobReader) read(entry knowledgeTreeEntry) ([]byte, error) {
+func (reader *knowledgeBlobReader) objectSize(entry knowledgeTreeEntry) (int, error) {
 	if _, err := io.WriteString(reader.input, entry.oid+"\n"); err != nil {
-		return nil, err
+		return 0, err
 	}
 	line, err := reader.output.ReadString('\n')
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	header := strings.Fields(line)
-	if len(header) != 3 || header[0] != entry.oid || header[1] != "blob" || header[2] != strconv.Itoa(entry.size) {
-		return nil, fmt.Errorf("Git 对象不可读：%s", entry.path)
+	if len(header) == 2 && header[0] == entry.oid && header[1] == "missing" {
+		return -1, nil
 	}
-	data := make([]byte, entry.size)
+	if len(header) != 3 || header[0] != entry.oid || header[1] != "blob" {
+		return 0, fmt.Errorf("Git 对象不可读：%s", entry.path)
+	}
+	return strconv.Atoi(header[2])
+}
+
+func (reader *knowledgeBlobReader) read(entry knowledgeTreeEntry, expected int) ([]byte, error) {
+	size, err := reader.objectSize(entry)
+	if err != nil {
+		return nil, err
+	}
+	if size != expected {
+		return nil, fmt.Errorf("Git 对象大小发生变化：%s", entry.path)
+	}
+	data := make([]byte, size)
 	if _, err := io.ReadFull(reader.output, data); err != nil {
 		return nil, err
 	}
@@ -441,7 +476,7 @@ func (s *knowledgeStore) indexCommit(ctx context.Context, p *Project, commit, pr
 		return knowledgeIndexStats(existing, old), nil
 	}
 
-	resolved, err := gitRunContext(ctx, p.Path, 12*time.Second, "rev-parse", "--verify", "--end-of-options", commit+"^{commit}")
+	resolved, err := knowledgeGit(ctx, p.Path, 20*time.Second, "rev-parse", "--verify", "--end-of-options", commit+"^{commit}")
 	if err != nil || strings.TrimSpace(resolved) != commit {
 		return knowledgeIndexResult{}, errors.New("无法读取该 Git 提交，请确认提交仍存在于项目所在机器")
 	}
@@ -455,9 +490,14 @@ func (s *knowledgeStore) indexCommit(ctx context.Context, p *Project, commit, pr
 			reusable[file.OID] = file
 		}
 	}
-	reader, err := openKnowledgeBlobs(ctx, p.Path)
+	objects, err := openKnowledgeBlobs(ctx, p.Path, "--batch-check")
 	if err != nil {
-		return knowledgeIndexResult{}, err
+		return knowledgeIndexResult{}, fmt.Errorf("无法检查 Git 对象大小：%w", err)
+	}
+	defer objects.close()
+	reader, err := openKnowledgeBlobs(ctx, p.Path, "--batch")
+	if err != nil {
+		return knowledgeIndexResult{}, fmt.Errorf("无法启动 Git 对象读取：%w", err)
 	}
 	defer reader.close()
 	current := &knowledgeSnapshot{Version: knowledgeIndexVersion, Commit: commit, Files: []knowledgeIndexedFile{}, Skipped: skipped}
@@ -466,16 +506,27 @@ func (s *knowledgeStore) indexCommit(ctx context.Context, p *Project, commit, pr
 		if err := ctx.Err(); err != nil {
 			return knowledgeIndexResult{}, err
 		}
-		if total+entry.size > knowledgeSnapshotLimit {
-			current.Skipped++
-			current.Limited = true
-			continue
-		}
 		file, found := reusable[entry.oid]
 		if !found {
-			raw, err := reader.read(entry)
+			size, err := objects.objectSize(entry)
 			if err != nil {
-				return knowledgeIndexResult{}, err
+				return knowledgeIndexResult{}, fmt.Errorf("无法检查 Git 文件 %s：%w", entry.path, err)
+			}
+			if size < 0 {
+				return knowledgeIndexResult{}, fmt.Errorf("Git 文件 %s 的对象不在本地，请补齐该提交后重试", entry.path)
+			}
+			if size == 0 || size > knowledgeFileLimit {
+				current.Skipped++
+				continue
+			}
+			if total+size > knowledgeSnapshotLimit {
+				current.Skipped++
+				current.Limited = true
+				continue
+			}
+			raw, err := reader.read(entry, size)
+			if err != nil {
+				return knowledgeIndexResult{}, fmt.Errorf("无法读取 Git 文件 %s：%w", entry.path, err)
 			}
 			plain := string(raw)
 			if !utf8.Valid(raw) || strings.IndexByte(plain, 0) >= 0 || strings.HasPrefix(plain, "version https://git-lfs.github.com/spec/") {
@@ -489,6 +540,11 @@ func (s *knowledgeStore) indexCommit(ctx context.Context, p *Project, commit, pr
 				continue
 			}
 			reusable[entry.oid] = file
+		}
+		if total+len(file.Text) > knowledgeSnapshotLimit {
+			current.Skipped++
+			current.Limited = true
+			continue
 		}
 		file.Path = entry.path
 		current.Files = append(current.Files, file)

@@ -229,3 +229,38 @@ func TestKnowledgeAnswerSendsOnlyCitedExcerpts(t *testing.T) {
 		t.Fatal("auth token is embedded in the evidence prompt")
 	}
 }
+
+func TestKnowledgeOnlyReadsObjectsForEligiblePaths(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := gitRun(dir, 10*time.Second, "init", "-q", "-b", "main"); err != nil {
+		t.Skipf("git unavailable: %v", err)
+	}
+	knowledgeTestFile(t, dir, "README.md", "# GNSS decoder\n")
+	knowledgeTestGit(t, dir, "add", ".")
+	knowledgeTestGit(t, dir, "commit", "-qm", "base")
+	base := knowledgeTestGit(t, dir, "rev-parse", "HEAD")
+	missing := strings.Repeat("d", len(base))
+	s, mux, id := newTestAPI(t, dir)
+	route := "/api/projects/" + id + "/knowledge/index"
+	withMissing := func(name, parent string) string {
+		t.Helper()
+		knowledgeTestGit(t, dir, "update-index", "--info-only", "--add", "--cacheinfo", "100644,"+missing+","+name)
+		tree := knowledgeTestGit(t, dir, "write-tree", "--missing-ok")
+		return knowledgeTestGit(t, dir, "commit-tree", tree, "-p", parent, "-m", name)
+	}
+	withBinary := withMissing("unavailable-raw-data.bin", base)
+	result := knowledgeTestAPI[knowledgeIndexResult](t, s, mux, "POST", route, map[string]string{"commit": withBinary}, 200)
+	if result.FileCount != 1 || result.Skipped != 1 {
+		t.Fatalf("a missing binary object should not prevent indexing: %+v", result)
+	}
+	withDoc := withMissing("unavailable-doc.md", withBinary)
+	failed := knowledgeTestAPI[map[string]string](t, s, mux, "POST", route, map[string]string{
+		"commit": withDoc, "previousCommit": withBinary,
+	}, 422)
+	if !strings.Contains(failed["error"], "unavailable-doc.md") || !strings.Contains(failed["error"], "不在本地") {
+		t.Fatalf("missing source object should yield a recoverable notice: %+v", failed)
+	}
+	if _, err := s.knowledge.loadSnapshot(id, withDoc); err == nil {
+		t.Fatal("a partially available commit was cached permanently")
+	}
+}
