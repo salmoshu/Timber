@@ -30,6 +30,11 @@ type knowledgeFilePage struct {
 	Truncated  bool   `json:"truncated"`
 }
 
+type knowledgeWeightedTerm struct {
+	text   string
+	weight float64
+}
+
 var knowledgeStopTerms = map[string]bool{
 	"the": true, "and": true, "how": true, "what": true, "which": true, "from": true, "this": true,
 	"does": true, "where": true, "why": true, "about": true, "with": true, "is": true, "to": true,
@@ -97,20 +102,16 @@ func knowledgeSearch(ctx context.Context, item *knowledgeSnapshot, query string,
 		}
 		name, content := strings.ToLower(file.Path), strings.ToLower(file.Text)
 		for i, term := range terms {
-			if strings.Contains(content, term) || strings.Contains(name, term) {
+			if strings.Contains(content, term) || strings.Contains(name, term) || knowledgeSummaryContains(file.Summaries, term) {
 				frequency[i]++
 			}
 		}
 	}
-	type weightedTerm struct {
-		text   string
-		weight float64
-	}
-	active := []weightedTerm{}
+	active := []knowledgeWeightedTerm{}
 	for i, df := range frequency {
 		if df > 0 {
 			weight := math.Log1p((float64(len(item.Files)-df) + .5) / (float64(df) + .5))
-			active = append(active, weightedTerm{terms[i], max(.35, weight)})
+			active = append(active, knowledgeWeightedTerm{terms[i], max(.35, weight)})
 		}
 	}
 	if len(active) == 0 {
@@ -127,7 +128,8 @@ func knowledgeSearch(ctx context.Context, item *knowledgeSnapshot, query string,
 				fileWeight += term.weight * 1.5
 			}
 		}
-		for _, chunk := range file.Ranges {
+		summaryScores := knowledgeSummaryScores(file, active)
+		for chunkIndex, chunk := range file.Ranges {
 			if chunk.Start < 0 || chunk.End < chunk.Start || chunk.End > len(file.Text) {
 				continue
 			}
@@ -141,6 +143,11 @@ func knowledgeSearch(ctx context.Context, item *knowledgeSnapshot, query string,
 					matched++
 				}
 			}
+			// A generated summary can match a natural-language query even when
+			// the source chunk contains none of the query's words. Its score is
+			// assigned only to the source ranges covered by that summary, so the
+			// returned hit still opens real code at the pinned commit.
+			score += summaryScores[chunkIndex]
 			if score > 0 {
 				hits = append(hits, knowledgeHit{Path: file.Path, Commit: item.Commit, FirstLine: chunk.First, LastLine: chunk.Last,
 					Text: text, Score: score * (1 + .12*float64(matched))})
@@ -170,6 +177,66 @@ func knowledgeSearch(ctx context.Context, item *knowledgeSnapshot, query string,
 		}
 	}
 	return selected, nil
+}
+
+// knowledgeSummaryContains reports whether any generated summary contains the
+// term. Summary text is normalized at import time.
+func knowledgeSummaryContains(summaries []knowledgeSummary, term string) bool {
+	for _, summary := range summaries {
+		if strings.Contains(summary.Text, term) {
+			return true
+		}
+	}
+	return false
+}
+
+// Source chunks have non-decreasing line starts and ends. Only consider chunks
+// that overlap the node's actual line range.
+func knowledgeSummaryChunkBounds(ranges []knowledgeRange, first, last int) (int, int) {
+	begin := sort.Search(len(ranges), func(i int) bool { return ranges[i].Last >= first })
+	end := sort.Search(len(ranges), func(i int) bool { return ranges[i].First > last })
+	return begin, max(begin, end)
+}
+
+// Split each summary's score across the source chunks it overlaps. For each
+// chunk use its strongest summary so overlapping nodes don't stack their scores.
+func knowledgeSummaryScores(file knowledgeIndexedFile, active []knowledgeWeightedTerm) map[int]float64 {
+	var scores map[int]float64
+	for _, summary := range file.Summaries {
+		first, last := summary.First, summary.Last
+		if first < 1 || last < first {
+			continue
+		}
+		base := 0.0
+		matched := 0
+		for _, term := range active {
+			if n := strings.Count(summary.Text, term.text); n > 0 {
+				base += term.weight * (1 + .15*math.Log(float64(min(8, n))))
+				matched++
+			}
+		}
+		if matched == 0 {
+			continue
+		}
+		begin, end := knowledgeSummaryChunkBounds(file.Ranges, first, last)
+		if begin == end {
+			continue
+		}
+		base *= .75 * (1 + .12*float64(min(4, matched)))
+		totalOverlap := 0
+		for _, chunk := range file.Ranges[begin:end] {
+			totalOverlap += min(chunk.Last, last) - max(chunk.First, first) + 1
+		}
+		if scores == nil {
+			scores = make(map[int]float64)
+		}
+		for i := begin; i < end; i++ {
+			chunk := file.Ranges[i]
+			overlap := min(chunk.Last, last) - max(chunk.First, first) + 1
+			scores[i] = max(scores[i], base*float64(overlap)/float64(max(last-first+1, totalOverlap)))
+		}
+	}
+	return scores
 }
 
 func knowledgeReadFile(item *knowledgeSnapshot, path string, start int) (knowledgeFilePage, error) {

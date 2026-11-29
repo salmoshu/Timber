@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { EntireSetupStatus } from '@shared/types'
-import { entireEnable, entireStatus } from '../api'
+import { entireEnable, entireInstall, entireStatus } from '../api'
 import { apiCallFor } from '../store'
 import { IconClose, IconSettings } from './icons'
 import './HistoryWorkspace.css'
@@ -21,6 +21,7 @@ function EntireSetupDialog({ projectId, onClose }: { projectId: string; onClose:
   const [probe, setProbe] = useState(0)
   const [checking, setChecking] = useState(true)
   const [enabling, setEnabling] = useState(false)
+  const [installing, setInstalling] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -44,7 +45,15 @@ function EntireSetupDialog({ projectId, onClose }: { projectId: string; onClose:
 
   const hasCodex = status?.agents.some((agent) => agent.toLowerCase() === 'codex') ?? false
   const canEnable = status?.repo && status.cli && status.codexAvailable && !status.probeError && (!status.enabled || !hasCodex)
-  const busy = checking || enabling
+  const busy = checking || enabling || installing
+
+  async function install(): Promise<void> {
+    setInstalling(true)
+    setError('')
+    try { setStatus(await entireInstall(projectId, apiCallFor(projectId))) }
+    catch (err) { setError(err instanceof Error ? err.message : String(err)) }
+    finally { setInstalling(false) }
+  }
 
   async function enable(): Promise<void> {
     setEnabling(true)
@@ -72,7 +81,7 @@ function EntireSetupDialog({ projectId, onClose }: { projectId: string; onClose:
       </div>
       <div className="entire-setup-body" aria-busy={busy}>
         {busy && (
-          <div className="history-progress" role="progressbar" aria-label={enabling ? '正在安装项目钩子' : '正在检查 Entire'}><span /></div>
+          <div className="history-progress" role="progressbar" aria-label={installing ? '正在下载并校验 Entire' : enabling ? '正在安装项目钩子' : '正在检查 Entire'}><span /></div>
         )}
         {!status && checking && <p role="status">正在检查项目环境…</p>}
         {status && (
@@ -85,7 +94,7 @@ function EntireSetupDialog({ projectId, onClose }: { projectId: string; onClose:
             {!!status.checkpoints && <p>本地有 {status.checkpoints} 个 checkpoint，可在「历史 → AI 会话」查看。</p>}
             {status.probeError && <p className="entire-error" role="alert">{status.probeError}</p>}
             {status.repo && !status.cli && (
-              <p>请在项目所在的系统安装 Entire CLI，再检查状态。 <a href={installGuide} target="_blank" rel="noreferrer">安装指南</a></p>
+              <p>可从这里下载并校验官方 CLI，安装到项目所在机器的 Timber 工具目录，无需改 PATH。已有会话照常可读。 <a href={installGuide} target="_blank" rel="noreferrer">官方说明</a></p>
             )}
             {status.cli && !status.codexAvailable && !hasCodex && <p>此环境需要安装 Codex CLI 才能接入 Codex。</p>}
             {canEnable && <p>{status.enabled
@@ -108,6 +117,9 @@ function EntireSetupDialog({ projectId, onClose }: { projectId: string; onClose:
       </div>
       <div className="entire-setup-actions">
         <button type="button" className="btn-ghost sm" disabled={busy} onClick={() => { setError(''); setProbe((count) => count + 1) }}>检查状态</button>
+        {status?.repo && !status.cli && <button type="button" className="btn-primary sm" disabled={busy} onClick={() => void install()}>
+          {installing ? '正在下载 Entire…' : '安装 Entire'}
+        </button>}
         {canEnable && (
           <button type="button" className="btn-primary sm" disabled={busy} onClick={() => void enable()}>
             {enabling ? '正在配置…' : status.enabled ? '接入 Codex' : '启用 Entire'}

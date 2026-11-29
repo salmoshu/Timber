@@ -7,6 +7,33 @@ export interface ApiInfo {
   token: string
 }
 
+export type UAViewerMode = 'git' | 'workspace'
+export type UAViewerView = 'domain' | 'structural'
+export type UAViewerDomainSource = 'understand-anything' | 'timber'
+
+export interface UAViewerOpenOptions {
+  structureSource?: 'timber'
+  view?: UAViewerView
+  domainSource?: UAViewerDomainSource
+}
+
+export interface UAViewerSession {
+  url: string
+  sessionId: string
+  mode: UAViewerMode
+  origin?: 'understand-anything' | 'timber'
+  artifactCommit: string
+  analysisCommit: string
+  graphPath: string
+  sourceAvailable: boolean
+  changeSummary?: { files: number; matchedNodes: number }
+  workspaceAnalysis?: { fingerprint?: string; analyzedAt?: string }
+  view?: UAViewerView
+  structureAvailable?: boolean
+  domainOrigin?: UAViewerDomainSource
+  domainSources?: UAViewerDomainSource[]
+}
+
 export interface Project {
   id: string
   name: string
@@ -82,6 +109,7 @@ export interface DocNode {
 }
 
 export interface DocContent {
+  hash?: string
   path: string
   ext: string
   content: string
@@ -486,6 +514,7 @@ export interface TimberBridge {
   onPendingFiles(cb: () => void): () => void
   getApiInfo(): Promise<ApiInfo>
   codeSyncDocument(document: CodeDocumentInput): Promise<CodeServiceStatus>
+  codeCompletion(document: CodeDocumentRef, position: CodePosition): Promise<import('./code').CodeCompletion[]>
   codeDefinition(document: CodeDocumentRef, position: CodePosition): Promise<CodeLocation[]>
   codeReferences(document: CodeDocumentRef, position: CodePosition): Promise<CodeLocation[]>
   codeHover(document: CodeDocumentRef, position: CodePosition): Promise<CodeHoverResult | null>
@@ -531,6 +560,8 @@ export interface TimberBridge {
   onTabShortcut(cb: (kind: 'close' | 'next') => void): () => void
   /** sidecar 自动重启后新 base/token（更新渲染层缓存） */
   onApiInfoChanged(cb: (info: ApiInfo) => void): () => void
+  openUAViewer(projectId: string, ref: string, mode?: UAViewerMode, options?: UAViewerOpenOptions): Promise<UAViewerSession>
+  closeUAViewer(sessionId: string): Promise<void>
   /** archify 渲染架构快照 HTML（自包含字符串，主进程带缓存） */
   archRender(specJson: string, cacheKey: string): Promise<{ ok: boolean; html?: string; error?: string; spec?: ArchSpec }>
   readArchLibrary(projectKey: string): Promise<ArchitectureLibrary | null>

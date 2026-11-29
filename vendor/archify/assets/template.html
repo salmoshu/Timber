@@ -11,10 +11,13 @@
     // see a dark flash. The toolbar script below re-applies with UI state.
     (function () {
       try {
-        var theme = null;
+        var html = document.documentElement;
+        // Embedded Timber diagrams arrive with the application's resolved theme.
+        var hostTheme = html.getAttribute('data-timber-theme');
+        var theme = hostTheme === 'light' || hostTheme === 'dark' ? hostTheme : null;
         try {
           var param = new URLSearchParams(window.location.search).get('theme');
-          if (param === 'light' || param === 'dark') theme = param;
+          if (!theme && (param === 'light' || param === 'dark')) theme = param;
           if (new URLSearchParams(window.location.search).get('embed') === '1') {
             document.documentElement.setAttribute('data-embed', 'true');
           }
@@ -28,7 +31,7 @@
         if (theme !== 'light' && theme !== 'dark') {
           theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
         }
-        document.documentElement.setAttribute('data-theme', theme);
+        html.setAttribute('data-theme', theme);
       } catch (_) {}
     })();
   </script>
@@ -590,8 +593,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       flex: 1 1 auto;
       height: 100%;
       min-height: 0;
+      max-height: none;
       width: 100%;
       min-width: 0;
+      max-width: none;
     }
     html[data-present="true"]:not([data-embed="true"]) .cards { display: none; }
     html[data-present="true"]:not([data-embed="true"]) #btn-present {
@@ -3135,6 +3140,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       clip: rect(0 0 0 0);
       white-space: nowrap;
     }
+    html[data-timber-theme] :is(#btn-theme, [data-theme-shortcut]) { display: none; }
     .toolbar #btn-theme {
       width: 3.5rem;
       padding: 0;
@@ -3969,6 +3975,39 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         height: auto;
         min-width: 720px;
       }
+    }
+
+    /* Timber already shows the graph title and exit control above the iframe.
+       Use the resulting space for the graph, with its own tools still visible. */
+    html[data-timber-theme][data-present="true"]:not([data-embed="true"]) body {
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      padding: 0.5rem 0.75rem 0.75rem;
+    }
+    html[data-timber-theme][data-present="true"]:not([data-embed="true"]) .toolbar {
+      position: relative;
+      inset: auto;
+      align-self: flex-end;
+      flex: none;
+      max-width: 100%;
+      flex-wrap: wrap;
+      margin: 0;
+    }
+    html[data-timber-theme][data-present="true"]:not([data-embed="true"]) .container {
+      flex: 1;
+      min-height: 0;
+      height: auto;
+    }
+    html[data-timber-theme][data-present="true"]:not([data-embed="true"]) .header { display: none; }
+    html[data-timber-theme][data-present="true"]:not([data-embed="true"]) .diagram-container {
+      padding: 0.75rem;
+      padding-bottom: calc(0.75rem + var(--archify-nav-reserve));
+    }
+    html[data-timber-theme][data-present="true"]:not([data-embed="true"]) .diagram-container[data-wide-diagram] > svg {
+      width: 100%;
+      height: 100%;
+      min-width: 0;
     }
 
     @media (max-width: 420px) {
@@ -5174,7 +5213,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           </button>
         </div>
         <div class="diagram-guide-shortcuts" aria-label="{{i18n:viewer.guide.shortcuts}}">
-          <span><kbd>E</kbd> {{i18n:viewer.guide.shortcut.export}}</span><span><kbd>T</kbd> {{i18n:viewer.guide.shortcut.theme}}</span><span><kbd>S</kbd> {{i18n:viewer.guide.shortcut.style}}</span><span><kbd>0</kbd> {{i18n:viewer.guide.shortcut.reset}}</span><span><kbd>+</kbd> {{i18n:viewer.guide.shortcut.zoomIn}}</span><span><kbd>-</kbd> {{i18n:viewer.guide.shortcut.zoomOut}}</span><span><kbd>Esc</kbd> {{i18n:viewer.guide.shortcut.close}}</span>
+          <span><kbd>E</kbd> {{i18n:viewer.guide.shortcut.export}}</span><span data-theme-shortcut><kbd>T</kbd> {{i18n:viewer.guide.shortcut.theme}}</span><span><kbd>S</kbd> {{i18n:viewer.guide.shortcut.style}}</span><span><kbd>0</kbd> {{i18n:viewer.guide.shortcut.reset}}</span><span><kbd>+</kbd> {{i18n:viewer.guide.shortcut.zoomIn}}</span><span><kbd>-</kbd> {{i18n:viewer.guide.shortcut.zoomOut}}</span><span><kbd>Esc</kbd> {{i18n:viewer.guide.shortcut.close}}</span>
         </div>
         <p class="diagram-guide-feedback" id="diagram-guide-feedback" aria-live="polite"></p>
       </div>
@@ -5538,9 +5577,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
        ============================================================ */
 
     Archify.theme = (function () {
-      var STORAGE_KEY = 'archify-theme';
       var html = document.documentElement;
       var btn = document.getElementById('btn-theme');
+      if (html.hasAttribute('data-timber-theme')) {
+        if (btn) btn.remove();
+        var hint = document.querySelector('[data-theme-shortcut]');
+        if (hint) hint.remove();
+        return { toggle: function () { return false; } };
+      }
+      var STORAGE_KEY = 'archify-theme';
       var label = document.getElementById('theme-label');
 
       // localStorage can throw (blocked cookies, sandboxed iframes); the whole
@@ -13551,7 +13596,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           l: 'lens',
           f: 'present',
           e: 'export',
-          t: 'theme',
+          t: html.hasAttribute('data-timber-theme') ? null : 'theme',
           s: 'preset',
           '0': 'reset',
           '+': 'zoom-in',
@@ -13645,7 +13690,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       } else if (e.key === '/') {
         e.preventDefault();
         Archify.finder.open();
-      } else if (e.key === 't' || e.key === 'T') {
+      } else if ((e.key === 't' || e.key === 'T') && !document.documentElement.hasAttribute('data-timber-theme')) {
         e.preventDefault();
         Archify.theme.toggle();
       } else if (e.key === 's' || e.key === 'S') {

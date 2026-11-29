@@ -7,6 +7,9 @@ export type CodeLanguageId =
   | 'cpp'
   | 'objective-c'
   | 'objective-cpp'
+  | 'go' | 'rust' | 'python' | 'html' | 'css' | 'scss' | 'less'
+  | 'vue' | 'svelte' | 'astro' | 'json' | 'yaml' | 'toml'
+  | 'java' | 'kotlin' | 'csharp' | 'php' | 'ruby' | 'sql' | 'shell'
 
 export interface CodePosition {
   line: number
@@ -53,6 +56,20 @@ export interface CodeSymbol {
 export interface CodeServiceStatus {
   ok: boolean
   message?: string
+  mode?: 'semantic' | 'local'
+}
+
+export interface CodeCompletion { label: string; detail?: string; text?: string; snippet?: boolean }
+
+export type LanguageService = 'clangd' | 'typescript' | 'gopls' | 'rust-analyzer' | 'pyright' | 'local'
+
+export function languageServiceFor(languageId?: CodeLanguageId | null): LanguageService {
+  if (usesClangd(languageId)) return 'clangd'
+  if (languageId === 'go') return 'gopls'
+  if (languageId === 'rust') return 'rust-analyzer'
+  if (languageId === 'python') return 'pyright'
+  if (languageId === 'typescript' || languageId === 'typescriptreact' || languageId === 'javascript' || languageId === 'javascriptreact') return 'typescript'
+  return 'local'
 }
 
 const clangdLanguages = {
@@ -115,6 +132,19 @@ export function codeLanguageForPath(path: string): CodeLanguageId | null {
     case 'mjs':
     case 'cjs': return 'javascript'
     case 'jsx': return 'javascriptreact'
+    case 'go': return 'go'
+    case 'rs': return 'rust'
+    case 'py': case 'pyi': return 'python'
+    case 'html': case 'htm': return 'html'
+    case 'css': case 'scss': case 'less': case 'vue': case 'svelte': case 'astro': return ext
+    case 'json': case 'jsonc': return 'json'
+    case 'yaml': case 'yml': return 'yaml'
+    case 'toml': return 'toml'
+    case 'java': case 'php': case 'sql': return ext
+    case 'kt': case 'kts': return 'kotlin'
+    case 'cs': return 'csharp'
+    case 'rb': return 'ruby'
+    case 'sh': case 'bash': case 'zsh': return 'shell'
     default: return null
   }
 }

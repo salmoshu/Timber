@@ -279,8 +279,9 @@ export default function Reader() {
 
   // 面包屑分段（VSCode 风格：目录 › 目录 › 文件）
   const crumbs = activeDoc.path.split('/')
-  const hasModeTools = isMd || activeDoc.ext === 'txt' || isHtml
-  const annotationButton = hasModeTools && (
+  const canAnnotate = isMd || activeDoc.ext === 'txt' || isHtml
+  const hasModeTools = canAnnotate || activeDoc.ext === 'svg'
+  const annotationButton = canAnnotate && (
     <div className="rt-tool-group">
       <button
         className={`rt-btn ${annotationsOpen ? 'active' : ''}`}
@@ -376,7 +377,7 @@ export default function Reader() {
               onToggleEdit={() => setPagedEdit(true)}
             />
           )
-        ) : mode === 'source' ? (
+        ) : mode === 'source' && !isImage && !isExcel ? (
           <EditorPane />
         ) : isMd ? (
           <MarkdownView

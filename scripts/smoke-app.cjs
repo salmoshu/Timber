@@ -204,7 +204,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       win.webContents.on('console-message', (_event, level, message) => { if (level >= 3) consoleErrors.push(message) })
       await wait(() => evaluate("document.querySelector('.prose')?.textContent.includes('first-open')").catch(() => false), 'Cold-start Markdown argument was not opened')
       await openViewMenu()
-      check(await evaluate("document.querySelector('.tb-view-trigger').dataset.view === 'resources' && [...document.querySelectorAll('.tb-view-menu button:disabled')].map(option => option.dataset.view).join(',') === 'architecture,history'"), 'Project features are enabled for a single file')
+      check(await evaluate("document.querySelector('.tb-view-trigger').dataset.view === 'resources' && [...document.querySelectorAll('.tb-view-menu button:disabled')].map(option => option.dataset.view).join(',') === 'history'"), 'A single file should offer Explore for knowledge without offering Git history')
       await evaluate("document.querySelector('.tb-view-menu [aria-checked=true]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
       await wait(() => evaluate("!document.querySelector('.tb-view-menu') && document.activeElement === document.querySelector('.tb-view-trigger')"), 'Workspace menu Escape did not restore focus')
       await openViewMenu()
@@ -218,6 +218,12 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       win.webContents.sendInputEvent({ type: 'mouseDown', x: titleBlank.x, y: titleBlank.y, button: 'left', clickCount: 1 })
       win.webContents.sendInputEvent({ type: 'mouseUp', x: titleBlank.x, y: titleBlank.y, button: 'left', clickCount: 1 })
       await wait(() => evaluate("!document.querySelector('.tb-view-menu') && document.querySelector('.tb-view-trigger').dataset.view === 'resources' && getComputedStyle(document.querySelector('.tb-drag')).getPropertyValue('-webkit-app-region') === 'drag'"), 'Native click on titlebar whitespace did not dismiss the menu')
+      const singleFileSidebar = await evaluate("!!document.querySelector('.resource-sidebar')")
+      await chooseView('architecture')
+      await wait(() => evaluate("!!document.querySelector('.explore-empty') && !!document.querySelector('[data-explore-pane=architecture]:disabled') && !!document.querySelector('.kb:not([hidden])')"), 'Knowledge was inaccessible without a folder selected')
+      await chooseView('resources')
+      if (!singleFileSidebar) await evaluate("document.querySelector('.tb-btns button[title^=右侧边栏][aria-pressed=true]')?.click()")
+      await wait(() => evaluate("document.querySelector('.prose')?.textContent.includes('first-open')"), 'Returning from Explore did not restore the Markdown view')
       await openViewMenu()
       await evaluate("document.querySelector('.app-body').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))")
       await wait(() => evaluate("!document.querySelector('.tb-view-menu')"), 'Click on workspace whitespace did not dismiss the menu')
@@ -511,7 +517,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
 
       await evaluate("[...document.querySelectorAll('.proj-item')].find(button => button.textContent.includes('Project folder')).click()")
       await openViewMenu()
-      await wait(() => evaluate("['resources','architecture','history','knowledge'].every(view => !!document.querySelector('.tb-view-menu [data-view=' + view + ']:not(:disabled)'))"), 'Git folder did not enable all workspaces')
+      await wait(() => evaluate("[...document.querySelectorAll('.tb-view-menu button:not(:disabled)')].map(b => b.dataset.view).join(',') === 'resources,architecture,history' && document.querySelector('.tb-view-menu [data-view=architecture] strong')?.textContent === '探索'"), 'Git folder did not show the merged Explore entry')
       await wait(() => evaluate("!!document.querySelector('.tree-doc .doc-icon')"), 'Project file tree did not finish loading')
       check(await evaluate(`(() => {
         const icon = document.querySelector('.tree-doc .doc-icon')?.getBoundingClientRect()
@@ -726,7 +732,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await wait(() => evaluate("document.querySelector('.av-load-progress')?.getAttribute('aria-valuenow') === '65'"), 'Architecture initialization did not reach the data-ready progress stage')
       check(await evaluate("document.querySelector('.av-load-progress-track span')?.style.width === '65%'"), 'Architecture progress bar is not rendering its stage percentage')
       check(await evaluate("document.querySelector('.av-ai-title')?.textContent === 'AI 对话' && !!document.querySelector('.av-ai-optimize') && !document.querySelector('.av-ai-footnote') && ![...document.querySelectorAll('.av-ai-mode button')].length"), 'AI panel did not merge into a unified conversation with one-click optimization')
-      check(await evaluate("document.querySelector('.architecture-sidebar .av-ai-panel') && !document.querySelector('.arch-view .av-ai-panel') && !document.querySelector('.tb-set[title=\"AI 对话侧栏\"]').disabled"), 'AI conversation did not move to the reusable application right sidebar')
+      check(await evaluate("document.querySelector('.architecture-sidebar .av-ai-panel') && !document.querySelector('.arch-view .av-ai-panel') && !document.querySelector('.tb-set[title=\"探索侧栏\"]').disabled"), 'AI conversation was not retained in the Explore sidebar')
       check(await evaluate(`(() => {
         const composer = document.querySelector('.av-ai-composer')
         const input = composer.querySelector('textarea')
@@ -741,18 +747,60 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
         input.dispatchEvent(new Event('input', {bubbles:true}))
       })()`)
       await wait(() => evaluate("document.querySelector('.av-ai-input').getBoundingClientRect().height > 64"), 'Input did not grow automatically with multiline content')
-      check(await evaluate("getComputedStyle(document.querySelector('.av-ai-current-model')).display === 'none'"), 'Compact AI sidebar still shows crowded model controls')
+      check(await evaluate("getComputedStyle(document.querySelector('.av-ai-current-model')).display !== 'none' && !!document.querySelector('.av-ai-model-menu summary')?.getClientRects().length"), 'Compact AI sidebar does not expose the model picker')
       await evaluate("document.querySelector('.architecture-sidebar').style.width = '560px'")
       await wait(() => evaluate("getComputedStyle(document.querySelector('.av-ai-current-model')).display !== 'none' && getComputedStyle(document.querySelector('.av-ai-action-label')).display !== 'none'"), 'Wide AI sidebar did not reveal additional controls')
       await evaluate("document.querySelector('.architecture-sidebar').style.width = '280px'")
-      await wait(() => evaluate("getComputedStyle(document.querySelector('.av-ai-current-model')).display === 'none'"), 'AI sidebar did not restore its compact layout')
-      await chooseView('knowledge')
-      await wait(() => evaluate("!!document.querySelector('.kb-new:not(:disabled)')"), 'Knowledge workspace did not load')
+      await wait(() => evaluate("getComputedStyle(document.querySelector('.av-ai-current-model')).display !== 'none' && getComputedStyle(document.querySelector('.av-ai-action-label')).display === 'none'"), 'AI sidebar did not restore its compact layout')
+      const pane = (mode) => evaluate(`document.querySelector('[data-explore-pane="${mode}"]').click()`)
+      const focusedCanvas = () => evaluate("document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.name")
+      let graph
+      await wait(async () => {
+        const name = await focusedCanvas()
+        graph = win.webContents.mainFrame.frames.find((child) => name && child.name === name)
+        return !!graph
+      }, 'No architecture canvas for the graph lookup')
+      const canvasName = graph.name
+      const nodeName = await graph.executeJavaScript(`(() => {
+        const node = document.querySelector('.diagram-container svg [data-node-id]')
+        node.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        return node.getAttribute('data-node-label') || node.getAttribute('data-node-id')
+      })()`)
+      await wait(() => evaluate("!!document.querySelector('.graph-knowledge-action')"), 'Focusing an architecture node did not offer knowledge lookup')
+      await evaluate("document.querySelector('.graph-knowledge-action').click()")
+      await wait(() => evaluate(`document.querySelector('.kb:not([hidden]) .kb-graph-title strong')?.textContent === ${JSON.stringify(nodeName)} && !!document.querySelector('.kb-new:not(:disabled)')`), 'The node did not appear as a knowledge search hint')
+      check(await focusedCanvas() === canvasName, 'Knowledge lookup reloaded the architecture canvas')
+      await evaluate(`(() => {
+        const original = window.fetch
+        window.__knowledgeCalls = []
+        window.fetch = (input, init) => {
+          const pathname = new URL(typeof input === 'string' || input instanceof URL ? input : input.url, location.href).pathname
+          if (pathname.endsWith('/knowledge/index') && !window.__releaseKnowledgeIndex) {
+            return new Promise(resolve => { window.__releaseKnowledgeIndex = () => resolve(original(input, init)) })
+          }
+          if (pathname === '/api/knowledge/answer') {
+            window.__knowledgeCalls.push(JSON.parse(init.body))
+            return new Promise(resolve => { window.__releaseKnowledgeAnswer = () => resolve(new Response(
+              JSON.stringify({ answer: '固定提交中的答案是 43 [1]。', citationCount: 1, provider: 'codex' }),
+              { headers: { 'Content-Type': 'application/json' } }
+            )) })
+          }
+          return original(input, init)
+        }
+      })()`)
       await evaluate("document.querySelector('.kb-new').click()")
+      await wait(() => evaluate("!!document.querySelector('.kb-manager[open]')"), 'Knowledge management drawer did not open')
       await fill('#kb-name', '烟测知识库')
-      await evaluate("Array.from(document.querySelectorAll('.kb-project-choice')).find(label => label.textContent.includes('Project folder')).querySelector('input').click()")
+      await evaluate("(() => { const project = Array.from(document.querySelectorAll('.kb-project-choice')).find(label => label.textContent.includes('Project folder')).querySelector('input'); if (!project.checked) project.click() })()")
       await evaluate("document.querySelector('.kb-create button[type=submit]').click()")
-      await wait(() => evaluate("!!document.querySelector('.kb-search textarea')"), 'Knowledge composer is not available')
+      await wait(() => evaluate("!!window.__releaseKnowledgeIndex && !!document.querySelector('.kb-manager progress')"), 'Management drawer did not report index progress')
+      await evaluate("document.querySelector('[aria-label=\"关闭知识库管理\"]').click()")
+      await pane('architecture')
+      check(await evaluate("document.querySelector('.av-ai-input').value === 'one\\ntwo\\nthree\\nfour'"), 'Switching sidebar scope lost the architecture draft')
+      await evaluate("window.__releaseKnowledgeIndex()")
+      await pane('knowledge')
+      await wait(() => evaluate("!!document.querySelector('.kb-search textarea')"), 'Indexing did not finish after switching scopes')
+      check(await evaluate(`document.getElementById('kb-query').value === ${JSON.stringify(nodeName)} && document.querySelector('.kb-graph-context')?.textContent.includes('不跟随图谱版本')`), 'Live graph lookup did not preserve the node or distinguish the pinned version')
       check(await evaluate(`(() => {
         const composer = document.querySelector('.kb-search')
         return getComputedStyle(composer).borderRadius === '16px' &&
@@ -760,8 +808,27 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
           !!composer.querySelector('.kb-composer-submit')
       })()`), 'Knowledge input does not share the unified composer surface')
       await screenshot('studio-knowledge-composer.png', true)
+      await fill('#kb-query', 'answer')
+      await evaluate("document.querySelector('.kb-composer-submit button:first-child').click()")
+      await wait(() => evaluate("document.querySelector('.kb-hit')?.textContent.includes('index.ts')"), 'Knowledge sidebar did not return actual Git evidence')
+      check(await evaluate("window.__knowledgeCalls.length === 0"), 'Offline search called the model')
+      await evaluate("document.querySelector('.kb-composer-send[type=submit]').click()")
+      await wait(() => evaluate("!!window.__releaseKnowledgeAnswer"), 'Knowledge question did not reach the model request')
+      await chooseView('resources')
+      await evaluate("window.__releaseKnowledgeAnswer()")
       await chooseView('architecture')
-      checks.push('application-level AI sidebar, rocket action, automatic input growth and responsive controls')
+      await wait(() => evaluate("!!document.querySelector('.kb:not([hidden]) button.kb-citation')"), 'Knowledge answer was lost while outside Explore')
+      check(await evaluate("window.__knowledgeCalls[0].evidence.some(hit => hit.path === 'index.ts' && hit.text.includes('answer = 43') && /^[a-f0-9]{40}$/.test(hit.commit))"), 'Knowledge question did not use committed evidence')
+      await evaluate("document.querySelector('button.kb-citation').click()")
+      await wait(() => evaluate("document.querySelector('.kb-source-dialog[open] .kb-code-line[data-cited] code')?.textContent.includes('answer = 43')"), 'Knowledge citation did not open highlighted original source')
+      await evaluate("document.querySelector('[aria-label=\"关闭原文\"]').click()")
+      const selectedBase = await evaluate("document.querySelector('[aria-label=\"选择知识库\"]').value")
+      await evaluate("[...document.querySelectorAll('.proj-item')].find(button => button.textContent.includes('Ordinary folder')).click()")
+      await wait(() => evaluate("document.querySelector('.tb-context-name')?.textContent === 'Ordinary folder'"), 'Could not switch projects during Explore')
+      await evaluate("[...document.querySelectorAll('.proj-item')].find(button => button.textContent.includes('Project folder')).click()")
+      await wait(() => evaluate(`document.querySelector('.kb:not([hidden]) [aria-label="选择知识库"]')?.value === ${JSON.stringify(selectedBase)} && !!document.querySelector('.kb-answer')`), 'Changing projects lost the selected knowledge base or the answer')
+      await pane('architecture')
+      checks.push('Explore naming, shared sidebar, background indexing and Q&A, node hints, pinned citations and project-independent knowledge selection')
       await evaluate("document.querySelector('.av-ai-model-menu > summary').click()")
       await choose('[aria-label="架构 Agent"]', 'codex')
       check(await evaluate("document.querySelector('[aria-label=\"架构模型\"]').value === 'codex-default-smoke' && !!document.querySelector('[aria-label=\"速度\"]') && !!document.querySelector('[aria-label=\"权限\"]')"), 'Codex defaults or runtime options are missing')
@@ -796,7 +863,10 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
               const emit = value => controller.enqueue(encoder.encode(JSON.stringify(value) + '\\n'))
               const command = { event: 'progress', stage: 'tool', label: '执行命令', detail: 'git status', toolId: 'smoke-tool' }
               emit({ ...command, status: 'running', ...(index === 1 ? { toolKind: 'command', output: 'Scanning worktree…' } : {}) })
-              if (index >= 3) return
+              if (index >= 3) {
+                window.__archEmitRunning = () => emit({ event: 'progress', stage: 'tool', status: 'running', label: '读取更多上下文', detail: 'src/background.ts', toolId: 'smoke-extra-' + Date.now() })
+                return
+              }
               if (index === 1) {
                 window.__archAdvanceFirstTool = () => emit({ ...command, status: 'running', toolKind: 'command', output: 'Reading index…' })
                 window.__archCompleteFirstTool = () => {
@@ -855,16 +925,42 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
         return read?.querySelector('.arch-work-output')?.textContent === 'export const entry = 1' &&
           JSON.stringify(files) === JSON.stringify([['modified', 'src/entry.ts'], ['deleted', 'src/old.ts']])
       })()`), 'Expanded read and change operations did not show their reported data')
+      await evaluate("document.querySelector('.av-ai-model-menu > summary').click()")
+      await choose('[aria-label="架构 Agent"]', 'codex')
       await fill('.av-ai-input', '进一步说明调用链')
       await evaluate("document.querySelector('[aria-label=\"发送\"]').click()")
       await wait(() => evaluate("document.querySelectorAll('[aria-label=\"AI 回答\"]').length === 2 && document.querySelector('.ai-turn:last-child [aria-label=\"AI 回答\"]')?.textContent === '模拟完成 2'"), 'A follow-up replaced the previous turn or did not finish')
       check(await evaluate("document.querySelector('.ai-turn:last-child .arch-work-fold[aria-expanded=false]')?.textContent.startsWith('用时')"), 'Completed activity did not fold into its elapsed summary')
       await evaluate("document.querySelector('.ai-turn:last-child .arch-work-fold').click(); document.querySelector('.ai-turn:last-child .arch-work-tool button').click()")
       check(await evaluate("document.querySelector('.ai-turn:last-child .arch-work-output')?.textContent === 'clean'"), 'Activity from an older gateway did not retain its output')
-      check(await evaluate("window.__archRequests[1]?.history?.[0]?.prompt === '当前架构如何工作？' && window.__archRequests[1]?.options.model === 'kimi-session-smoke'"), 'A follow-up did not carry the session context and model')
+      check(await evaluate(`(() => {
+        const current = window.__archRequests[1]
+        return current?.agent === 'codex' && current.options.model === 'codex-default-smoke' &&
+          current.prompt === '进一步说明调用链' && current.history?.[0]?.prompt === '当前架构如何工作？' &&
+          current.history[0].answer.includes('模拟') && current.history[0].provider.startsWith('kimi') &&
+          !JSON.stringify(current.history).includes('Reading index') &&
+          document.querySelector('.ai-turn:last-child .ai-handoff')?.textContent.includes('Kimi Code → Codex')
+      })()`), 'The model switch did not carry the original goal and attributed answer into the same session')
       await fill('.av-ai-input', '停止这轮请求')
       await evaluate("document.querySelector('[aria-label=\"发送\"]').click()")
       await wait(() => evaluate("window.__archRequests.length === 3 && !!document.querySelector('[aria-label=\"停止当前请求\"]')"), 'Stop control did not appear')
+      await evaluate(`(() => {
+        const transcript = document.querySelector('.av-ai-conversation')
+        transcript.style.maxHeight = '140px'
+        transcript.scrollTop = transcript.scrollHeight
+        transcript.dispatchEvent(new Event('scroll', { bubbles: true }))
+      })()`)
+      await evaluate("document.querySelector('.av-ai-conversation').scrollTop = 0; document.querySelector('.av-ai-conversation').dispatchEvent(new Event('scroll', { bubbles: true })); window.__archEmitRunning()")
+      await wait(() => evaluate("[...document.querySelectorAll('.arch-work-tool-label')].some(label => label.textContent === '读取更多上下文') && !!document.querySelector('.ai-jump-latest')"), 'Reading older messages did not suspend bottom following')
+      check(await evaluate("document.querySelector('.av-ai-conversation').scrollTop === 0"), 'New process output pulled the transcript away from older messages')
+      await evaluate("document.querySelector('.ai-jump-latest').click(); window.__archEmitRunning()")
+      await wait(() => evaluate(`(() => {
+        const transcript = document.querySelector('.av-ai-conversation')
+        return transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 2 && !document.querySelector('.ai-jump-latest')
+      })()`), 'Transcript did not stick to the latest process output at the bottom')
+      await screenshot('architecture-chat-polish.png', true)
+      await evaluate("document.querySelector('.av-ai-conversation').style.maxHeight = ''")
+      checks.push('chat follows new output at the bottom, preserves upward reading and jumps back to latest')
       await evaluate("document.querySelector('[aria-label=\"停止当前请求\"]').click()")
       await wait(() => evaluate("document.querySelector('.ai-turn:last-child .ai-outcome')?.textContent === '已停止'"), 'Stopping a turn lost its status')
       const sessionId = await evaluate("document.querySelector('.ai-thread-select').value")
@@ -880,6 +976,48 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await wait(() => evaluate("document.querySelectorAll('.ai-turn').length === 3 && document.querySelectorAll('[aria-label=\"AI 回答\"]').length === 2"), 'Reopening a session lost turns or answers')
       await evaluate("window.fetch = window.__archOriginalFetch; undefined")
       checks.push('persistent project sessions, multi-turn context, Markdown streaming, tool timeline and stop without a real model call')
+
+      await evaluate(`(() => {
+        const original = window.fetch.bind(window)
+        window.__backgroundOriginalFetch = original
+        window.__backgroundRun = { started: false, aborted: false, finished: false }
+        window.fetch = (input, init) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+          if (!url.includes('/ai/arch')) return original(input, init)
+          window.__backgroundRun.started = true
+          init?.signal?.addEventListener('abort', () => { window.__backgroundRun.aborted = true }, { once: true })
+          return new Promise(resolve => setTimeout(() => {
+            const encoder = new TextEncoder()
+            const stream = new ReadableStream({
+              start(controller) {
+                controller.enqueue(encoder.encode(JSON.stringify({ event: 'result', result: { ok: true, answer: '后台回答已完成', cli: 'kimi' } }) + '\\n'))
+                controller.close()
+              }
+            })
+            window.__backgroundRun.finished = true
+            resolve(new Response(stream, { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } }))
+          }, 700))
+        }
+      })()`)
+      await choose('[aria-label="会话模式"]', 'ask')
+      await fill('.av-ai-input', '切换项目后仍要继续吗？')
+      await evaluate("document.querySelector('[aria-label=\"发送\"]').click()")
+      await wait(() => evaluate("window.__backgroundRun.started"), 'Background project request did not start')
+      await evaluate("[...document.querySelectorAll('.proj-item')].find(button => button.textContent.includes('Ordinary folder')).click()")
+      await wait(() => evaluate("window.__backgroundRun.finished && document.querySelector('.architecture-workspace')?.hidden && document.querySelector('.architecture-sidebar .ai-turn:last-child .av-ai-answer')?.textContent === '后台回答已完成'"), 'Switching projects stopped or hid the background result').catch(async () => {
+        const state = await evaluate(`(() => ({
+          run: window.__backgroundRun,
+          workspaces: [...document.querySelectorAll('.architecture-workspace')].map(workspace => ({ hidden: workspace.hidden, text: workspace.querySelector('.ai-turn:last-child')?.textContent, answers: [...workspace.querySelectorAll('.av-ai-answer')].map(answer => answer.textContent) })),
+          activeProject: document.querySelector('.proj-item.active')?.textContent,
+          view: document.querySelector('.tb-view-trigger')?.dataset.view
+        }))()`)
+        throw new Error('Background switch diagnostics: ' + JSON.stringify(state))
+      })
+      check(await evaluate("window.__backgroundRun.aborted === false"), 'Project switching aborted the AI request signal')
+      await evaluate("[...document.querySelectorAll('.proj-item')].find(button => button.textContent.includes('Project folder')).click()")
+      await wait(() => evaluate("!document.querySelector('.architecture-workspace')?.hidden && document.querySelector('.architecture-sidebar .ai-turn:last-child .av-ai-answer')?.textContent === '后台回答已完成' && !document.querySelector('[aria-label=\"停止当前请求\"]')"), 'The original project did not restore its completed AI session')
+      await evaluate("window.fetch = window.__backgroundOriginalFetch; undefined")
+      checks.push('AI streams keep running across project switches and restore in their original workspace')
 
       await chooseView('history')
       await wait(() => evaluate("document.querySelector('.tb-view-trigger').dataset.view === 'history' && document.querySelectorAll('.hv-row').length === 2 && !!document.querySelector('.hv-day h3')"), 'Folder history navigation or date grouping failed')
@@ -980,7 +1118,10 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       check(await evaluate("![...document.querySelectorAll('.resource-sidebar .sb-tabs button')].some(button => button.textContent.trim() === 'Git')"), 'Resource sidebar showed Git for an ordinary folder')
       await chooseView('architecture')
       await wait(() => evaluate("document.querySelector('.av-frame')?.srcdoc.includes('浏览页') && document.querySelector('.av-frame').srcdoc.includes('服务')"), 'Source files without Git did not produce a real architecture diagram')
-      check(await evaluate("!document.querySelector('.av-toolbar select') && ![...document.querySelectorAll('.av-mode button')].some(button => button.textContent.trim() === '对比') && document.querySelector('.ai-ref-chip')?.textContent === '当前目录'"), 'Ordinary architecture exposed Git refs or used a Git reference in AI')
+      check(await evaluate(`(() => {
+        const workspace = document.querySelector('.architecture-workspace:not([hidden])')
+        return workspace && !workspace.querySelector('.av-toolbar select') && ![...workspace.querySelectorAll('.av-mode button')].some(button => button.textContent.trim() === '对比') && document.querySelector('.architecture-sidebar:not([hidden]) .ai-ref-chip')?.textContent === '当前目录'
+      })()`), 'Ordinary architecture exposed Git refs or used a Git reference in AI')
 
       const extra = path.join(ordinaryDir, 'refresh-module')
       fs.mkdirSync(extra)
@@ -988,14 +1129,13 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await evaluate("document.querySelector('.av-refresh').click()")
       await wait(() => evaluate("document.querySelector('.av-frame')?.srcdoc.includes('refresh-module')"), 'Refreshing architecture did not rescan current working files')
       const chooseArchMode = label => evaluate(`[...document.querySelectorAll('.av-mode button')].find(button => button.textContent.trim() === ${JSON.stringify(label)}).click()`)
-      await chooseArchMode('矩阵')
-      await wait(() => evaluate("document.querySelector('.av-matrix-summary')?.textContent.includes('3 组件') && !!document.querySelector('.av-matrix .am-hit')"), 'A plain folder did not show its updated dependency matrix')
-      await chooseArchMode('洞察')
+      check(await evaluate("![...document.querySelectorAll('.av-mode button')].some(button => button.textContent.trim() === '矩阵')"), 'Explore still exposes the old matrix tab')
+      await chooseArchMode('架构分析')
       await wait(() => evaluate("document.querySelector('.av-insights')?.textContent.includes('最强耦合') && document.querySelector('.av-insights').textContent.includes('浏览页 → 服务')"), 'Static insights were not available without Git')
       check(await evaluate("!/热点|热度|近 300 提交/.test(document.querySelector('.av-insights').textContent) && window.__plainRequests.history.length === 0"), 'Ordinary insights exposed or requested history-only data')
       await evaluate("window.__restorePlainFetch()")
       check(!fs.existsSync(path.join(ordinaryDir, '.git')), 'Architecture analysis initialized Git in a plain folder')
-      checks.push('ordinary folder architecture, refreshed sources, matrix and static insights with no Git history')
+      checks.push('ordinary folder architecture, refreshed sources and static analysis with no Git history')
 
       const repairedSavedGraph = await evaluate(`(async () => {
         const components = Array.from({ length: 28 }, (_, index) => ({ id: 'module_' + index, type: 'backend', label: 'Module ' + index,
@@ -1010,7 +1150,6 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       check(repairedSavedGraph.ok && repairedSavedGraph.columns === 6 && repairedSavedGraph.ratio >= 1.5 && repairedSavedGraph.ratio <= 2.2,
         'A valid old single-column save did not reflow through desktop archRender: ' + JSON.stringify(repairedSavedGraph))
       checks.push('desktop renderer reflows old single-column architecture saves into a real landscape SVG')
-
 
       const chooseProject = (name) => evaluate(`[...document.querySelectorAll('.proj-item button, button.proj-item')].find(button => button.textContent.includes(${JSON.stringify(name)})).click()`)
       const canvas = async () => {
@@ -1037,7 +1176,12 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       check((await sidebars()).every(visible => !visible) && await evaluate(`(() => {
         const app = document.querySelector('.app-surface').getBoundingClientRect()
         const map = document.querySelector('.av-frame').getBoundingClientRect()
-        return ['x', 'y', 'width', 'height'].every(prop => Math.abs(app[prop] - map[prop]) < 1)
+        const bar = document.querySelector('.graph-presentation-bar')
+        const barBounds = bar.getBoundingClientRect()
+        return Math.abs(app.x - map.x) < 1 && Math.abs(app.width - map.width) < 1 &&
+          Math.abs(app.bottom - map.bottom) < 1 && Math.abs(app.y - barBounds.y) < 1 &&
+          Math.abs(barBounds.bottom - map.y) < 1 &&
+          bar.querySelector('.graph-presentation-exit').textContent.includes('退出全屏')
       })()`), 'Architecture presentation did not use the entire application surface')
       await sourceCanvas.executeJavaScript("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
       await waitStage(false)
@@ -1061,13 +1205,26 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
         const original = window.fetch
         const library = await window.timber.readArchLibrary(${JSON.stringify(ordinaryDir)})
         const seed = library.diagrams.find(item => item.id === library.activeId).spec
+        window.__namedSpec = {
+          ...seed,
+          meta: { ...seed.meta, title: 'AI 更新的规格', quality_profile: 'showcase' },
+          components: seed.components.map((component, index) => ({
+            ...component,
+            pos: [40 + index * 100, 308],
+            size: [120, 60],
+            ...(index === 0 ? { label: 'CPowerSolut 相对定位', sublabel: 'COptionalDualSolut · 逐频质控/宽巷辅助' } : {})
+          })),
+          connections: seed.connections.map((connection, index) => index === 0 ? {
+            ...connection, variant: 'return', fromSide: 'left', toSide: 'right', via: [[160, 308], [1920, 308]]
+          } : connection)
+        }
         window.__restoreNamedFetch = () => { window.fetch = original }
         window.fetch = (input, init) => {
           const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url, location.href)
           if (!url.pathname.endsWith('/ai/arch')) return original(input, init)
           window.__namedRequest = JSON.parse(init.body)
           return new Promise(resolve => {
-            window.__resolveNamedRequest = () => resolve(new Response(JSON.stringify({ ok: true, spec: { ...seed, meta: { ...seed.meta, title: 'AI 更新的规格' } } }), {
+            window.__resolveNamedRequest = () => resolve(new Response(JSON.stringify({ ok: true, spec: window.__namedSpec }), {
               headers: { 'Content-Type': 'application/json' }
             }))
           })
@@ -1083,8 +1240,11 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await evaluate("window.__resolveNamedRequest()")
       await wait(() => evaluate(`(async () => {
         const library = await window.timber.readArchLibrary(${JSON.stringify(ordinaryDir)})
-        return library.diagrams.find(item => item.name === '模块依赖').spec.meta.title === 'AI 更新的规格'
-      })()`), 'The optimization result was not saved to the diagram that started it')
+        const diagram = library.diagrams.find(item => item.name === '模块依赖')
+        return diagram.spec.meta.title === 'AI 更新的规格' && diagram.spec.meta.quality_profile === 'standard' &&
+          diagram.spec.layout === undefined && diagram.spec.components.every(component => component.size && component.pos) &&
+          diagram.spec.connections.every(connection => connection.variant !== 'return')
+      })()`), 'The optimization result was not saved with schema-safe connections to the diagram that started it')
       check(await evaluate(`(async () => {
         const library = await window.timber.readArchLibrary(${JSON.stringify(ordinaryDir)})
         return document.querySelector('.av-frame')?.title === '部署拓扑' && library.diagrams.find(item => item.name === '部署拓扑').spec.meta.title !== 'AI 更新的规格'
@@ -1093,6 +1253,48 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await openDiagram('模块依赖')
       await wait(() => evaluate("document.querySelector('.av-frame')?.title === '模块依赖'"), 'Could not reopen the optimized diagram')
       checks.push('in-flight optimization updates only its original saved diagram')
+
+      await evaluate(`(async () => {
+        const original = window.fetch
+        const library = await window.timber.readArchLibrary(${JSON.stringify(ordinaryDir)})
+        window.__beforeTimeout = JSON.stringify(library.diagrams)
+        const source = library.diagrams.find(item => item.name === '部署拓扑').spec
+        window.__restoreTimeoutFetch = () => { window.fetch = original }
+        window.fetch = (input, init) => {
+          const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url, location.href)
+          if (!url.pathname.endsWith('/ai/arch')) return original(input, init)
+          window.__stagedRequest = JSON.parse(init.body)
+          const encoder = new TextEncoder()
+          const stream = new ReadableStream({ start(controller) {
+            const emit = event => controller.enqueue(encoder.encode(JSON.stringify(event) + '\\n'))
+            emit({ event: 'source', spec: source })
+            emit({ event: 'progress', stage: 'agent', status: 'running', label: '正在核对关键实现并深化架构图' })
+            window.__finishWithTimeout = () => {
+              emit({ event: 'result', result: { ok: false, error: 'timeout', message: 'AI 深化超过 4 分钟', output: 'RAW_CPP_TOOL_OUTPUT' } })
+              controller.close()
+            }
+          } })
+          return Promise.resolve(new Response(stream, { headers: { 'Content-Type': 'application/x-ndjson' } }))
+        }
+      })()`)
+      await evaluate("document.querySelector('.av-ai-optimize').click()")
+      await wait(() => evaluate("document.querySelector('.av-ai-live strong')?.textContent === '正在核对关键实现并深化架构图'"), 'Optimization did not enter the model stage')
+      check(await evaluate("window.__stagedRequest.action === 'optimize' && !window.__stagedRequest.context.spec && document.querySelector('.av-frame')?.title === '模块依赖'"), 'Optimization resent the saved spec or replaced the current diagram with its preview')
+      await evaluate("document.querySelector('.av-source').click()")
+      await wait(() => evaluate("document.querySelector('.av-frame')?.title === '源码预览' && !!document.querySelector('.av-ai-live')"), 'Source preview was unavailable while the model was running')
+      await evaluate("window.__finishWithTimeout()")
+      await wait(() => evaluate("document.querySelector('.ai-turn:last-child .av-ai-error strong')?.textContent === 'AI 深化超时'"), 'Deepening timeout did not show a phase-specific status')
+      check(await evaluate(`(async () => {
+        const library = await window.timber.readArchLibrary(${JSON.stringify(ordinaryDir)})
+        return JSON.stringify(library.diagrams) === window.__beforeTimeout &&
+          document.querySelector('.av-frame')?.title === '源码预览' &&
+          !document.querySelector('.ai-turn:last-child .av-ai-error').textContent.includes('RAW_CPP_TOOL_OUTPUT')
+      })()`), 'Timeout lost the preview, changed a saved diagram, or exposed tool output as an error')
+      await evaluate("window.__restoreTimeoutFetch()")
+      await openDiagram('模块依赖')
+      await wait(() => evaluate("document.querySelector('.av-frame')?.title === '模块依赖'"), 'Could not reopen the retained diagram after timeout')
+      checks.push('source preview survives AI timeout without overwriting saved diagrams')
+
       await diagramMenu('部署拓扑', '重命名…')
       await fill('.app-dialog input', '部署架构')
       await evaluate("document.querySelector('.app-dialog button[type=submit]').click()")
@@ -1101,7 +1303,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await evaluate("document.querySelector('.app-dialog button[type=submit]').click()")
       await wait(() => evaluate("document.querySelector('.sb-arch-count')?.textContent === '1' && document.querySelector('.av-frame')?.title === '模块依赖'"), 'Deleting one diagram deleted or replaced another')
 
-      await evaluate("document.querySelector('.tb-set[title=\"AI 对话侧栏\"]').click()")
+      await evaluate("document.querySelector('.tb-set[title=\"探索侧栏\"]').click()")
       check((await sidebars()).join(',') === 'true,false', 'Could not start with only one sidebar open')
       const savedCanvas = await canvas()
       await savedCanvas.executeJavaScript("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true }))")
@@ -1160,9 +1362,9 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await wait(() => evaluate("document.querySelector('.tb-view-trigger')?.dataset.view === 'history'"), 'The Git project lost its history preference on restart')
       await chooseView('architecture')
       await wait(() => evaluate("document.querySelector('.sb-arch-row[aria-pressed=true] span')?.textContent === '旧版保存架构' && document.querySelector('.av-frame')?.title === '旧版保存架构'"), 'Legacy architecture did not migrate into the new library')
-      check(fs.readdirSync(path.join(temp, 'profile/architecture-library')).filter(name => name.endsWith('.json')).length === 2, 'Saved diagrams were not stored separately by project')
+      check([projectDir, ordinaryDir].every(folder => fs.existsSync(path.join(folder, '.timber/arch/diagrams.json'))), 'Saved diagrams were not stored separately in each project')
       checks.push('the previous default prompt and saved diagram migrate without losing the original architecture')
-      await wait(() => evaluate("[...document.querySelectorAll('.av-mode button')].some(button => button.textContent.trim() === '对比') && !!document.querySelector('.av-toolbar select option[value=smoke-base]')"), 'Returning to Git did not restore architecture comparison or tag selection')
+      await wait(() => evaluate("[...document.querySelectorAll('.architecture-workspace:not([hidden]) .av-mode button')].some(button => button.textContent.trim() === '对比') && !!document.querySelector('.architecture-workspace:not([hidden]) .av-toolbar select option[value=smoke-base]')"), 'Returning to Git did not restore architecture comparison or tag selection')
       await chooseArchMode('对比')
       let comparison
       await wait(async () => {

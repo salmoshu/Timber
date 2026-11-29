@@ -7,14 +7,16 @@ import { THEME_PALETTES, type ThemeId } from '../utils/settings'
 import TypographySettings from './TypographySettings'
 import EditorSettings from './EditorSettings'
 import AgentSettings from './AgentSettings'
+import ToolSettings from './ToolSettings'
 
-type Section = 'appearance' | 'typography' | 'reading' | 'editor' | 'ai' | 'version'
+type Section = 'appearance' | 'typography' | 'reading' | 'editor' | 'ai' | 'tools' | 'version'
 const SECTIONS: Array<{ key: Section; icon: Section; label: string }> = [
   { key: 'appearance', icon: 'appearance', label: '外观' },
   { key: 'typography', icon: 'typography', label: '字体与排版' },
   { key: 'reading', icon: 'reading', label: '阅读与标注' },
   { key: 'editor', icon: 'editor', label: '编辑器' },
   { key: 'ai', icon: 'ai', label: 'AI' },
+  { key: 'tools', icon: 'editor', label: '工具与集成' },
   { key: 'version', icon: 'version', label: '版本' }
 ]
 
@@ -212,6 +214,7 @@ export default function SettingsView() {
       </div>
 
       <div className="st-body-wrap">
+        {section === 'tools' && <ToolSettings />}
         {section === 'appearance' && (
           <div className="st-card">
             <div className="st-card-title">外观</div>

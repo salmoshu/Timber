@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -10,22 +13,25 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const maxDocBytes = 8 << 20 // 8MB
 
 type server struct {
-	token     string
-	registry  *registry
-	anns      *annotationStore
-	assets    string
-	remotes   *remoteRegistry
-	knowledge *knowledgeStore
+	token        string
+	registry     *registry
+	anns         *annotationStore
+	assets       string
+	remotes      *remoteRegistry
+	knowledge    *knowledgeStore
+	resourceTree resourceDirectoryCache
 }
 
 func (s *server) routes(mux *http.ServeMux) {
 	s.anns = newAnnotationStore()
 	s.registerKnowledge(mux)
+	s.registerUAViewer(mux)
 
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true, "version": version})
@@ -36,6 +42,7 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/projects/{id}", s.auth(s.handleRemoveProject))
 	mux.HandleFunc("POST /api/projects/{id}/rescan", s.auth(s.handleRescan))
 	mux.HandleFunc("GET /api/projects/{id}/tree", s.auth(s.handleTree))
+	mux.HandleFunc("POST /api/projects/{id}/tree/changes", s.auth(s.handleResourceTreeChanges))
 	mux.HandleFunc("GET /api/projects/{id}/doc", s.auth(s.handleReadDoc))
 	mux.HandleFunc("GET /api/projects/{id}/search", s.auth(s.handleSearch))
 	mux.HandleFunc("PUT /api/projects/{id}/doc", s.auth(s.handleWriteDoc))
@@ -51,6 +58,7 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/projects/{id}/git/show/{sha}/diff", s.auth(s.handleGitShowDiff))
 	mux.HandleFunc("GET /api/projects/{id}/entire/checkpoint", s.auth(s.handleEntireCheckpoint))
 	mux.HandleFunc("GET /api/projects/{id}/entire/sessions", s.auth(s.handleEntireSessions))
+	mux.HandleFunc("POST /api/projects/{id}/entire/install", s.auth(s.handleEntireInstall))
 	mux.HandleFunc("GET /api/projects/{id}/entire/status", s.auth(s.handleEntireStatus))
 	mux.HandleFunc("POST /api/projects/{id}/entire/enable", s.auth(s.handleEntireEnable))
 	mux.HandleFunc("GET /api/projects/{id}/entire/transcript", s.auth(s.handleEntireTranscript))
@@ -58,6 +66,8 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects/{id}/entire/sync", s.auth(s.handleEntireSync))
 	mux.HandleFunc("GET /api/projects/{id}/entire/search", s.auth(s.handleEntireSearch))
 	mux.HandleFunc("GET /api/projects/{id}/arch/refs", s.auth(s.handleArchRefs))
+	mux.HandleFunc("GET /api/projects/{id}/arch/library", s.auth(s.handleReadArchLibrary))
+	mux.HandleFunc("PUT /api/projects/{id}/arch/library", s.auth(s.handleWriteArchLibrary))
 	mux.HandleFunc("GET /api/projects/{id}/arch/spec", s.auth(s.handleArchSpec))
 	mux.HandleFunc("GET /api/projects/{id}/arch/insights", s.auth(s.handleArchInsights))
 	mux.HandleFunc("POST /api/projects/{id}/ai/arch", s.auth(s.handleAiArch))
@@ -199,6 +209,15 @@ func (s *server) handleTree(w http.ResponseWriter, r *http.Request) {
 	if p == nil {
 		return
 	}
+	query := r.URL.Query()
+	if query.Has("nameQuery") {
+		s.handleResourceTreeNames(w, r, p, query)
+		return
+	}
+	if query.Has("dir") {
+		s.handleResourceTreePage(w, r, p, query)
+		return
+	}
 	if p.Kind == "file" {
 		info, err := os.Stat(filepath.Join(p.Path, p.File))
 		if err != nil {
@@ -209,7 +228,11 @@ func (s *server) handleTree(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, &DocNode{Name: p.Name, Type: "dir", Children: []*DocNode{{Name: p.File, Path: p.File, Type: "doc", Ext: ext, Size: info.Size()}}})
 		return
 	}
-	tree, err := scanTreeExts(p.Path, parseExts(r.URL.Query().Get("exts")))
+	var exts map[string]bool
+	if query.Get("all") != "1" {
+		exts = parseExts(query.Get("exts"))
+	}
+	tree, err := scanTree(p.Path, exts)
 	if err != nil {
 		writeError(w, 500, err.Error())
 		return
@@ -249,10 +272,15 @@ func (s *server) handleReadDoc(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, err.Error())
 		return
 	}
+	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		writeError(w, http.StatusUnsupportedMediaType, "无法按文本预览此文件，仅支持 UTF-8 文本")
+		return
+	}
 	writeJSON(w, 200, map[string]any{
 		"path":    query.Get("path"),
 		"ext":     strings.ToLower(strings.TrimPrefix(filepath.Ext(abs), ".")),
 		"content": string(data),
+		"hash":    fmt.Sprintf("%x", sha256.Sum256(data)),
 		"size":    info.Size(),
 		"mtime":   info.ModTime(),
 	})
@@ -264,10 +292,12 @@ func (s *server) handleWriteDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Path    string `json:"path"`
-		Content string `json:"content"`
+		Path     string `json:"path"`
+		Content  string `json:"content"`
+		BaseHash string `json:"baseHash,omitempty"`
 	}
-	if err := readJSON(r, &req); err != nil {
+	// JSON may escape otherwise valid text (quotes, control characters, CRLF).
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 6*maxDocBytes+8192)).Decode(&req); err != nil {
 		writeError(w, 400, "请求体解析失败")
 		return
 	}
@@ -276,17 +306,48 @@ func (s *server) handleWriteDoc(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, err.Error())
 		return
 	}
-	// 原子写入：tmp + rename
-	tmp := abs + ".timber.tmp"
-	if err := os.WriteFile(tmp, []byte(req.Content), 0o644); err != nil {
+	if len(req.Content) > maxDocBytes || strings.IndexByte(req.Content, 0) >= 0 {
+		writeError(w, http.StatusRequestEntityTooLarge, "仅可保存不超过 8 MB 的 UTF-8 文本")
+		return
+	}
+	info, err := os.Stat(abs)
+	if err != nil || !info.Mode().IsRegular() {
+		writeError(w, 404, "文件不存在或不是普通文件")
+		return
+	}
+	if req.BaseHash != "" {
+		if info.Size() > maxDocBytes {
+			writeError(w, http.StatusConflict, "文件已在外部修改，未覆盖磁盘内容")
+			return
+		}
+		current, readErr := readSearchFile(abs)
+		if readErr != nil || fmt.Sprintf("%x", sha256.Sum256(current)) != req.BaseHash {
+			writeError(w, http.StatusConflict, "文件已在外部修改，未覆盖磁盘内容")
+			return
+		}
+	}
+	// Store the temporary sibling on the same volume for atomic replacement.
+	f, err := os.CreateTemp(filepath.Dir(abs), ".timber-edit-*")
+	if err != nil {
 		writeError(w, 500, err.Error())
 		return
 	}
-	if err := os.Rename(tmp, abs); err != nil {
+	defer os.Remove(f.Name())
+	err = f.Chmod(info.Mode().Perm())
+	if err == nil {
+		_, err = f.WriteString(req.Content)
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), abs)
+	}
+	if err != nil {
 		writeError(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]bool{"ok": true})
+	writeJSON(w, 200, map[string]any{"ok": true, "hash": fmt.Sprintf("%x", sha256.Sum256([]byte(req.Content))), "size": len(req.Content)})
 }
 
 func (s *server) handleListAnnotations(w http.ResponseWriter, r *http.Request) {

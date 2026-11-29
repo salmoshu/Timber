@@ -157,8 +157,8 @@ export async function saveKnowledgeBase(
   return { base, changes, changed }
 }
 
-export async function searchKnowledge(base: KnowledgeBase, query: string, signal: AbortSignal) {
-  const results = await Promise.allSettled(base.sources.map(async (source) => {
+export async function searchKnowledge(sources: KnowledgePin[], query: string, signal: AbortSignal) {
+  const results = await Promise.allSettled(sources.map(async (source) => {
     const params = new URLSearchParams({ commit: source.commit, q: query, limit: '6' })
     const hits = await projectRequest<KnowledgeHit[]>(source, 'GET', `search?${params}`, signal)
     return hits.map((hit): KnowledgeEvidence => ({ ...hit, projectId: source.projectId, projectName: source.name }))
@@ -179,16 +179,18 @@ export function readKnowledgeFile(evidence: KnowledgeEvidence, line: number, sig
 }
 
 export async function askKnowledge(question: string, agent: ArchAgentKind, skill: KnowledgeWritingSkill,
-  evidence: KnowledgeEvidence[], signal: AbortSignal) {
+  evidence: KnowledgeEvidence[], signal: AbortSignal, context?: { model?: string; history?: { prompt: string; answer: string }[] }) {
   const { ai, aiAgent } = useStore.getState().settings
   const hasAPI = [ai.baseUrl, ai.apiKey, ai.model].every((value) => value.trim())
   const configured = agent === 'auto' && hasAPI ? 'api' : agent
-  const options = configured === 'auto' ? undefined : archRuntimeOptionsForAgent(aiAgent.providers[configured], configured)
+  const options = configured === 'auto' ? undefined : archRuntimeOptionsForAgent({ ...aiAgent.providers[configured],
+    model: context?.model?.trim() || aiAgent.providers[configured].model }, configured)
   return api<KnowledgeAnswer>('POST', '/api/knowledge/answer', {
     question,
     agent,
     skill: skill || undefined,
     options,
+    history: context?.history,
     ai: configured === 'api' ? ai : undefined,
     evidence: evidence.map(({ projectName, path, commit, firstLine, lastLine, text }) =>
       ({ projectName, path, commit, firstLine, lastLine, text }))

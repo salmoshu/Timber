@@ -18,9 +18,13 @@ const sharedUrl = await compile(resolve(root, 'src/shared/code.ts'))
 const workspaceUrl = await compile(resolve(root, 'src/main/clangd-workspace.ts'), {
   "from '@shared/code'": `from '${sharedUrl}'`
 })
+const localSymbolsUrl = await compile(resolve(root, 'src/main/local-code-index.ts'), {
+  "from '../shared/code'": `from '${sharedUrl}'`
+})
 const moduleUrl = await compile(resolve(root, 'src/main/code-lsp.ts'), {
   "from '@shared/code'": `from '${sharedUrl}'`,
   "from './clangd-workspace'": `from '${workspaceUrl}'`,
+  "from './local-code-index'": `from '${localSymbolsUrl}'`,
   "from 'vscode-jsonrpc/node.js'": `from '${pathToFileURL(require.resolve('vscode-jsonrpc/node')).href}'`
 })
 const { CodeLanguageService, absoluteCodePath } = await import(moduleUrl)
@@ -147,9 +151,10 @@ test('clangd can start again after an executable launch failure', { timeout: 40_
   try {
     await mkdir(retryFixture, { recursive: true })
     await writeFile(resolve(retryFixture, 'main.c'), source)
-    await assert.rejects(service.syncDocument(input))
+    assert.equal(await service.syncDocument(input), 'local')
+    assert.ok((await service.documentSymbols(input)).some((item) => item.name === 'boot'))
     options.clangdPath = clangd
-    await service.syncDocument(input)
+    assert.equal(await service.syncDocument(input), 'semantic')
     const symbols = await service.documentSymbols(input)
     assert.ok(symbols.some((item) => item.name === 'boot'))
   } finally {

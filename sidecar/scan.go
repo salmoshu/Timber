@@ -243,28 +243,32 @@ func countDocsExts(root string, exts map[string]bool) int {
 	return n
 }
 
-// scanTreeExts 按指定扩展名集构建文档树。
-// v0.5.9 前经全局 docExts 暂存传参——/tree 并发请求（文档树 + 源码树同时加载）会互相
-// 覆盖扩展名集，导致源码树偶尔只剩文档格式；改为显式传参，无共享状态。
-func scanTreeExts(root string, exts map[string]bool) (*DocNode, error) {
-	return scanTree(root, exts)
+// scanTree keeps directories before files in the result. A nil selector
+// lists all regular files, while a non-nil selector is the document filter.
+// Spend the scan budget breadth-first so a generated or nested checkout
+// cannot hide the repository's root files by being scanned first.
+func scanTree(root string, exts map[string]bool) (*DocNode, error) {
+	return scanTreeWithLimit(root, exts, 20000)
 }
 
-// scanTree 构建文档树（目录在前、名字排序）。
-// 上限 maxDocs 防失控（node_modules 等已跳过，正常项目难以触达）；触达时根节点
-// 带 truncated=true，前端提示「文件过多已省略」——不再静默截断（v0.6.9）。
-func scanTree(root string, exts map[string]bool) (*DocNode, error) {
-	const maxDocs = 20000
+func scanTreeWithLimit(root string, exts map[string]bool, maxFiles int) (*DocNode, error) {
+	rootNode := &DocNode{Name: filepath.Base(root), Type: "dir"}
+	type pendingDirectory struct {
+		path string
+		node *DocNode
+	}
+	queue := []pendingDirectory{{root, rootNode}}
 	count := 0
-	hitCap := false
-	var walk func(dir, rel string) *DocNode
-	walk = func(dir, rel string) *DocNode {
-		node := &DocNode{Name: filepath.Base(dir), Path: rel, Type: "dir"}
-		entries, err := os.ReadDir(dir)
+	for i := 0; i < len(queue); i++ {
+		current := queue[i]
+		entries, err := os.ReadDir(current.path)
 		if err != nil {
-			return node
+			if i == 0 {
+				return nil, err
+			}
+			continue
 		}
-		sort.Slice(entries, func(i, j int) bool {
+		sort.SliceStable(entries, func(i, j int) bool {
 			a, b := entries[i], entries[j]
 			if a.IsDir() != b.IsDir() {
 				return a.IsDir()
@@ -274,24 +278,29 @@ func scanTree(root string, exts map[string]bool) (*DocNode, error) {
 		for _, e := range entries {
 			name := e.Name()
 			childRel := name
-			if rel != "" {
-				childRel = rel + "/" + name
+			if current.node.Path != "" {
+				childRel = current.node.Path + "/" + name
 			}
 			if e.IsDir() {
 				if skipName(name) {
 					continue
 				}
-				sub := walk(filepath.Join(dir, name), childRel)
 				// 保留空目录（以及暂时没有匹配文件的目录），让新建文件夹后立即可见、可继续操作。
-				node.Children = append(node.Children, sub)
+				node := &DocNode{Name: name, Path: childRel, Type: "dir"}
+				current.node.Children = append(current.node.Children, node)
+				queue = append(queue, pendingDirectory{filepath.Join(current.path, name), node})
 				continue
 			}
-			if !matchesFileType(name, exts) {
+			if exts != nil && !matchesFileType(name, exts) {
 				continue
 			}
-			if count >= maxDocs {
-				hitCap = true
+			if exts == nil && !e.Type().IsRegular() {
+				// Do not discover symlinks, devices or pipes as text files.
 				continue
+			}
+			if count >= maxFiles {
+				rootNode.Truncated = true
+				return rootNode, nil
 			}
 			info, _ := e.Info()
 			var size int64
@@ -299,15 +308,11 @@ func scanTree(root string, exts map[string]bool) (*DocNode, error) {
 				size = info.Size()
 			}
 			count++
-			node.Children = append(node.Children, &DocNode{
+			current.node.Children = append(current.node.Children, &DocNode{
 				Name: name, Path: childRel, Type: "doc", Ext: strings.ToLower(filepath.Ext(name)), Size: size,
 			})
 		}
-		return node
 	}
-	rootNode := walk(root, "")
-	rootNode.Name = filepath.Base(root)
-	rootNode.Truncated = hitCap
 	return rootNode, nil
 }
 

@@ -1,21 +1,21 @@
-// 架构洞察：概览 / 循环依赖 / 热点组件 / 最强耦合 / IPC 通道 / 组件明细。
+// 架构分析：概览 / 循环依赖 / 热点组件 / 最强耦合 / IPC 通道 / 组件明细。
 // 仅走 sidecar HTTP（dev:web 可用）；缓存在组件内，refreshSeq 变化即重拉。
 import { useEffect, useMemo, useState } from 'react'
 import type { ArchInsights as ArchInsightsData, EntireCouplingPair } from '@shared/types'
 import { archInsights, entireCoupling } from '../api'
-import { apiCallFor, useStore } from '../store'
+import { apiCallFor } from '../store'
 import { archErrorText } from './ArchitectureView'
 
 interface Props {
-  /** 快照 ref（洞察为单 ref 视图） */
+  projectId: string
+  hasHistory: boolean
+  /** 快照 ref（架构分析为单 ref 视图） */
   refName: string
   /** 刷新代际：变化即重拉 */
   refreshSeq: number
 }
 
-export default function ArchInsightsView({ refName, refreshSeq }: Props) {
-  const activeProjectId = useStore((s) => s.activeProjectId)
-  const hasHistory = useStore((s) => Boolean(s.gitRefs?.head))
+export default function ArchInsightsView({ projectId, hasHistory, refName, refreshSeq }: Props) {
   const [data, setData] = useState<ArchInsightsData | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -23,7 +23,7 @@ export default function ArchInsightsView({ refName, refreshSeq }: Props) {
   const [sessionPairs, setSessionPairs] = useState<EntireCouplingPair[] | null>(null)
 
   useEffect(() => {
-    const id = activeProjectId
+    const id = projectId
     if (!id) return
     let stale = false
     setLoading(true)
@@ -49,17 +49,17 @@ export default function ArchInsightsView({ refName, refreshSeq }: Props) {
     return () => {
       stale = true
     }
-  }, [activeProjectId, refName, refreshSeq])
+  }, [projectId, refName, refreshSeq])
 
   useEffect(() => {
     setSessionPairs(null)
-    if (!activeProjectId || !hasHistory) return
+    if (!projectId || !hasHistory) return
     let stale = false
-    entireCoupling(activeProjectId, 200, apiCallFor(activeProjectId))
+    entireCoupling(projectId, 200, apiCallFor(projectId))
       .then((r) => { if (!stale && r.ok) setSessionPairs(r.pairs) })
       .catch(() => {})
     return () => { stale = true }
-  }, [activeProjectId, hasHistory, refreshSeq])
+  }, [projectId, hasHistory, refreshSeq])
 
   // 组件 id → 展示名（环/边/通道清单里的 id 统一转 label）
   const labelOf = useMemo(() => {
@@ -98,7 +98,7 @@ export default function ArchInsightsView({ refName, refreshSeq }: Props) {
       .slice(0, 20)
   }, [sessionPairs, data])
 
-  if (loading) return <div className="hv-loading">架构洞察加载中…</div>
+  if (loading) return <div className="hv-loading">架构分析加载中…</div>
   if (error) return <div className="hv-empty">{error}</div>
   if (!data) return null
 

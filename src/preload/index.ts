@@ -11,6 +11,7 @@ const bridge: TimberBridge = {
   },
   getApiInfo: () => ipcRenderer.invoke('api:info'),
   codeSyncDocument: (document) => ipcRenderer.invoke('code:sync', document),
+  codeCompletion: (document, position) => ipcRenderer.invoke('code:completion', document, position),
   codeDefinition: (document, position) => ipcRenderer.invoke('code:definition', document, position),
   codeReferences: (document, position) => ipcRenderer.invoke('code:references', document, position),
   codeHover: (document, position) => ipcRenderer.invoke('code:hover', document, position),
@@ -71,6 +72,8 @@ const bridge: TimberBridge = {
     ipcRenderer.on('api-info-changed', listener)
     return () => ipcRenderer.removeListener('api-info-changed', listener)
   },
+  openUAViewer: (projectId, ref, mode, options) => ipcRenderer.invoke('ua-viewer:open', projectId, ref, mode, options),
+  closeUAViewer: (sessionId) => ipcRenderer.invoke('ua-viewer:close', sessionId),
   archRender: (specJson, cacheKey) => ipcRenderer.invoke('arch:render', specJson, cacheKey),
   readArchLibrary: (projectKey) => ipcRenderer.invoke('arch:library:read', projectKey),
   writeArchLibrary: (projectKey, library) => ipcRenderer.invoke('arch:library:write', projectKey, library),

@@ -285,7 +285,8 @@ var symRulesByExt = map[string][]symRule{
 	},
 	// c/c++：宽松匹配函数定义（行尾断行、不含分号），抓不到就略过
 	".c": {
-		{regexp.MustCompile(`(?m)^(?:[\w:*&<>]+\s+)+(\w+)\s*\([^;]*$`), "func"},
+		{regexp.MustCompile(`(?m)^[ \t]*(?:[\w:*&<>]+[ \t]+)+(?:\w+::)*(\w+)[ \t]*\([^;{\n]*(?:\{|$)`), "func"},
+		{regexp.MustCompile(`(?m)^[ \t]*(?:class|struct|enum(?:[ \t]+class)?)[ \t]+(\w+)\b[^;\n]*(?:\{|$)`), "type"},
 	},
 }
 

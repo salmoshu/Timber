@@ -1,0 +1,372 @@
+/* Timber's Archify classic skin for the version-pinned UA dashboard.
+   Paint only: retain UA's geometry, hit targets, focus, and layout. */
+:root[data-timber-appearance] {
+  --timber-background: #fcfcfc;
+  --timber-sidebar: #f7f7f8;
+  --timber-panel: #ffffff;
+  --timber-text: #18181b;
+  --timber-accent: #1947ca;
+  --timber-code: #f1f1f3;
+  --timber-dot: color-mix(in srgb, var(--timber-text) 14%, var(--timber-panel));
+  --timber-card-shadow: 0 1px 1px #1118270d, 0 6px 12px #1118270f;
+  /* Semantic strokes from Archify Classic, applied to UA's own node kinds. */
+  --timber-tone-blue: #0891b2;
+  --timber-tone-green: #059669;
+  --timber-tone-violet: #7c3aed;
+  --timber-tone-amber: #d97706;
+  --timber-tone-rose: #e11d48;
+  --timber-tone-orange: #ea580c;
+  --timber-tone-teal: #0c6b70;
+  --timber-tone-neutral: #64748b;
+  --timber-tone-danger: #b92f42;
+
+  --timber-line: color-mix(in srgb, var(--timber-text) 13%, var(--timber-panel));
+  --timber-line-strong: color-mix(in srgb, var(--timber-text) 21%, var(--timber-panel));
+  --timber-text-secondary: color-mix(in srgb, var(--timber-text) 82%, var(--timber-panel));
+  --timber-text-muted: color-mix(in srgb, var(--timber-text) 68%, var(--timber-panel));
+  --timber-edge: var(--timber-accent);
+
+  /* UA writes its own preset variables inline. Timber owns the embedded
+     palette, but keeps UA's semantic tokens and state-specific behavior. */
+  --color-root: var(--timber-background) !important;
+  --color-surface: var(--timber-sidebar) !important;
+  --color-elevated: var(--timber-panel) !important;
+  --color-panel: var(--timber-panel) !important;
+  --color-text-primary: var(--timber-text) !important;
+  --color-text-secondary: var(--timber-text-secondary) !important;
+  --color-text-muted: var(--timber-text-muted) !important;
+  --color-accent: var(--timber-accent) !important;
+  --color-accent-dim: color-mix(in srgb, var(--timber-accent) 77%, var(--timber-text)) !important;
+  --color-accent-bright: color-mix(in srgb, var(--timber-accent) 85%, var(--timber-text)) !important;
+  --color-border-subtle: var(--timber-line) !important;
+  --color-border-medium: var(--timber-line-strong) !important;
+  --color-edge: var(--timber-edge) !important;
+  --color-edge-dim: color-mix(in srgb, var(--timber-accent) 16%, var(--timber-panel)) !important;
+  --color-edge-dot: var(--timber-dot) !important;
+  --color-accent-overlay-bg: color-mix(in srgb, var(--timber-accent) 8%, transparent) !important;
+  --color-accent-overlay-border: color-mix(in srgb, var(--timber-accent) 32%, transparent) !important;
+  --glass-bg: color-mix(in srgb, var(--timber-panel) 84%, transparent) !important;
+  --glass-bg-heavy: var(--timber-panel) !important;
+  --glass-border: var(--timber-line) !important;
+  --glass-border-heavy: var(--timber-line-strong) !important;
+  --scrollbar-thumb: color-mix(in srgb, var(--timber-text) 24%, transparent) !important;
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--timber-text) 36%, transparent) !important;
+  --glow-accent: color-mix(in srgb, var(--timber-accent) 18%, transparent) !important;
+  --glow-accent-strong: color-mix(in srgb, var(--timber-accent) 34%, transparent) !important;
+  --glow-accent-pulse: color-mix(in srgb, var(--timber-accent) 48%, transparent) !important;
+  --kbd-bg: var(--timber-code) !important;
+
+  --color-node-file: var(--timber-tone-blue) !important;
+  --color-node-function: var(--timber-tone-green) !important;
+  --color-node-class: var(--timber-tone-violet) !important;
+  --color-node-module: var(--timber-tone-amber) !important;
+  --color-node-concept: var(--timber-tone-rose) !important;
+  --color-node-config: var(--timber-tone-teal) !important;
+  --color-node-document: var(--timber-tone-blue) !important;
+  --color-node-service: var(--timber-tone-violet) !important;
+  --color-node-table: var(--timber-tone-teal) !important;
+  --color-node-endpoint: var(--timber-tone-orange) !important;
+  --color-node-pipeline: var(--timber-tone-rose) !important;
+  --color-node-schema: var(--timber-tone-amber) !important;
+  --color-node-resource: var(--timber-tone-neutral) !important;
+  --color-node-article: var(--timber-accent);
+  --color-node-entity: var(--timber-tone-blue);
+  --color-node-topic: var(--timber-tone-amber);
+  --color-node-claim: var(--timber-tone-green);
+  --color-node-source: var(--timber-tone-neutral);
+  --color-diff-changed: var(--timber-tone-danger) !important;
+  --color-diff-affected: var(--timber-tone-amber) !important;
+  --color-diff-changed-dim: color-mix(in srgb, var(--timber-tone-danger) 22%, transparent) !important;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans Mono CJK SC", "Microsoft YaHei", monospace;
+  --font-heading: var(--font-sans) !important;
+  color-scheme: light;
+}
+
+:root[data-timber-appearance="dark"] {
+  --timber-background: #111113;
+  --timber-sidebar: #0c0c0e;
+  --timber-panel: #19191c;
+  --timber-text: #f0f0f2;
+  --timber-accent: #9bb3ff;
+  --timber-code: #1c1c20;
+  --timber-card-shadow: 0 5px 12px #0005;
+  --timber-tone-blue: #22d3ee;
+  --timber-tone-green: #34d399;
+  --timber-tone-violet: #a78bfa;
+  --timber-tone-amber: #fbbf24;
+  --timber-tone-rose: #fb7185;
+  --timber-tone-orange: #fb923c;
+  --timber-tone-teal: #6ac4da;
+  --timber-tone-neutral: #94a3b8;
+  --timber-tone-danger: #ff8895;
+  color-scheme: dark;
+}
+
+[data-timber-appearance] .noise-overlay::before { content: none; }
+
+/* Theme lives in Timber's Appearance settings. Identify the pinned UA
+   picker by its icon rather than localized title text. */
+[data-timber-appearance] button[title]:has(path[d="M12 2a7 7 0 0 0 0 14 4 4 0 0 1 0 8 10 10 0 0 0 0-20z"]) {
+  display: none;
+}
+
+[data-timber-appearance] .noise-overlay > header h1 {
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+[data-timber-appearance] .react-flow__background {
+  background-color: var(--timber-panel) !important;
+}
+
+[data-timber-appearance] .react-flow__background-pattern.dots {
+  fill: var(--timber-dot);
+}
+
+[data-timber-appearance] .react-flow {
+  border: 0;
+  border-radius: 0;
+  background: var(--timber-panel);
+  --xy-edge-stroke: var(--timber-edge);
+  --xy-controls-button-background-color: var(--timber-panel);
+  --xy-controls-button-background-color-hover: var(--timber-code);
+  --xy-controls-button-border-color: var(--timber-line);
+  --xy-controls-button-color: var(--timber-text-secondary);
+  --xy-controls-button-color-hover: var(--timber-accent);
+  --xy-controls-box-shadow: var(--timber-card-shadow);
+}
+
+[data-timber-appearance] .noise-overlay > header,
+[data-timber-appearance] [data-timber-ua-inspector] {
+  font-family: var(--font-sans);
+}
+[data-timber-appearance] .noise-overlay > header button {
+  font-family: inherit;
+  font-size: 12px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+[data-timber-ua-tools] { position: relative; flex: none; z-index: 40; }
+.timber-ua-icon-button {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  place-items: center;
+  border: 1px solid var(--timber-line);
+  border-radius: 6px;
+  background: var(--timber-panel);
+  color: var(--timber-text-secondary);
+}
+.timber-ua-icon-button:hover, .timber-ua-icon-button[aria-expanded="true"]:hover {
+  background: var(--timber-code);
+  color: var(--timber-accent);
+}
+.timber-ua-icon-button:focus-visible, .timber-ua-menu-panel button:focus-visible {
+  outline: 2px solid var(--timber-accent);
+  outline-offset: 1px;
+}
+.timber-ua-menu-panel {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  display: grid;
+  gap: 2px;
+  min-width: 155px;
+  max-width: calc(100vw - 24px);
+  padding: 4px;
+  border: 1px solid var(--timber-line);
+  border-radius: 8px;
+  background: var(--timber-panel);
+  box-shadow: var(--timber-card-shadow);
+}
+.timber-ua-menu-panel[hidden], #timber-ua-inspector[hidden] { display: none !important; }
+.timber-ua-menu-panel > button,
+.timber-ua-menu-panel > div > div > button:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  white-space: nowrap;
+  text-align: left;
+  background: transparent;
+  color: var(--timber-text);
+}
+.timber-ua-menu-panel > button:hover,
+.timber-ua-menu-panel > div > div > button:first-child:hover { background: var(--timber-code); }
+.timber-ua-menu-panel > div > div > .absolute {
+  position: absolute;
+  inset: 0 calc(100% + 9px) auto auto;
+  margin: 0;
+  max-height: min(440px, calc(100dvh - 145px));
+  overflow: auto;
+  background: var(--timber-panel);
+}
+[data-timber-ua-inspector] {
+  position: relative;
+  display: flex;
+  flex: 0 0 clamp(235px, 22vw, 338px);
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--timber-line);
+  background: var(--timber-sidebar);
+}
+[data-timber-ua-inspector][data-collapsed] { flex-basis: 40px; }
+.timber-ua-inspector-head {
+  position: absolute;
+  inset: 4px 4px auto auto;
+  z-index: 1;
+}
+#timber-ua-inspector { min-height: 0; flex: 1; }
+#timber-ua-inspector > div > div:first-child { padding-inline-end: 40px; min-height: 38px; }
+#timber-ua-inspector button { letter-spacing: normal; }
+
+[data-timber-appearance] .react-flow__edge-path {
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* v2.9.8 emits a few structural strokes inline. Keep the contrast tiers
+   (including the dimmed off-path connections) and the native stroke widths. */
+[data-timber-appearance] .react-flow__edge-path[style*="stroke: rgba(212, 165, 116"],
+[data-timber-appearance] .react-flow__edge[data-testid^="rf__edge-fs-"] .react-flow__edge-path {
+  stroke: var(--timber-edge) !important;
+}
+[data-timber-appearance] .react-flow__edge-path[style*="stroke: rgba(212, 165, 116, 0.08)"] {
+  stroke: var(--color-edge-dim) !important;
+}
+[data-timber-appearance] .react-flow__edge-path[style*="stroke: rgba(212, 165, 116, 0.2)"] {
+  stroke: color-mix(in srgb, var(--timber-accent) 36%, var(--timber-panel)) !important;
+}
+[data-timber-appearance] .react-flow__edge-path[style*="stroke: rgba(212, 165, 116, 0.8)"] {
+  stroke: var(--timber-accent) !important;
+}
+[data-timber-appearance] .react-flow__edge-text {
+  fill: var(--timber-text-secondary) !important;
+}
+[data-timber-appearance] .react-flow__edge-text[style*="rgba(163, 151, 135"] {
+  opacity: .4;
+}
+
+[data-timber-appearance] .react-flow__controls {
+  overflow: hidden;
+  border: 1px solid var(--timber-line);
+  border-radius: 10px;
+  background: var(--timber-panel);
+}
+
+[data-timber-appearance] .react-flow__controls-button:focus-visible {
+  outline: 2px solid var(--timber-accent);
+  outline-offset: -2px;
+}
+
+[data-timber-appearance] .react-flow__minimap {
+  border: 1px solid var(--timber-line);
+  border-radius: 10px;
+  box-shadow: var(--timber-card-shadow);
+}
+
+/* Same rect-card edges as Archify. Leave the layer and node type strips,
+   outline rings, and the diff halo intact. */
+[data-timber-appearance] :is(
+  .react-flow__node-custom,
+  .react-flow__node-layer-cluster,
+  .react-flow__node-portal,
+  .react-flow__node-container,
+  .react-flow__node-domain-cluster,
+  .react-flow__node-flow-node,
+  .react-flow__node-step-node
+) > div {
+  border-radius: 6px;
+}
+
+[data-timber-appearance] :is(
+  .react-flow__node-custom,
+  .react-flow__node-layer-cluster,
+  .react-flow__node-portal,
+  .react-flow__node-domain-cluster,
+  .react-flow__node-flow-node,
+  .react-flow__node-step-node
+) > div:not(.node-glow, .diff-changed-glow, .diff-affected-glow, .animate-accent-pulse) {
+  box-shadow:
+    var(--tw-inset-shadow, 0 0 transparent),
+    var(--tw-inset-ring-shadow, 0 0 transparent),
+    var(--tw-ring-offset-shadow, 0 0 transparent),
+    var(--tw-ring-shadow, 0 0 transparent),
+    var(--timber-card-shadow) !important;
+}
+
+[data-timber-appearance] .react-flow__node-domain-cluster > div {
+  border-width: 1px;
+}
+
+[data-timber-appearance] :is(.react-flow__node-domain-cluster, .react-flow__node-flow-node, .react-flow__node-step-node)
+  > div:not(.border-accent, .node-glow, .animate-accent-pulse) {
+  background-color: color-mix(in srgb, var(--timber-accent) 5%, var(--timber-panel));
+}
+
+[data-timber-appearance] :is(.react-flow__node-custom, .react-flow__node-layer-cluster) > div > .absolute:first-child {
+  width: 3px;
+  border-radius: 0;
+  opacity: .8;
+}
+
+[data-timber-appearance] .react-flow__node-container > div {
+  background: color-mix(in srgb, var(--timber-text) 2.6%, var(--timber-panel)) !important;
+}
+
+[data-timber-appearance] .react-flow__node-container > div:not([style*="--color-diff-changed"]) {
+  border-color: var(--timber-line-strong) !important;
+}
+
+[data-timber-appearance] .react-flow__node-container > div[aria-expanded="true"]:not([style*="--color-diff-changed"]),
+[data-timber-appearance] .react-flow__node-container > div:focus-visible {
+  border-color: var(--timber-accent) !important;
+}
+
+[data-timber-appearance] :is(.react-flow__node-layer-cluster, .react-flow__node-container, .react-flow__node-domain-cluster,
+  .react-flow__node-flow-node, .react-flow__node-step-node) .font-heading,
+[data-timber-appearance] .react-flow__node-custom [title].font-heading {
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+[data-timber-appearance] .react-flow__node-layer-cluster .tracking-wider[style],
+[data-timber-appearance] .react-flow__node-container > div > .font-heading[style] {
+  color: var(--timber-text-muted) !important;
+}
+
+[data-timber-appearance] .react-flow__node-portal > div {
+  border-width: 1px !important;
+  border-color: var(--timber-line-strong) !important;
+}
+
+/* The pinned Prism renderer uses a fixed dark syntax theme inline. Keep the
+   token types and file/lesson line highlights, but paint text to its surface. */
+[data-timber-appearance] pre.prism-code,
+[data-timber-appearance] pre.prism-code .token {
+  color: var(--timber-text) !important;
+}
+[data-timber-appearance] pre.prism-code .token:is(.comment, .prolog, .doctype, .cdata, .namespace) {
+  color: var(--timber-text-muted) !important;
+}
+[data-timber-appearance] pre.prism-code .token:is(.string, .char, .attr-value, .regex, .inserted) {
+  color: var(--timber-tone-green) !important;
+}
+[data-timber-appearance] pre.prism-code .token:is(.keyword, .boolean, .constant, .builtin) {
+  color: var(--timber-tone-violet) !important;
+}
+[data-timber-appearance] pre.prism-code .token:is(.number, .symbol, .changed) {
+  color: var(--timber-tone-amber) !important;
+}
+[data-timber-appearance] pre.prism-code .token:is(.function, .class-name, .property, .tag, .selector, .attr-name) {
+  color: var(--timber-tone-blue) !important;
+}
+[data-timber-appearance] pre.prism-code .token:is(.deleted, .important) {
+  color: var(--timber-tone-danger) !important;
+}

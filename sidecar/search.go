@@ -4,12 +4,15 @@ package main
 // 大小写不敏感；HTML 先剥标签再匹配；限量返回防止超大项目拖垮。
 
 import (
+	"bytes"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // SearchMatch 一条命中：行号 + 上下文片段。
@@ -73,6 +76,15 @@ func snippetAround(line, needle string) string {
 	return s
 }
 
+func readSearchFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, maxDocBytes+1))
+}
+
 func (s *server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	p := s.project(w, r)
 	if p == nil {
@@ -85,6 +97,7 @@ func (s *server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	exts := parseExts(r.URL.Query().Get("exts"))
 	needle := strings.ToLower(q)
+	ctx := r.Context()
 	files := []SearchFileResult{}
 	total := 0
 	truncated := false
@@ -94,26 +107,32 @@ func (s *server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		searchRoot = filepath.Join(p.Path, p.File)
 	}
 	_ = filepath.WalkDir(searchRoot, func(path string, d fs.DirEntry, err error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err != nil || truncated {
 			return nil
 		}
 		name := d.Name()
 		if d.IsDir() {
-			if skipDirs[name] {
+			if path != searchRoot && skipName(name) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		ext := strings.ToLower(filepath.Ext(name))
-		if !matchesFileType(name, exts) || ext == ".xlsx" || ext == ".xls" {
+		if !d.Type().IsRegular() || !matchesFileType(name, exts) || ext == ".xlsx" || ext == ".xls" {
 			return nil
 		}
 		info, err := d.Info()
 		if err != nil || info.Size() > maxDocBytes {
 			return nil
 		}
-		data, err := os.ReadFile(path)
-		if err != nil {
+		data, err := readSearchFile(path)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil || len(data) > maxDocBytes || bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
 			return nil
 		}
 		rel, err := filepath.Rel(p.Path, path)
@@ -121,13 +140,18 @@ func (s *server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		fr := SearchFileResult{Path: toSlash(rel), Ext: ext, Matches: []SearchMatch{}}
-		for i, raw := range strings.Split(string(data), "\n") {
-			line := plainTextForSearch(strings.TrimRight(raw, "\r"), ext)
+		for remaining, lineNumber := data, 1; len(remaining) > 0; lineNumber++ {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			raw, rest, _ := bytes.Cut(remaining, []byte{'\n'})
+			remaining = rest
+			line := plainTextForSearch(strings.TrimRight(string(raw), "\r"), ext)
 			if !strings.Contains(strings.ToLower(line), needle) {
 				continue
 			}
 			if len(fr.Matches) < searchMaxPerFile && total < searchMaxTotal {
-				fr.Matches = append(fr.Matches, SearchMatch{Line: i + 1, Text: snippetAround(line, q)})
+				fr.Matches = append(fr.Matches, SearchMatch{Line: lineNumber, Text: snippetAround(line, q)})
 				total++
 			}
 			fr.Count++
@@ -145,6 +169,9 @@ func (s *server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 
+	if ctx.Err() != nil {
+		return
+	}
 	writeJSON(w, 200, map[string]any{
 		"query":     q,
 		"files":     files,

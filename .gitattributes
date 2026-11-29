@@ -1,0 +1,6 @@
+# Keep the pinned dashboard chunks byte-for-byte as shipped upstream.
+vendor/understand-anything-viewer/dist/assets/*.js -text -diff
+vendor/understand-anything-viewer/dist/assets/*.css -text -diff
+# Timber's own adapters remain normal diffable source files.
+vendor/understand-anything-viewer/dist/assets/timber-*.js text diff
+vendor/understand-anything-viewer/dist/assets/timber-*.css text diff

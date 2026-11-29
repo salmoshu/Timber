@@ -124,7 +124,7 @@ func (s *server) handleEntireStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, entireSetupStatus{Root: p.Path, Agents: []string{}})
 		return
 	}
-	cli, _ := exec.LookPath("entire")
+	cli, _ := s.entireCLI()
 	writeJSON(w, 200, readEntireSetup(r.Context(), root, cli))
 }
 
@@ -138,7 +138,7 @@ func (s *server) handleEntireEnable(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "当前项目不是 Git 仓库")
 		return
 	}
-	cli, err := exec.LookPath("entire")
+	cli, err := s.entireCLI()
 	if err != nil {
 		writeError(w, 422, "项目所在环境未找到 Entire CLI")
 		return

@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { ArchSpec } from '@shared/types'
+import type { ArchSpec, UAViewerMode } from '@shared/types'
 import { archAiGenerate, type AiArchProgress, type AiArchResult } from '../api'
 import { apiCallFor, useStore } from '../store'
 import { DEFAULT_ARCHITECTURE_PROMPT } from '../utils/settings'
 import { AGENT_LABELS, CLI_AGENTS, agentEffortChoices, archRuntimeOptionsForAgent, effectiveArchAgent, type ArchAgentKind, type ArchAgentOptions, type ArchChatMode } from '../utils/archAgentOptions'
 import { appendArchActivity, presentArchActivity } from '../utils/archActivity'
-import { createArchSession, finishArchTurn, readArchConversation, recentArchExchanges, saveArchConversation, type AiFailure, type ArchChatSession, type ArchChatTurn, type ArchConversation } from '../utils/archConversation'
+import { createArchSession, finishArchTurn, readArchConversation, saveArchConversation, type AiFailure, type ArchChatSession, type ArchChatTurn, type ArchConversation } from '../utils/archConversation'
+import { portableConversation } from '../utils/portableConversation'
 import { askConfirm, askInput } from '../utils/dialogs'
 import { connectionLabel, useAgentConnections } from '../utils/useAgentConnections'
 import AgentOptionFields from './AgentOptionFields'
 import ArchActivityTimeline, { ArchAssistantMarkdown } from './ArchActivityTimeline'
-import { IconAnnotation, IconChevronDown, IconCopy, IconPlus, IconSettings } from './icons'
+import { IconAnnotation, IconChevronDown, IconClose, IconCopy, IconFlow, IconPlus, IconSettings } from './icons'
 import './ArchAiPanel.css'
 
 function apiFailure(r: AiArchResult): AiFailure {
@@ -41,7 +42,7 @@ function apiFailure(r: AiArchResult): AiFailure {
 }
 
 /** sidecar 错误码 → 可操作的错误卡片；CLI 的 stderr/stdout 不再被丢弃。 */
-function aiFailure(r: AiArchResult): AiFailure {
+function aiFailure(r: AiArchResult, sourceReady: boolean): AiFailure {
   switch (r.error) {
     case 'no-cli':
       return {
@@ -52,12 +53,17 @@ function aiFailure(r: AiArchResult): AiFailure {
       }
     case 'api':
       return apiFailure(r)
+    case 'source':
+      return {
+        title: '源码结构提取失败',
+        detail: r.message ?? '无法读取当前项目的源码',
+        hint: '检查项目目录和所选版本后重试。'
+      }
     case 'timeout':
       return {
-        title: 'AI 生成超时',
+        title: sourceReady ? 'AI 深化超时' : 'AI 生成超时',
         detail: r.message ?? '本次请求超出服务的等待时间',
-        hint: '简化描述、减少需要分析的模块后重试；也可以检查网络或更换响应更快的模型。',
-        output: r.output,
+        hint: sourceReady ? '可先查看源码图，再重试 AI 深化。' : '检查连接，或在运行选项中选择响应更快的模型后重试。',
         showSettings: true
       }
     case 'parse':
@@ -108,6 +114,19 @@ function stripConnLabels(spec: unknown): unknown {
   return clone
 }
 
+function normalizeArchSpec(spec: ArchSpec): ArchSpec {
+  const variants = new Set(['default', 'emphasis', 'security', 'dashed'])
+  let changed = false
+  const connections = spec.connections?.map((connection) => {
+    if (connection.variant === undefined || variants.has(connection.variant)) return connection
+    changed = true
+    const normalized = { ...connection }
+    delete normalized.variant
+    return normalized
+  })
+  return changed ? { ...spec, connections } : spec
+}
+
 function cliName(cli?: string): string {
   return cli === 'codex' ? 'Codex' : 'Kimi'
 }
@@ -122,7 +141,9 @@ export interface ArchAiContext {
 }
 
 const CHAT_MODES: Record<ArchChatMode, string> = { auto: '自动', ask: '问答', edit: '调整' }
-const ACTION_LABELS = { ask: '问答', edit: '调整架构', optimize: '一键优化' }
+const ACTION_LABELS = { ask: '问答', edit: '调整架构', optimize: '一键优化', 'ua-domain': '生成业务图' }
+const UA_DOMAIN_DEFAULT_PROMPT = '根据当前工作区生成业务图'
+const UA_DOMAIN_FOCUS_LIMIT = 300
 
 function inferChatAction(prompt: string): 'edit' | 'ask' {
   return /[?？]\s*$/.test(prompt) ||
@@ -147,7 +168,8 @@ function TurnCard({ turn, onRetry, onReuse, canRetry, readingHistory }: {
   const failure = turn.failure
   const outcome = turn.status === 'stopped' ? '已停止' : turn.status === 'error' ? '请求失败' : turn.result
   return (
-    <article className="ai-turn" aria-label={ACTION_LABELS[turn.action]}>
+    <article className="ai-turn" data-status={turn.status} aria-label={ACTION_LABELS[turn.action]}>
+      {turn.handoff && <div className="ai-handoff" title="本轮带入对话与任务结果，不包含上一个后端的工具状态">上下文交接 · {AGENT_LABELS[turn.handoff.from]} → {AGENT_LABELS[turn.backend]} · {turn.handoff.count} 轮</div>}
       <div className="ai-user-message">
         <div className="ai-user-meta">
           <span>{ACTION_LABELS[turn.action]}</span>
@@ -159,6 +181,7 @@ function TurnCard({ turn, onRetry, onReuse, canRetry, readingHistory }: {
 
       <div className="ai-response">
         <div className="ai-response-meta">
+          <span className={`ai-agent-mark ${turn.backend}`} aria-hidden="true">{AGENT_LABELS[turn.backend].slice(0, 1)}</span>
           <strong>{AGENT_LABELS[turn.backend]}</strong>
           {turn.model && <span className="ai-turn-model" title={turn.model}>{turn.model}</span>}
           {turn.usage && <span className="ai-turn-usage" title="输入 / 输出 token">
@@ -204,12 +227,14 @@ function updateTurn(conversation: ArchConversation, run: RunningTurn, edit: (tur
   }))
 }
 
-export default function ArchAiPanel({ projectId, projectKey, contextRef, getContext, onRendered }: {
+export default function ArchAiPanel({ projectId, projectKey, contextRef, getContext, onSource, onRendered, ua }: {
   projectId: string
   projectKey: string
   contextRef: string
   getContext: (optimize?: boolean) => Promise<ArchAiContext>
+  onSource: (spec: ArchSpec) => void
   onRendered: (spec: ArchSpec, prompt: string) => Promise<void>
+  ua?: { mode: UAViewerMode; request: number; onGenerated: () => void; unavailable?: boolean }
 }) {
   const ai = useStore((s) => s.settings.ai)
   const prefs = useStore((s) => s.settings.aiAgent)
@@ -220,21 +245,41 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
   const storageWarning = useRef(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const transcript = useRef<HTMLDivElement>(null)
+  const messageList = useRef<HTMLDivElement>(null)
   const config = useRef<HTMLDetailsElement>(null)
   const sessionMenu = useRef<HTMLDetailsElement>(null)
   const following = useRef(true)
   const [showLatest, setShowLatest] = useState(false)
+  const [domainSession, setDomainSession] = useState<string>()
+  const seenDomainRequest = useRef(0)
   const session = conversation.sessions.find((item) => item.id === conversation.activeId) ?? conversation.sessions[0]
   const busy = !!running.current
-  const hasApi = !!(ai.baseUrl && ai.apiKey && ai.model)
+  const hasApi = !!(ai.baseUrl.trim() && ai.apiKey.trim())
+  const hasApiModel = !!((session.options?.api?.model ?? prefs.providers.api.model).trim() || ai.model.trim())
   const agent = session.agent ?? prefs.agent
-  const backend = effectiveArchAgent(agent, hasApi, ready)
+  const backend = effectiveArchAgent(agent, hasApi && hasApiModel, ready)
   const options = { ...prefs.providers[backend], ...session.options?.[backend] }
   const mode = session.mode ?? prefs.mode
-  const model = options.model.trim() || (backend === 'api' ? ai.model : '')
+  const model = options.model.trim() || (backend === 'api' ? ai.model.trim() : '')
   const effort = agentEffortChoices(backend).find((item) => item.value === options.effort)?.label
   const connection = backend === 'api' ? null : connections[backend]
-  const checkingAgent = agent === 'auto' && !hasApi && !ready && CLI_AGENTS.some((item) => connections[item].loading)
+  const checkingAgent = agent === 'auto' && !(hasApi && hasApiModel) && !ready && CLI_AGENTS.some((item) => connections[item].loading)
+  const canGenerateDomain = ua?.mode === 'workspace' && !ua.unavailable
+  const domainArmed = canGenerateDomain && domainSession === session.id
+  const domainFocusTooLong = domainArmed && Array.from(session.draft.trim()).length > UA_DOMAIN_FOCUS_LIMIT
+  const domainRequest = ua?.request ?? 0
+  const allowAction = (action: ArchChatTurn['action']) => action === 'ua-domain' ? canGenerateDomain : !ua || action === 'ask'
+
+  useEffect(() => {
+    if (!canGenerateDomain) {
+      setDomainSession(undefined)
+      return
+    }
+    if (!domainRequest || domainRequest === seenDomainRequest.current) return
+    seenDomainRequest.current = domainRequest
+    setDomainSession(session.id)
+    inputRef.current?.focus()
+  }, [canGenerateDomain, domainRequest, session.id])
 
   const persist = useCallback((value: ArchConversation) => {
     try {
@@ -288,7 +333,16 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
   }, [])
   useLayoutEffect(() => {
     if (following.current) scrollToLatest()
-  }, [session.turns, scrollToLatest])
+  }, [session.id, session.turns, scrollToLatest])
+  useEffect(() => {
+    const content = messageList.current
+    if (!content) return
+    const observer = new ResizeObserver(() => {
+      if (following.current) scrollToLatest()
+    })
+    observer.observe(content)
+    return () => observer.disconnect()
+  }, [session.id, scrollToLatest])
 
   const selectSession = (id: string) => {
     following.current = true
@@ -327,20 +381,32 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
   }
 
   const send = async (request?: { prompt: string; action: ArchChatTurn['action'] }) => {
-    const prompt = (request?.prompt ?? session.draft).trim()
-    if (!prompt || running.current || checkingAgent) return
-    const action = request?.action ?? (mode === 'auto' ? inferChatAction(prompt) : mode)
-    const history = recentArchExchanges(session.turns)
+    const draft = (request?.prompt ?? session.draft).trim()
+    const action = request?.action ?? (ua ? domainArmed ? 'ua-domain' : 'ask' : mode === 'auto' ? inferChatAction(draft) : mode)
+    if (running.current || checkingAgent || !allowAction(action) || (!draft && action !== 'ua-domain')) return
+    if (backend === 'api' && (!hasApi || !model)) {
+      if (config.current) { config.current.open = true; config.current.querySelector('input')?.focus() }
+      useStore.getState().toast('err', hasApi ? '请为本次对话选择模型' : '请在 AI 设置中填写 API 地址和密钥')
+      return
+    }
+    const focus = action === 'ua-domain' && request?.prompt === UA_DOMAIN_DEFAULT_PROMPT ? '' : draft
+    if (action === 'ua-domain' && Array.from(focus).length > UA_DOMAIN_FOCUS_LIMIT) return
+    const prompt = draft || UA_DOMAIN_DEFAULT_PROMPT
+    const history = action === 'optimize' ? undefined : portableConversation(session.turns)
+    const previous = session.turns.at(-1)
     const run: RunningTurn = { sessionId: session.id, turnId: crypto.randomUUID(), controller: new AbortController() }
     const signal = run.controller.signal
     const turn: ArchChatTurn = {
       id: run.turnId, prompt, action, backend, model, startedAt: Date.now(), status: 'running',
-      steps: [{ key: 'context', stage: 'context', label: '正在读取项目上下文', status: 'running' }]
+      handoff: previous && previous.backend !== backend && history?.length ? { from: previous.backend, count: history.length } : undefined,
+      ref: action === 'ua-domain' ? '工作区预览' : undefined,
+      steps: [{ key: 'context', stage: 'context', label: action === 'ua-domain' ? '正在读取并分析项目片段' : '正在读取项目上下文', status: 'running' }]
     }
     running.current = run
     following.current = true
     setShowLatest(false)
     if (config.current) config.current.open = false
+    if (action === 'ua-domain' && !request) setDomainSession(undefined)
     change((value) => updateSession(value, session.id, (current) => ({
       ...current,
       title: current.title === '新会话' && !current.turns.length
@@ -363,6 +429,21 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
     }
 
     try {
+      if (action === 'ua-domain') {
+        const result = await apiCallFor(projectId)<{ ok: boolean }>('POST', `/api/projects/${encodeURIComponent(projectId)}/ua/workspace/domain/generate`, {
+          agent: backend,
+          options: archRuntimeOptionsForAgent(options, backend),
+          ai: backend === 'api' && hasApi ? { baseUrl: ai.baseUrl, apiKey: ai.apiKey, model } : undefined,
+          focus: focus || undefined,
+          history
+        }, { signal })
+        if (signal.aborted) return
+        if (!result.ok) throw new Error('项目服务没有返回可用的业务图。')
+        ua?.onGenerated()
+        progress({ stage: 'context', label: '分析完成，业务图已保存', status: 'done' })
+        finish(run, 'done', { result: '已生成业务图' })
+        return
+      }
       const context = await getContext(action === 'optimize')
       if (signal.aborted) return
       if (context.sourceError && action !== 'ask') {
@@ -370,13 +451,19 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
         return
       }
       change((value) => updateTurn(value, run, (current) => ({ ...current, ref: context.ref })), false)
+      let sourceReady = false
       const result = await archAiGenerate(projectId, prompt, signal, apiCallFor(projectId), {
         action, agent: backend, options: archRuntimeOptionsForAgent(options, backend), context,
         optimizeTimeoutMinutes: action === 'optimize' ? ai.architectureOptimizeTimeoutMinutes : undefined,
-        ai: backend === 'api' && hasApi ? { ...ai, model } : undefined, history, onProgress: progress
+        ai: backend === 'api' && hasApi ? { ...ai, model } : undefined, history, onProgress: progress,
+        onSource: (spec) => {
+          if (signal.aborted || running.current !== run) return
+          sourceReady = true
+          onSource(spec)
+        }
       })
       if (signal.aborted) return
-      if (!result.ok) { fail(aiFailure(result)); return }
+      if (!result.ok) { fail(aiFailure(result, sourceReady)); return }
       if (action === 'ask') {
         if (!result.answer?.trim()) {
           fail({ title: 'AI 未返回回答', detail: '请求已完成，回答内容为空。', hint: '重试，或在运行选项中选择其他模型。', showSettings: true })
@@ -391,7 +478,7 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
         return
       }
       progress({ stage: 'render', label: '正在校验和渲染架构', status: 'running' })
-      let spec = result.spec
+      let spec = normalizeArchSpec(result.spec)
       let rendered = await bridge.archRender(JSON.stringify(spec), `current:${projectId}`)
       if (signal.aborted) return
       if (!rendered.ok && /validation failed/i.test(rendered.error ?? '') && hasConnLabels(spec)) {
@@ -403,12 +490,14 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
         fail({ title: '架构渲染失败', detail: rendered.error ?? '渲染器未返回画布。', hint: '请缩小调整范围后重试。' })
         return
       }
+      if (rendered.spec) spec = rendered.spec
       await onRendered(spec, prompt)
-      progress({ stage: 'render', label: '架构校验完成', status: 'done' })
+      progress({ stage: 'render', label: rendered.spec ? '已自动修复布局并完成校验' : '架构校验完成', status: 'done' })
       finish(run, 'done', { result: action === 'optimize' ? '已按源码生成并保存架构图' : '已保存架构图的更新', model: result.model || model })
     } catch (error) {
       if (!signal.aborted) {
-        fail({ title: '无法完成请求', detail: error instanceof Error ? error.message : String(error), hint: '检查连接后重试。', showSettings: true })
+        fail({ title: action === 'ua-domain' ? '无法生成业务图' : '无法完成请求', detail: error instanceof Error ? error.message : String(error),
+          hint: action === 'ua-domain' ? '旧图会保留。可调整分析重点、检查 AI 设置后重试。' : '检查连接后重试。', showSettings: true })
       }
     }
   }
@@ -421,12 +510,25 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
     editSession({ draft: prompt })
     inputRef.current?.focus()
   }
+  const reuseTurn = (turn: ArchChatTurn) => {
+    if (turn.action === 'ua-domain' && canGenerateDomain) {
+      setDomainSession(session.id)
+      reuse(turn.prompt === UA_DOMAIN_DEFAULT_PROMPT ? '' : turn.prompt)
+    } else {
+      setDomainSession(undefined)
+      reuse(turn.prompt)
+    }
+  }
   const shortcut = window.timber?.platform === 'darwin' ? '⌘ + Enter' : 'Ctrl + Enter'
   const sendHint = prefs.sendShortcut === 'enter' ? 'Enter 发送 · Shift + Enter 换行' : `${shortcut} 发送`
+  const leaveDomainMode = () => {
+    setDomainSession(undefined)
+    inputRef.current?.focus()
+  }
 
   return (
     <section className="av-ai-panel" aria-label="架构 AI 对话" onKeyDown={(event) => {
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
       for (const details of [config.current, sessionMenu.current]) {
         if (details?.open) {
           details.open = false
@@ -434,10 +536,17 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
           event.stopPropagation()
         }
       }
+      if (!event.isPropagationStopped() && domainArmed) {
+        leaveDomainMode()
+        event.stopPropagation()
+      }
     }}>
       <div className="ai-chat-head">
-        <IconAnnotation />
-        <span className="av-ai-title">AI 对话</span>
+        <span className="ai-chat-mark"><IconAnnotation size={17} /></span>
+        <div className="ai-chat-heading">
+          <span className="av-ai-title">AI 对话</span>
+          <small>{ua ? 'UA 图谱旁聊' : '探索、追问与优化架构'}</small>
+        </div>
         <button type="button" className="ai-icon" title="新建会话" aria-label="新建会话" onClick={newSession}><IconPlus /></button>
         <button type="button" className="ai-icon" title="AI 设置" aria-label="AI 设置" onClick={() => useStore.getState().openSettings('ai')}><IconSettings size={15} /></button>
       </div>
@@ -469,11 +578,13 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
           following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 64
           setShowLatest(!following.current)
         }}>
+          <div className="ai-message-list" ref={messageList}>
           {session.turns.length === 0 && (
             <div className="ai-chat-empty">
               <div className="ai-empty-icon"><IconAnnotation size={24} /></div>
               <strong>{connection && !connection.loading && !connection.installed ? '连接 Kimi Code 或 Codex' : '开始一段架构对话'}</strong>
-              <p>{connection && !connection.loading && !connection.installed ? '在 AI 设置中查看安装方式和登录状态。' : '询问项目中的模块、依赖关系，或描述想调整的架构。'}</p>
+              <p>{connection && !connection.loading && !connection.installed ? '在 AI 设置中查看安装方式和登录状态。'
+                : ua ? canGenerateDomain ? '询问项目，或从下方进入业务图生成。' : '可以询问所选版本的项目。' : '询问项目中的模块、依赖关系，或描述想调整的架构。'}</p>
               <button className="btn-ghost sm" onClick={() => connection && !connection.installed
                 ? useStore.getState().openSettings('ai')
                 : reuse('请梳理当前项目的主要模块与调用链。')}>
@@ -481,9 +592,10 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
               </button>
             </div>
           )}
-          {session.turns.map((item) => <TurnCard key={item.id} turn={item} canRetry={!busy && !checkingAgent}
+          {session.turns.map((item) => <TurnCard key={item.id} turn={item} canRetry={!busy && !checkingAgent && allowAction(item.action)}
             readingHistory={showLatest}
-            onReuse={() => reuse(item.prompt)} onRetry={() => void send({ prompt: item.prompt, action: item.action })} />)}
+            onReuse={() => reuseTurn(item)} onRetry={() => void send({ prompt: item.prompt, action: item.action })} />)}
+          </div>
         </div>
         {showLatest && <button type="button" className="ai-jump-latest" onClick={() => {
           following.current = true
@@ -492,19 +604,30 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
         }}><IconChevronDown /> 最新消息</button>}
       </div>
       <div className="ai-composer-wrap">
-        <div className="av-ai-composer">
+        <div className="av-ai-composer" data-compose-mode={domainArmed ? 'domain' : undefined}>
+          {domainArmed && <div className="ai-domain-mode">
+            <span className="ai-domain-chip">
+              <IconFlow size={14} />
+              <span role="status">生成业务图</span>
+              <button type="button" className="ai-domain-dismiss" aria-label="切回问答" title="切回问答（Esc）" onClick={leaveDomainMode}>
+                <IconClose size={13} />
+              </button>
+            </span>
+          </div>}
           <textarea
             ref={inputRef}
             className="av-ai-input"
-            aria-label="架构对话输入"
-            placeholder={mode === 'edit' ? '描述要调整的模块或布局…' : '向当前项目提问…'}
+            aria-label={domainArmed ? '业务图分析重点（可选）' : '架构对话输入'}
+            placeholder={domainArmed ? '补充分析重点，或留空分析整个项目…' : !ua && mode === 'edit' ? '描述要调整的模块或布局…' : '向当前项目提问…'}
+            aria-invalid={domainFocusTooLong || undefined}
+            aria-describedby={domainFocusTooLong ? 'ua-ai-focus-limit' : undefined}
             value={session.draft}
             onChange={(event) => editSession({ draft: event.target.value }, false)}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return
               if (event.key === 'ArrowUp' && !session.draft && session.turns.length) {
                 event.preventDefault()
-                reuse(session.turns.at(-1)!.prompt)
+                reuseTurn(session.turns.at(-1)!)
                 return
               }
               if (event.key !== 'Enter' || event.shiftKey) return
@@ -514,28 +637,34 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
               if (!busy) void send()
             }}
           />
+          {domainFocusTooLong && <p id="ua-ai-focus-limit" className="ai-domain-validation" role="alert">分析重点不能超过 {UA_DOMAIN_FOCUS_LIMIT} 字。</p>}
           <div className="av-ai-actions">
-            <button type="button" className="ai-icon av-ai-optimize" disabled={busy || checkingAgent} title="一键优化 · 按源码重新生成架构" aria-label="一键优化"
+            {canGenerateDomain && !domainArmed && <button type="button" className="ai-icon ai-domain-action" data-ua-ai-action="configure"
+              aria-label="准备生成业务图" title="准备生成业务图" disabled={busy} onClick={() => {
+                setDomainSession(session.id)
+                inputRef.current?.focus()
+              }}><IconFlow size={14} />业务图</button>}
+            {!ua && <button type="button" className="ai-icon av-ai-optimize" disabled={busy || checkingAgent} title="一键优化 · 按源码重新生成架构" aria-label="一键优化"
               onClick={() => void send({ prompt: ai.architecturePrompt.trim() || DEFAULT_ARCHITECTURE_PROMPT, action: 'optimize' })}>
               <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09ZM12 15l-3-3A18 18 0 0 1 22 2a18 18 0 0 1-10 13ZM9 12H4s.6-3 2-4c1.6-1 5 0 5 0m1 7v5s3-.6 4-2c1-1.6 0-5 0-5" /></svg>
               <span className="av-ai-action-label">优化</span>
-            </button>
-            <label className="ai-chat-mode">
+            </button>}
+            {!ua && <label className="ai-chat-mode">
               <select aria-label="会话模式" value={mode} onChange={(event) => editSession({ mode: event.target.value as ArchChatMode })}>
                 {Object.entries(CHAT_MODES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
               <IconChevronDown size={12} />
-            </label>
+            </label>}
             <details className="av-ai-model-menu" ref={config}>
-              <summary aria-label="Agent 与模型配置" title={`${AGENT_LABELS[backend]} · ${model || 'CLI 默认模型'}`}>
-                <span className={`ai-connection-dot ${connection?.authenticated || hasApi && backend === 'api' ? 'ready' : ''}`} aria-hidden="true" />
+              <summary aria-label="Agent 与模型配置" title={`${AGENT_LABELS[backend]} · ${model || '选择模型'}`}>
+                <span className={`ai-connection-dot ${connection?.authenticated || hasApi && model && backend === 'api' ? 'ready' : ''}`} aria-hidden="true" />
                 <span className="av-ai-current-agent">{AGENT_LABELS[backend]}</span>
-                <span className="av-ai-current-model">{model || '默认模型'}</span>
+                <span className="av-ai-current-model">{model || '选择模型'}</span>
                 <IconChevronDown size={12} />
               </summary>
               <div className="av-ai-config-pop">
                 <div className="ai-config-head">
-                  <strong>本会话配置</strong>
+                  <strong>下一条消息使用</strong>
                   <button className="btn-ghost sm" onClick={() => editSession({ agent: undefined, mode: undefined, options: undefined })}>恢复默认</button>
                 </div>
                 <label className="ai-config-agent"><span>服务商</span>
@@ -545,6 +674,7 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
                     )}
                   </select>
                 </label>
+                <small className="ai-handoff-note">切换服务商不新建会话，下一条消息会携带近期对话和任务结果。</small>
                 <AgentOptionFields agent={backend} options={options} onChange={updateOptions} modelLabel="架构模型" apiModel={ai.model} />
                 <div className="ai-config-footer">
                   <span>{connection ? connectionLabel(connection) : effort ?? '兼容 API'}</span>
@@ -557,7 +687,9 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
                 <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
               </button>
             ) : (
-              <button type="button" className="av-ai-send" title={checkingAgent ? '正在检测 Agent' : sendHint} aria-label="发送" disabled={!session.draft.trim() || checkingAgent} onClick={() => void send()}>
+              <button type="button" className="av-ai-send" title={checkingAgent ? '正在检测 Agent' : domainArmed ? `生成业务图 · ${sendHint}` : sendHint}
+                aria-label={domainArmed ? '生成业务图' : '发送'} data-ua-ai-action={domainArmed ? 'generate' : undefined}
+                disabled={(!domainArmed && !session.draft.trim()) || checkingAgent || domainFocusTooLong} onClick={() => void send()}>
                 {checkingAgent ? <span className="chat-composer-spinner" aria-hidden="true" /> :
                   <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5m0 0-6 6m6-6 6 6" /></svg>}
               </button>

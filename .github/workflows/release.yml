@@ -68,6 +68,8 @@ jobs:
           pnpm test:fonts
           pnpm test:architecture
           pnpm test:agent-options
+          pnpm test:conversation
+          pnpm test:ua-viewer:chrome
           pnpm test:code
       - name: 测试本地服务
         working-directory: sidecar

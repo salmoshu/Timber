@@ -10,8 +10,12 @@ extraResources:
     to: sidecar
   - from: vendor/archify
     to: vendor/archify
+  - from: vendor/understand-anything-viewer
+    to: vendor/understand-anything-viewer
   - from: release-notes.md
     to: release-notes.md
+  - from: vendor/inter/LICENSE.txt
+    to: licenses/Inter-OFL.txt
   - from: vendor/marktext-muya/LICENSE
     to: licenses/MarkText-LICENSE
   - from: sidecar/knowledge-skills

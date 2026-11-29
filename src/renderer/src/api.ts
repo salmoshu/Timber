@@ -160,6 +160,10 @@ export function entireEnable(id: string, call: ApiCall): Promise<EntireSetupStat
   return call('POST', `/api/projects/${id}/entire/enable`)
 }
 
+export function entireInstall(id: string, call: ApiCall): Promise<EntireSetupStatus> {
+  return call('POST', `/api/projects/${id}/entire/install`)
+}
+
 export function entireSessions(id: string, offset: number, call: ApiCall, signal: AbortSignal): Promise<EntireCatalogResult> {
   return call('GET', `/api/projects/${id}/entire/sessions?offset=${offset}`, undefined, { signal })
 }
@@ -316,6 +320,7 @@ export async function archAiGenerate(
     context: import('./components/ArchAiPanel').ArchAiContext
     ai?: import('./utils/settings').AiSettings
     history?: AiConversationExchange[]
+    onSource?: (spec: ArchSpec) => void
     onProgress?: (event: AiArchProgress) => void
   }
 ): Promise<AiArchResult> {
@@ -330,6 +335,11 @@ export async function archAiGenerate(
     {
       signal,
       onEvent: (event) => {
+        if (event.event === 'source') {
+          const spec = event.spec as ArchSpec | undefined
+          if (spec?.diagram_type === 'architecture' && Array.isArray(spec.components)) options?.onSource?.(spec)
+          return
+        }
         if (event.event !== 'progress' || typeof event.label !== 'string') return
         const status = event.status === 'running' || event.status === 'done' || event.status === 'error' ? event.status : undefined
         const usage = event.usage as Partial<AiArchUsage> | undefined

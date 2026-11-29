@@ -19,6 +19,7 @@ export default function TabsBar({ children, afterFocus }: { children?: ReactNode
   const activeProjectId = useStore((s) => s.activeProjectId)
   const projects = useStore((s) => s.projects)
   const settings = useStore((s) => s.settings)
+  const canSave = useStore((s) => s.dirty && !s.saving && !!s.activeDoc)
   const project = projects.find((p) => p.id === activeProjectId)
   // 文档过滤（项目级设置）开启时，非文档标签暂时隐藏但不关闭；关闭过滤后按原位置恢复（v0.8.1）
   const docsOnly = project ? filterDocsForProject(settings, project) : false
@@ -211,6 +212,10 @@ export default function TabsBar({ children, afterFocus }: { children?: ReactNode
       <div className="tabs-actions">
         {children}
         <div className="rt-tool-group">
+          {canSave && <button type="button" className="rt-btn resource-save-button" aria-label="保存当前文件"
+            title="保存当前文件（Ctrl / ⌘ + S）" onClick={() => void useStore.getState().saveDoc()}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 4h13l3 3v13H4zM8 4v6h8V4M8 20v-6h8v6" /></svg>
+          </button>}
           <button
             type="button"
             className={`rt-btn resource-focus-button${focused ? ' active' : ''}`}

@@ -88,7 +88,6 @@ input, textarea { user-select: text; }
 }
 /* Native drag regions swallow pointer events. The menu makes this strip clickable until dismissed. */
 .titlebar[data-view-menu-open="true"] .tb-drag { -webkit-app-region: no-drag; }
-.tb-name { font-weight: var(--font-weight-bold); font-size: 13px; letter-spacing: 0.4px; }
 .tb-version {
   font-size: 11px; color: var(--Labels-Secondary);
   font-variant-numeric: tabular-nums; background: var(--Fills-F1);
@@ -107,6 +106,7 @@ input, textarea { user-select: text; }
 .app { height: 100vh; display: flex; flex-direction: column; }
 .app-body { flex: 1; display: flex; min-height: 0; }
 .app-body.resource-focused > .sidebar { display: none; }
+.architecture-workspace[hidden] { display: none; }
 
 /* ---- 侧栏 ---- */
 .sidebar {
@@ -249,8 +249,23 @@ input, textarea { user-select: text; }
 
 .sb-tree { flex: 1; overflow-y: auto; padding: 2px 8px 20px; }
 .sb-tree.git-tree { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
-.sb-tree::-webkit-scrollbar { width: 8px; }
-.sb-tree::-webkit-scrollbar-thumb { background: var(--sb-thumb); border-radius: var(--radius-sm); }
+.sidebar :is(.sb-proj-list, .sb-tree, .rf-list, .git-list, .av-ai-conversation, .av-ai-input, .av-ai-config-pop, .ai-tool-output pre) {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ink3) 28%, transparent) transparent;
+}
+.sidebar :is(.sb-proj-list, .sb-tree, .rf-list, .git-list, .av-ai-conversation, .av-ai-input, .av-ai-config-pop, .ai-tool-output pre)::-webkit-scrollbar {
+  width: 10px; height: 10px;
+}
+.sidebar :is(.sb-proj-list, .sb-tree, .rf-list, .git-list, .av-ai-conversation, .av-ai-input, .av-ai-config-pop, .ai-tool-output pre)::-webkit-scrollbar-track {
+  margin-block: 4px; background: transparent;
+}
+.sidebar :is(.sb-proj-list, .sb-tree, .rf-list, .git-list, .av-ai-conversation, .av-ai-input, .av-ai-config-pop, .ai-tool-output pre)::-webkit-scrollbar-thumb {
+  min-height: 32px; border: 3px solid transparent; border-radius: 999px;
+  background: color-mix(in srgb, var(--ink3) 28%, transparent); background-clip: padding-box;
+}
+.sidebar :is(.sb-proj-list, .sb-tree, .rf-list, .git-list, .av-ai-conversation, .av-ai-input, .av-ai-config-pop, .ai-tool-output pre)::-webkit-scrollbar-thumb:hover {
+  border-width: 2px; background: color-mix(in srgb, var(--accent) 55%, transparent); background-clip: padding-box;
+}
 .sb-empty { padding: 18px 14px; font-size: 12.5px; color: var(--sidebar-ink2); line-height: 1.8; }
 
 /* 侧栏搜索：文件名段 / 内容命中的分组标题（v0.8.1） */
@@ -1506,15 +1521,14 @@ body.col-resizing iframe, body.col-resizing webview { pointer-events: none; }
   white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
 }
 .cd-impact {
-  margin-top: 16px; padding: 12px 14px;
-  background: var(--ui-panel); border: 1px solid var(--ui-stroke);
-  border-radius: var(--radius-card);
+  display: inline-flex; align-items: center; flex-wrap: wrap; gap: 3px 7px;
+  max-width: 100%; min-width: 0;
 }
-.cd-impact-title { font-size: var(--ui-C1-font-size); font-weight: var(--font-weight-semibold); color: var(--ink); }
-.cd-impact-summary { margin-top: 4px; color: var(--ink2); font-size: 13px; overflow-wrap: anywhere; }
+.cd-impact-title { font-weight: var(--font-weight-semibold); color: var(--ink2); white-space: nowrap; }
+.cd-impact-summary { color: var(--ink3); overflow-wrap: anywhere; }
 .cd-impact-btn.btn-ghost {
-  display: inline-flex; align-items: center; gap: 5px; margin-top: 9px; padding-inline: 8px;
-  font-family: inherit; font-weight: var(--font-weight-medium);
+  display: inline-flex; align-items: center; gap: 2px; padding-inline: 5px;
+  color: var(--accent); font: inherit; font-weight: var(--font-weight-medium); white-space: nowrap;
 }
 .cd-files { margin-top: 18px; background: var(--ui-panel); border: 1px solid var(--ui-stroke); border-radius: var(--radius-card); }
 .cd-files-head {
@@ -1660,6 +1674,10 @@ body.col-resizing iframe, body.col-resizing webview { pointer-events: none; }
 .av-body { flex: 1; min-height: 0; position: relative; }
 .av-canvas { position: absolute; inset: 0; overflow: hidden; }
 .av-frame, .av-frame-preload { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+.av-canvas[data-presenting='true'] > :is(.av-frame, .av-frame-preload) {
+  inset-block-start: var(--graph-presentation-height);
+  height: calc(100% - var(--graph-presentation-height));
+}
 .av-frame-preload { opacity: 0; pointer-events: none; }
 .av-canvas-wait {
   position: absolute; bottom: 12px; left: 12px; pointer-events: none;
@@ -1667,7 +1685,46 @@ body.col-resizing iframe, body.col-resizing webview { pointer-events: none; }
   background: var(--paper); color: var(--ink2); font-size: 12px;
 }
 
-.av-ai-main { flex: 1; min-width: 0; position: relative; overflow: hidden; }
+.av-ai-main { --graph-presentation-height: 42px; flex: 1; min-width: 0; position: relative; overflow: hidden; }
+.graph-presentation-bar {
+  flex: 0 0 var(--graph-presentation-height);
+  height: var(--graph-presentation-height);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--arch-paper);
+  color: var(--ink2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.av-canvas > .graph-presentation-bar { position: absolute; inset: 0 0 auto; z-index: 2; }
+.graph-presentation-bar > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.graph-presentation-exit {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.graph-presentation-exit:hover { border-color: var(--arch-accent); color: var(--arch-accent); }
+.graph-presentation-exit:focus-visible { outline: 2px solid var(--arch-accent); outline-offset: 2px; }
+.graph-presentation-exit kbd {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--Fills-F1);
+  color: var(--ink2);
+  font: 10px var(--font-mono);
+}
 
 /* ---- 代码视图 ---- */
 .code-view { height: 100%; display: flex; background: var(--arch-bg); flex: 1; min-width: 0; }
@@ -1707,59 +1764,7 @@ body.col-resizing iframe, body.col-resizing webview { pointer-events: none; }
 .hljs-attr, .hljs-attribute, .hljs-variable, .hljs-template-variable, .hljs-meta { color: var(--Syntax-Metadata); }
 .hljs-deletion { color: var(--Colors-Red); }
 
-/* ---- 架构矩阵/洞察/主题（0.5.1） ---- */
-/* 主题切换按钮：样式对齐 av-refresh，并排置于工具栏右侧（刷新按钮去掉 auto 左外边距） */
-.av-theme {
-  margin-left: auto; border: 1px solid var(--line); border-radius: var(--radius-button);
-  background: var(--Bg-Primary); color: var(--ink2); padding: 4px 12px; font-size: 13px;
-}
-.av-theme:hover { border-color: var(--arch-accent); color: var(--arch-accent); }
 .av-toolbar .av-refresh { margin-left: 0; }
-
-/* 矩阵（DSM）：行=依赖方、列=被依赖方；行列头 sticky，整体可滚动 */
-.av-matrix-wrap { height: 100%; display: flex; flex-direction: column; background: var(--arch-bg); }
-.av-matrix-summary {
-  flex: none; padding: 8px 16px; font-size: 12.5px; color: var(--ink2);
-  background: var(--arch-paper); border-bottom: 1px solid var(--line);
-}
-.av-matrix-scroll { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px; }
-.av-matrix { border-collapse: separate; border-spacing: 2px; }
-.av-matrix th { font-weight: 500; }
-.av-matrix thead th {
-  position: sticky; top: 0; z-index: 2; background: var(--arch-bg);
-  vertical-align: bottom; padding: 2px;
-}
-/* 列头竖排文字，控制列宽 */
-.av-matrix thead th span {
-  display: block; margin: 0 auto; writing-mode: vertical-rl; text-orientation: mixed;
-  max-height: 110px; overflow: hidden; white-space: nowrap;
-  font-size: 11px; color: var(--ink2);
-}
-.av-matrix thead th.am-corner { left: 0; z-index: 4; }
-.av-matrix tbody th {
-  position: sticky; left: 0; z-index: 1; background: var(--arch-bg);
-  padding: 2px 8px; text-align: right; white-space: nowrap;
-  max-width: 220px; overflow: hidden; text-overflow: ellipsis;
-  font-size: 11.5px; color: var(--ink);
-}
-.av-matrix td {
-  width: 26px; min-width: 26px; height: 22px; border-radius: var(--radius-sm);
-  background: var(--Fills-F1); text-align: center;
-  font-size: 10px; color: var(--ink2); font-variant-numeric: tabular-nums;
-}
-.av-matrix td.am-diag { background: var(--Fills-F2); opacity: 0.6; }
-/* 数据可视化：自家数据唯一品牌蓝；强度用蓝色透明度阶梯 ×1 10% / ×2-4 25% / ≥5 40% */
-.av-matrix td.am-l1 { background: color-mix(in srgb, var(--arch-accent) 10%, transparent); }
-.av-matrix td.am-l2 { background: color-mix(in srgb, var(--arch-accent) 25%, transparent); color: var(--ink); }
-.av-matrix td.am-l3 { background: color-mix(in srgb, var(--arch-accent) 40%, transparent); color: var(--ink); }
-/* 循环依赖：功能红只用于语义警示 */
-.av-matrix th.am-cycle { color: var(--danger); font-weight: 700; }
-.av-matrix td.am-on-cycle { box-shadow: inset 0 0 0 2px var(--danger); }
-/* 纯 IPC 通道单元格：不同色相改为中性灰阶 + 虚线描边，与 import 的品牌蓝实底区分 */
-.av-matrix td.am-ipc { outline: 1px dashed var(--Labels-Tertiary); outline-offset: -2px; }
-.av-matrix td.am-ipc.am-l1 { background: color-mix(in srgb, var(--Labels-Primary) 6%, transparent); }
-.av-matrix td.am-ipc.am-l2 { background: color-mix(in srgb, var(--Labels-Primary) 14%, transparent); color: var(--ink); }
-.av-matrix td.am-ipc.am-l3 { background: color-mix(in srgb, var(--Labels-Primary) 24%, transparent); color: var(--ink); }
 
 /* 洞察：分区卡片式布局 */
 .av-insights { height: 100%; overflow-y: auto; padding: 16px 20px; background: var(--arch-bg); }
@@ -1909,30 +1914,25 @@ body.col-resizing iframe, body.col-resizing webview { pointer-events: none; }
  * 8px 细滚动条、圆角 thumb、透明轨道；thumb 取 --sb-thumb（Fills-F3 / Fills-F4 品牌填充），
  * 深浅主题各一套由令牌承载，hover 加深一档 */
 .av-body,
-.av-matrix-scroll,
 .av-insights {
   scrollbar-width: thin;
   scrollbar-color: var(--sb-thumb) transparent;
 }
 .av-body::-webkit-scrollbar,
-.av-matrix-scroll::-webkit-scrollbar,
 .av-insights::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 .av-body::-webkit-scrollbar-track,
-.av-matrix-scroll::-webkit-scrollbar-track,
 .av-insights::-webkit-scrollbar-track {
   background: transparent;
 }
 .av-body::-webkit-scrollbar-thumb,
-.av-matrix-scroll::-webkit-scrollbar-thumb,
 .av-insights::-webkit-scrollbar-thumb {
   background: var(--sb-thumb);
   border-radius: var(--radius-sm);
 }
 .av-body::-webkit-scrollbar-thumb:hover,
-.av-matrix-scroll::-webkit-scrollbar-thumb:hover,
 .av-insights::-webkit-scrollbar-thumb:hover {
   background: var(--sb-thumb-hover);
 }

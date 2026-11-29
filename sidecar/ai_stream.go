@@ -61,9 +61,19 @@ func (e *aiArchEmitter) progress(p aiArchProgress) {
 		return
 	}
 	p.Event = "progress"
+	e.write(p)
+}
+
+func (e *aiArchEmitter) source(spec *archSpec) {
+	if e.stream {
+		e.write(map[string]any{"event": "source", "spec": spec})
+	}
+}
+
+func (e *aiArchEmitter) write(value any) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	_ = e.enc.Encode(p)
+	_ = e.enc.Encode(value)
 	e.flush()
 }
 
@@ -72,10 +82,7 @@ func (e *aiArchEmitter) result(v aiArchResponse) {
 		writeJSON(e.w, 200, v)
 		return
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	_ = e.enc.Encode(map[string]any{"event": "result", "result": v})
-	e.flush()
+	e.write(map[string]any{"event": "result", "result": v})
 }
 
 func processDetail(text string) string {

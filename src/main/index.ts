@@ -8,8 +8,9 @@ import { renderArchHtml, compareArchDelta } from './archify.js'
 import { readArchLibrary, writeArchLibrary } from './architecture-library.js'
 import { UpdateService, extractReleaseNotesSection } from './updater.js'
 import { listFontFamilies } from './fonts.js'
-import { CodeLanguageService } from './code-lsp.js'
-import type { ApiInfo } from '@shared/types'
+import { CodeLanguageService, type ServerLaunch } from './code-lsp.js'
+import { closeUAViewer, closeUAViewers, declareUAViewerScheme, openUAViewer, registerUAViewer, uaViewerScheme } from './ua-viewer.js'
+import type { ApiInfo, UAViewerMode, UAViewerOpenOptions } from '@shared/types'
 import type { CodeDocumentInput, CodeDocumentRef, CodeLanguageId, CodePosition } from '@shared/code'
 
 let mainWindow: BrowserWindow | null = null
@@ -17,6 +18,8 @@ let apiInfo: ApiInfo | null = null
 let startupError: string | null = null
 const updateService = new UpdateService()
 const pendingFiles: string[] = []
+
+declareUAViewerScheme()
 
 function queueFiles(paths: string[]): void {
   for (const path of paths) {
@@ -48,6 +51,7 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   app.whenReady().then(async () => {
+    registerUAViewer(() => apiInfo)
     // userData 迁移：旧应用名 awesome-notes 的 sidecar-data 整体拷贝到新 userData
     const dataDir = app.getPath('userData')
     const oldDataDir = join(dirname(dataDir), 'awesome-notes', 'sidecar-data')
@@ -175,7 +179,16 @@ function createWindow(): void {
   }
 
   mainWindow.on('closed', () => {
+    closeUAViewers()
     mainWindow = null
+  })
+  mainWindow.webContents.on('render-process-gone', closeUAViewers)
+  mainWindow.webContents.on('will-frame-navigate', (event) => {
+    const origin = event.initiator?.url
+    if (origin?.startsWith(`${uaViewerScheme}://`) &&
+        !event.url.startsWith(`${uaViewerScheme}://${new URL(origin).hostname}/`)) {
+      event.preventDefault()
+    }
   })
   // 最大化状态推送：标题栏「最大化/还原」图标跟随切换
   mainWindow.on('maximize', () => mainWindow?.webContents.send('win:maximized-changed', true))
@@ -189,6 +202,13 @@ ipcMain.handle('api:info', () => {
   if (startupError && !apiInfo) throw new Error(startupError)
   return apiInfo
 })
+ipcMain.handle('ua-viewer:open', (event, projectId: string, ref: string, mode?: UAViewerMode, options?: UAViewerOpenOptions) => {
+  if (!mainWindow || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('无法打开 UA 图谱')
+  return openUAViewer(apiInfo, projectId, ref, mode, options)
+})
+ipcMain.handle('ua-viewer:close', (event, sessionId: string) => {
+  if (mainWindow && event.senderFrame === mainWindow.webContents.mainFrame) closeUAViewer(sessionId)
+})
 
 let codeLanguageService: CodeLanguageService | null = null
 function codeService(): CodeLanguageService {
@@ -201,18 +221,38 @@ function codeService(): CodeLanguageService {
     ...(process.env.PATH ?? '').split(delimiter).map((dir) => dir.replace(/^"(.*)"$/, '$1'))
       .filter(isAbsolute).map((dir) => join(dir, executable))
   ]
+  const native = (name: string, envKey: string, homeDirs: string[], args: string[], extra?: Partial<ServerLaunch>): ServerLaunch | undefined => {
+    const executable = process.platform === 'win32' ? `${name}.exe` : name
+    const explicit = process.env[envKey]?.trim()
+    const candidate = [explicit, ...(process.env.PATH ?? '').split(delimiter), ...homeDirs]
+      .flatMap((path, index) => path ? [index === 0 ? path : join(path.replace(/^"(.*)"$/, '$1'), executable)] : [])
+      .find((path) => isAbsolute(path) && existsSync(path))
+    return candidate ? { name, command: candidate, args, ...extra } : undefined
+  }
+  const pyrightNode = resources.map((dir) => join(dir, 'lsp', 'pyright', 'langserver.index.js')).find(existsSync)
   codeLanguageService = new CodeLanguageService({
     typescriptPath: resources.map((dir) => join(dir, 'lsp', 'typescript-language-server.mjs')).find(existsSync),
     clangdPath: explicitClangd ? (isAbsolute(explicitClangd) ? explicitClangd : undefined) : clangdCandidates.find(existsSync),
-    queryDriver: process.env.TIMBER_CLANGD_QUERY_DRIVER?.trim()
+    queryDriver: process.env.TIMBER_CLANGD_QUERY_DRIVER?.trim(),
+    nativeServers: {
+      gopls: native('gopls', 'TIMBER_GOPLS_PATH', [process.env.GOBIN ?? '', join(homedir(), 'go', 'bin')], [], {
+        env: { ...process.env, GOTOOLCHAIN: 'local' }
+      }),
+      'rust-analyzer': native('rust-analyzer', 'TIMBER_RUST_ANALYZER_PATH', [join(homedir(), '.cargo', 'bin')], [], {
+        initializationOptions: { cargo: { buildScripts: { enable: false } }, procMacro: { enable: false }, checkOnSave: false }
+      }),
+      pyright: pyrightNode ? { name: 'Pyright', command: process.execPath, args: [pyrightNode, '--stdio'],
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }
+        : native('pyright-langserver', 'TIMBER_PYRIGHT_PATH', [join(homedir(), '.local', 'bin')], ['--stdio'])
+    }
   })
   return codeLanguageService
 }
 
 ipcMain.handle('code:sync', async (_event, document: CodeDocumentInput) => {
   try {
-    await codeService().syncDocument(document)
-    return { ok: true }
+    const mode = await codeService().syncDocument(document)
+    return { ok: true, mode }
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : String(error) }
   }
@@ -226,6 +266,9 @@ ipcMain.handle('code:references', (_event, document: CodeDocumentRef, position: 
 ipcMain.handle('code:hover', (_event, document: CodeDocumentRef, position: CodePosition) =>
   codeService().hover(document, position)
 )
+ipcMain.handle('code:completion', (_event, document: CodeDocumentRef, position: CodePosition) =>
+  codeService().completion(document, position)
+)
 ipcMain.handle('code:document-symbols', (_event, document: CodeDocumentRef) =>
   codeService().documentSymbols(document)
 )
@@ -238,8 +281,14 @@ ipcMain.handle('code:workspace-symbols', (_event, rootPath: string, query: strin
 
 // archify 架构图：渲染快照 / 对比 delta（结果缓存在 <userData>/arch）
 ipcMain.handle('arch:render', (_e, spec: string, key: string) => renderArchHtml(spec, key))
-ipcMain.handle('arch:library:read', (_e, key) => readArchLibrary(key))
-ipcMain.handle('arch:library:write', (_e, key, value) => writeArchLibrary(key, value))
+ipcMain.handle('arch:library:read', (event, key) => {
+  if (!mainWindow || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('无法读取项目架构图')
+  return readArchLibrary(key, apiInfo)
+})
+ipcMain.handle('arch:library:write', (event, key, value) => {
+  if (!mainWindow || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('无法保存项目架构图')
+  return writeArchLibrary(key, value, apiInfo)
+})
 ipcMain.handle('arch:delta', (_e, base: string, head: string, key: string) =>
   compareArchDelta(base, head, key)
 )

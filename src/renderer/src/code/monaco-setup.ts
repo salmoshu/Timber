@@ -58,6 +58,8 @@ export function monacoLanguageForPath(path: string): string {
     case 'objective-cpp': return 'objective-c'
     case 'typescriptreact': return 'typescript'
     case 'javascriptreact': return 'javascript'
+    case 'vue': case 'svelte': case 'astro': return 'html'
+    case 'toml': return 'ini'
     case null: break
     default: return semantic
   }

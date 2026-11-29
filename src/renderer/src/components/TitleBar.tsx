@@ -5,9 +5,8 @@ import { IconChevronDown, IconClose, IconFolder, IconMaximize, IconMinimize, Ico
 
 const VIEWS: { key: AppView; label: string; description: string }[] = [
   { key: 'resources', label: '资源', description: '文件、代码与文档' },
-  { key: 'architecture', label: '架构', description: '项目结构与依赖' },
-  { key: 'history', label: '历史', description: '提交、分支与 AI 会话' },
-  { key: 'knowledge', label: '知识库', description: '跨项目 Git 快照、检索与问答' }
+  { key: 'architecture', label: '探索', description: '项目架构、知识库检索与问答' },
+  { key: 'history', label: '历史', description: '提交、分支与 AI 会话' }
 ]
 
 export default function TitleBar() {
@@ -36,7 +35,7 @@ export default function TitleBar() {
   const viewTrigger = useRef<HTMLButtonElement>(null)
   const currentView = VIEWS.find((item) => item.key === view) ?? VIEWS[0]
   const availableViews = folderProject && !hasGit ? VIEWS.filter((item) => item.key !== 'history') : VIEWS
-  const sidebarVisible = view !== 'knowledge' && !sidebarCollapsed && !resourceFocused && !settingsOpen
+  const sidebarVisible = !sidebarCollapsed && !resourceFocused && !settingsOpen
   const sidebarLabel = resourceFocused ? '退出专注并显示左侧边栏' : sidebarCollapsed ? '展开左侧边栏' : '折叠左侧边栏'
 
   useEffect(() => {
@@ -93,15 +92,13 @@ export default function TitleBar() {
         <div className="tb-leading" data-sidebar-aligned={sidebarVisible || undefined}
           data-compact-brand={sidebarVisible && sidebarWidth < 210 || undefined}
           style={sidebarVisible ? { width: sidebarWidth } : undefined}>
-          {view !== 'knowledge' && (
-            <button className="tb-set tb-sidebar-toggle" type="button" title={sidebarLabel} aria-label={sidebarLabel} aria-pressed={sidebarVisible}
-              onClick={() => {
-                if (resourceFocused) setResourceFocus(false)
-                if (!resourceFocused || sidebarCollapsed) toggleSidebar()
-              }}>
-              <IconPanelLeft size={17} />
-            </button>
-          )}
+          <button className="tb-set tb-sidebar-toggle" type="button" title={sidebarLabel} aria-label={sidebarLabel} aria-pressed={sidebarVisible}
+            onClick={() => {
+              if (resourceFocused) setResourceFocus(false)
+              if (!resourceFocused || sidebarCollapsed) toggleSidebar()
+            }}>
+            <IconPanelLeft size={17} />
+          </button>
           <span className="tb-wordmark">
             <Logo size={19} animated={false} />
             <span className="tb-name">Timber</span>
@@ -134,7 +131,7 @@ export default function TitleBar() {
             }
           }}
         >
-          {!settingsOpen && view !== 'knowledge' && project && (
+          {!settingsOpen && project && (
             <span className="tb-context" title={project.path}>
               {project.remoteId ? <IconRemote size={15} /> : <IconFolder size={15} />}
               <span className="tb-context-name">{project.name}</span>
@@ -167,7 +164,7 @@ export default function TitleBar() {
                   aria-checked={item.key === view}
                   data-view={item.key}
                   tabIndex={-1}
-                  disabled={(item.key === 'architecture' || item.key === 'history') && !folderProject}
+                  disabled={item.key === 'history' && !folderProject}
                   onClick={() => {
                     setViewMenuOpen(false)
                     viewTrigger.current?.focus()
@@ -186,20 +183,19 @@ export default function TitleBar() {
         </nav>
       </div>
       <div className="tb-btns">
-        {view !== 'knowledge' && (
         <button
           className={`tb-set ${annPanelOpen && !resourceFocused ? 'on' : ''}`}
           onClick={() => {
             if (resourceFocused) setResourceFocus(false)
             if (!resourceFocused || !annPanelOpen) toggleAnnPanel()
           }}
-          title={resourceFocused ? '退出专注并显示右侧边栏' : view === 'history' ? '历史记录侧栏' : view === 'architecture' ? 'AI 对话侧栏' : hasGit ? '右侧边栏（文件 / 搜索 / Git）' : '右侧边栏（文件 / 搜索）'}
+          title={resourceFocused ? '退出专注并显示右侧边栏' : view === 'history' ? '历史记录侧栏' : view === 'architecture' ? '探索侧栏' : hasGit ? '右侧边栏（文件 / 搜索 / Git）' : '右侧边栏（文件 / 搜索）'}
+          aria-controls={view === 'architecture' && !settingsOpen ? 'explore-sidebar' : undefined}
           aria-pressed={annPanelOpen && !resourceFocused && !settingsOpen}
           disabled={settingsOpen}
         >
           <IconPanelRight />
         </button>
-        )}
         <button
           className={`tb-set ${settingsOpen ? 'on' : ''}`}
           onClick={() => (settingsOpen ? closeSettings() : openSettings())}

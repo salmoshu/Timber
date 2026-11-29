@@ -1,5 +1,6 @@
 import { askConfirm, askInput } from '../utils/dialogs'
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { CODE_EXTS, apiFor, isDocumentTabPath, useStore } from '../store'
 import { DOC_FORMAT_GROUPS } from '@shared/types'
 import type { DocNode, Project, RemoteConfig, SearchResponse } from '@shared/types'
@@ -10,21 +11,26 @@ import { HistoryList } from './HistoryView'
 import { IconFolder, IconPagePreview, IconPlus, IconRemote } from './icons'
 import { markdownExportItems } from './markdownExportItems'
 import { filterDocsForProject, filterKeyForProject } from '../utils/settings'
+import { useResourceTree } from '../utils/useResourceTree'
 import { clearRecentFiles, recentFiles, removeRecentFile } from '../utils/local-store'
 import {
   blockPath,
+  blockedPaths,
   hiddenProjectIds,
   hideProject,
-  isBlocked,
-  isExactBlocked,
   projectAlias,
   setProjectAlias,
   unblockPath,
   unhideProject
 } from '../utils/local-store'
+import './SidebarResourceTree.css'
 
-/** 目录展开状态（path → open），跨重扫/重进项目保留 */
-const treeOpenState = new Map<string, boolean>()
+/** 目录展开状态按项目保留，路径同名时也不会串到另一个项目。 */
+const expandedDirectories = new Map<string, ReadonlySet<string>>()
+const emptyExpanded = new Set<string>()
+const emptyBlocks = new Set<string>()
+const directoryPageSize = 200
+type ResourceDirectories = ReturnType<typeof useResourceTree>['directories']
 
 /** 拖拽中的源节点（HTML5 DnD 事件里不便传结构，用模块级变量交接） */
 let dragNode: DocNode | null = null
@@ -37,6 +43,18 @@ function validName(name: string): boolean {
 /** 拼接项目内相对路径（parent 为空表示根） */
 function joinPath(parent: string, name: string): string {
   return parent ? `${parent}/${name}` : name
+}
+
+function isPathBlocked(blocks: ReadonlySet<string>, path: string): boolean {
+  if (!blocks.size) return false
+  let prefix = path
+  while (prefix) {
+    if (blocks.has(prefix)) return true
+    const slash = prefix.lastIndexOf('/')
+    if (slash < 0) return false
+    prefix = prefix.slice(0, slash)
+  }
+  return false
 }
 
 type TreeTab = 'docs' | 'recent' | 'git'
@@ -77,12 +95,6 @@ function extClass(ext?: string): string {
   return 'ext-code'
 }
 
-function matchFilter(node: DocNode, f: string): boolean {
-  if (!f) return true
-  if (node.name.toLowerCase().includes(f)) return true
-  return (node.children ?? []).some((c) => matchFilter(c, f))
-}
-
 /** 内容搜索关键词高亮：大小写不敏感切分文本 */
 function highlightMatches(text: string, kw: string): (string | { hit: string })[] {
   const out: (string | { hit: string })[] = []
@@ -107,7 +119,11 @@ type TreeEdit =
   | { mode: 'rename'; node: DocNode }
 
 interface TreeCtx {
-  projectId: string
+  blocked: ReadonlySet<string>
+  expanded: ReadonlySet<string>
+  directories: ResourceDirectories
+  onToggleDirectory(path: string, open: boolean): void
+  onLoadDirectory: ReturnType<typeof useResourceTree>['loadDirectory']
   onMenu(e: ReactMouseEvent, node: DocNode, exactBlocked: boolean): void
   /** 拖拽目标高亮的目录路径（null = 无） */
   dropTarget: string | null
@@ -192,21 +208,65 @@ function TreeNameInput({
   )
 }
 
-function TreeNode({ node, depth, ctx }: { node: DocNode; depth: number; ctx: TreeCtx }) {
-  const { activeDoc, openDoc, filter } = useStore()
-  // 默认全部折叠，由用户自行展开；展开状态记入模块级表，重扫不丢
-  const [, force] = useState(0)
-  const open = treeOpenState.get(node.path) ?? false
-  const f = filter.trim().toLowerCase()
-  if (!matchFilter(node, f)) return null
+function TreeDirectoryStatus({ path, depth, ctx }: { path: string; depth: number; ctx: TreeCtx }) {
+  const page = ctx.directories[path]
+  const pendingNavigation = useRef<{ offset: number; container: HTMLElement } | null>(null)
+  useEffect(() => {
+    const navigation = pendingNavigation.current
+    if (!navigation || !page || page.loading) return
+    pendingNavigation.current = null
+    if (page.error || page.offset === navigation.offset) return
+    const start = path ? navigation.container : navigation.container.firstElementChild
+    start?.scrollIntoView({ block: 'start', inline: 'nearest' })
+  }, [page, path])
+  const style = { marginInlineStart: 10 + depth * 14 }
+  const name = path || '项目根目录'
+  if (!page || page.loading && page.children.length === 0) {
+    return <div className="resource-tree-detail" style={style} role="status">读取目录中…</div>
+  }
+  if (page.error) {
+    return (
+      <div className="resource-tree-detail" style={style} role="status">
+        <span title={page.error}>无法读取目录</span>
+        <button type="button" onClick={() => void ctx.onLoadDirectory(path, page.offset, true)}>重试</button>
+      </div>
+    )
+  }
+  if (!page.offset && page.nextOffset == null) {
+    if (page.children.length) return null
+    return <div className="resource-tree-detail" style={style}>没有可显示的文件</div>
+  }
+  const go = (offset: number, event: ReactMouseEvent<HTMLButtonElement>) => {
+    const container = event.currentTarget.parentElement?.parentElement
+    if (container) pendingNavigation.current = { offset: page.offset, container }
+    ctx.onSelectDir(path)
+    void ctx.onLoadDirectory(path, offset)
+  }
+  return (
+    <div className="resource-tree-detail resource-tree-pages" style={style} role="group" aria-label={`${name} 分页`}>
+      <button type="button" data-resource-tree-page="prev" data-resource-page-directory={path}
+        disabled={page.loading || page.offset === 0} onClick={(event) => go(Math.max(0, page.offset - directoryPageSize), event)}>
+        上一页
+      </button>
+      <span aria-live="polite">{page.loading ? '加载中…' : `${page.offset + 1}–${page.offset + page.children.length}${page.total != null ? ` / ${page.total}` : ''}`}</span>
+      <button type="button" data-resource-tree-page="next" data-resource-page-directory={path}
+        disabled={page.loading || page.nextOffset == null} onClick={(event) => page.nextOffset != null && go(page.nextOffset, event)}>
+        下一页
+      </button>
+    </div>
+  )
+}
 
-  const blocked = isBlocked(ctx.projectId, node.path)
-  const exactBlocked = isExactBlocked(ctx.projectId, node.path)
+function TreeNode({ node, depth, ctx, nameResult = false }: { node: DocNode; depth: number; ctx: TreeCtx; nameResult?: boolean }) {
+  const active = useStore((s) => node.type === 'doc' && s.activeDoc?.path === node.path)
+  const open = ctx.expanded.has(node.path)
+  const page = node.type === 'dir' ? ctx.directories[node.path] : undefined
+  const blocked = isPathBlocked(ctx.blocked, node.path)
+  const exactBlocked = ctx.blocked.has(node.path)
   const dragOver = ctx.dropTarget === node.path
   const editing = ctx.edit?.mode === 'rename' && ctx.edit.node.path === node.path
 
   if (node.type === 'doc') {
-    const active = activeDoc?.path === node.path
     if (editing) {
       return (
         <div className={`tree-doc tree-editing ${active ? 'active' : ''}`} style={{ paddingLeft: 10 + depth * 14 }}>
@@ -224,7 +284,8 @@ function TreeNode({ node, depth, ctx }: { node: DocNode; depth: number; ctx: Tre
     }
     return (
       <button
-        className={`tree-doc ${active ? 'active' : ''} ${blocked ? 'blocked' : ''}`}
+        className={`tree-doc ${active ? 'active' : ''} ${blocked ? 'blocked' : ''}${nameResult ? ' resource-name-result' : ''}`}
+        data-resource-name-result={nameResult ? node.path : undefined}
         style={{ paddingLeft: 10 + depth * 14 }}
         draggable={!blocked}
         onDragStart={(e) => {
@@ -238,7 +299,7 @@ function TreeNode({ node, depth, ctx }: { node: DocNode; depth: number; ctx: Tre
         }}
         onClick={() => {
           if (blocked) return
-          void openDoc(node.path)
+          void useStore.getState().openDoc(node.path)
         }}
         onDoubleClick={() => {
           if (blocked) return
@@ -248,7 +309,12 @@ function TreeNode({ node, depth, ctx }: { node: DocNode; depth: number; ctx: Tre
         title={node.path}
       >
         <span className={`doc-icon ${extClass(node.ext)}`}>{extIcon(node.ext)}</span>
-        <span className="doc-name">{node.name}</span>
+        {nameResult ? (
+          <span className="resource-name-result-label">
+            <span className="doc-name">{node.name}</span>
+            {node.path !== node.name && <small>{node.path.slice(0, -(node.name.length + 1))}</small>}
+          </span>
+        ) : <span className="doc-name">{node.name}</span>}
       </button>
     )
   }
@@ -269,6 +335,8 @@ function TreeNode({ node, depth, ctx }: { node: DocNode; depth: number; ctx: Tre
       ) : (
         <button
           className={`tree-dir ${blocked ? 'blocked' : ''} ${dragOver ? 'drag-over' : ''} ${ctx.selectedDir === node.path ? 'sel' : ''}`}
+          data-resource-directory={node.path}
+          aria-expanded={open && !blocked}
           style={{ paddingLeft: 10 + depth * 14 }}
           draggable={!blocked}
           onDragStart={(e) => {
@@ -293,15 +361,14 @@ function TreeNode({ node, depth, ctx }: { node: DocNode; depth: number; ctx: Tre
           }}
           onClick={() => {
             if (blocked) return
-            treeOpenState.set(node.path, !open)
+            ctx.onToggleDirectory(node.path, !open)
             ctx.onSelectDir(node.path)
-            force((v) => v + 1)
           }}
           onContextMenu={(e) => ctx.onMenu(e, node, exactBlocked)}
         >
           <Chevron open={open && !blocked} />
           <span className="dir-name">{node.name}</span>
-          <span className="dir-count">{countDocs(node)}</span>
+          {page?.total != null && open && <span className="dir-count" title={`此目录共 ${page.total} 项`}>{page.total}</span>}
         </button>
       )}
       {open && !blocked && (
@@ -316,18 +383,14 @@ function TreeNode({ node, depth, ctx }: { node: DocNode; depth: number; ctx: Tre
               />
             </div>
           )}
-          {node.children?.map((c) => (
+          {page?.children.map((c) => (
             <TreeNode key={c.path} node={c} depth={depth + 1} ctx={ctx} />
           ))}
+          <TreeDirectoryStatus path={node.path} depth={depth + 1} ctx={ctx} />
         </>
       )}
     </div>
   )
-}
-
-function countDocs(node: DocNode): number {
-  if (node.type === 'doc') return 1
-  return (node.children ?? []).reduce((acc, c) => acc + countDocs(c), 0)
 }
 
 /** 最近打开文件面板（v0.6.8）：项目级最近记录，点击直接打开，可一键清空 */
@@ -384,7 +447,7 @@ function RecentFilesPanel({ projectId, onMenu }: { projectId: string; onMenu(e: 
   )
 }
 
-export default function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' | 'files' | 'history'; projectExtra?: ReactNode }) {
+function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' | 'files' | 'history'; projectExtra?: ReactNode }) {
   const {
     projects,
     activeProjectId,
@@ -398,13 +461,10 @@ export default function Sidebar({ section = 'projects', projectExtra }: { sectio
     reconnectRemote,
     remotes,
     rescan,
-    tree,
-    treeLoading,
-    codeTree,
-    codeTreeLoading,
     filter,
     setFilter,
     toast,
+    resourceFocused,
     sidebarCollapsed,
     sidebarWidth,
     annPanelWidth,
@@ -414,7 +474,33 @@ export default function Sidebar({ section = 'projects', projectExtra }: { sectio
     selectedDir,
     setSelectedDir,
     setPendingLocate
-  } = useStore()
+  } = useStore(useShallow((s) => ({
+    projects: s.projects,
+    activeProjectId: s.activeProjectId,
+    gitRefs: s.gitRefs,
+    selectProject: s.selectProject,
+    removeProject: s.removeProject,
+    openTab: s.openTab,
+    openAddProject: s.openAddProject,
+    disconnectRemote: s.disconnectRemote,
+    removeRemote: s.removeRemote,
+    reconnectRemote: s.reconnectRemote,
+    remotes: s.remotes,
+    rescan: s.rescan,
+    filter: s.filter,
+    setFilter: s.setFilter,
+    toast: s.toast,
+    resourceFocused: s.resourceFocused && !!s.activeTabId,
+    sidebarCollapsed: s.sidebarCollapsed,
+    sidebarWidth: s.sidebarWidth,
+    annPanelWidth: s.annPanelWidth,
+    setSidebarWidth: s.setSidebarWidth,
+    settings: s.settings,
+    setSetting: s.setSetting,
+    selectedDir: s.selectedDir,
+    setSelectedDir: s.setSelectedDir,
+    setPendingLocate: s.setPendingLocate
+  })))
 
   /** 侧栏边缘拖拽调宽（HTML 文档 iframe 会吞 mousemove，拖拽期间禁用指针事件） */
   const startResize = (e: ReactMouseEvent): void => {
@@ -447,8 +533,44 @@ export default function Sidebar({ section = 'projects', projectExtra }: { sectio
   const [contentResult, setContentResult] = useState<SearchResponse | null>(null)
   const [contentLoading, setContentLoading] = useState(false)
   const [contentError, setContentError] = useState(false)
-  const contentSearchSeq = useRef(0)
+  const [, setExpansionRevision] = useState(0)
   const bump = () => setStoreRev((v) => v + 1)
+
+  const active = useMemo(() => projects.find((project) => project.id === activeProjectId), [projects, activeProjectId])
+  const docsOnly = active ? filterDocsForProject(settings, active) : false
+  const resourceEnabled = section === 'files' && tab === 'docs' && !!active && !resourceFocused
+  const projectBlocks = useMemo(() => activeProjectId ? new Set(blockedPaths(activeProjectId)) : emptyBlocks, [activeProjectId, storeRev])
+  const kw = filter.trim()
+  const expanded = activeProjectId ? expandedDirectories.get(activeProjectId) ?? emptyExpanded : emptyExpanded
+  const expandedForTree = useMemo(() => {
+    if (!activeProjectId || kw || !expanded.size) return emptyExpanded
+    return new Set([...expanded].filter((path) => {
+      if (isPathBlocked(projectBlocks, path)) return false
+      let slash = path.lastIndexOf('/')
+      while (slash > 0) {
+        if (!expanded.has(path.slice(0, slash))) return false
+        slash = path.lastIndexOf('/', slash - 1)
+      }
+      return true
+    }))
+  }, [activeProjectId, expanded, kw, projectBlocks])
+  const resourceTree = useResourceTree({
+    projectId: activeProjectId,
+    enabled: resourceEnabled,
+    docsOnly,
+    docFormats: settings.docFormats,
+    expanded: expandedForTree,
+    query: kw
+  })
+  const changeExpanded = (paths: string[], open = true): void => {
+    if (!activeProjectId) return
+    const previous = expandedDirectories.get(activeProjectId) ?? emptyExpanded
+    if (paths.every((path) => previous.has(path) === open)) return
+    const next = new Set(previous)
+    paths.forEach((path) => { if (open) next.add(path); else next.delete(path) })
+    expandedDirectories.set(activeProjectId, next)
+    setExpansionRevision((value) => value + 1)
+  }
 
   useEffect(() => {
     setTreeEdit(null)
@@ -456,45 +578,47 @@ export default function Sidebar({ section = 'projects', projectExtra }: { sectio
     setTab((current) => current === 'git' ? 'docs' : current)
   }, [activeProjectId])
 
-  // 侧栏搜索：文件名在本地过滤树，同时请求 sidecar 全文检索文件内容（v0.8.1）
+  // 文件名由 useResourceTree 独立查找，不依赖已展开目录。内容查询
+  // 同样独立，换词、切项目和收起侧栏时中止旧请求。
+  const contentSelectors = useMemo(() => {
+    const exts = DOC_FORMAT_GROUPS.filter((group) => settings.docFormats.includes(group.key)).flatMap((group) => group.exts)
+    if (!docsOnly) exts.push(...CODE_EXTS)
+    return encodeURIComponent(exts.join(','))
+  }, [docsOnly, settings.docFormats])
   useEffect(() => {
-    const kw = filter.trim()
-    const seq = ++contentSearchSeq.current
-    if (!activeProjectId || tab !== 'docs' || !kw) {
+    if (!resourceEnabled || !activeProjectId || !kw) {
       setContentResult(null)
       setContentLoading(false)
       setContentError(false)
       return
     }
+    const controller = new AbortController()
     setContentLoading(true)
     setContentError(false)
+    setContentResult(null)
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
-          const s = useStore.getState()
-          const keys = s.settings.docFormats
-          const exts = DOC_FORMAT_GROUPS.filter((g) => keys.includes(g.key)).flatMap((g) => g.exts)
-          const proj = s.projects.find((p) => p.id === activeProjectId)
-          const docsOnly = proj ? filterDocsForProject(s.settings, proj) : false
-          if (!docsOnly) exts.push(...CODE_EXTS)
           const r = await apiFor<SearchResponse>(activeProjectId)(
             'GET',
-            `/api/projects/${activeProjectId}/search?q=${encodeURIComponent(kw)}&exts=${encodeURIComponent(exts.join(','))}`
+            `/api/projects/${activeProjectId}/search?q=${encodeURIComponent(kw)}&exts=${contentSelectors}`,
+            undefined, { signal: controller.signal }
           )
-          if (contentSearchSeq.current !== seq) return
-          r.files = r.files.filter((f) => !isBlocked(activeProjectId, f.path))
-          setContentResult(r)
+          if (!controller.signal.aborted) setContentResult({
+            ...r, files: r.files.filter((f) => !isPathBlocked(projectBlocks, f.path))
+          })
         } catch {
-          if (contentSearchSeq.current !== seq) return
-          setContentResult(null)
-          setContentError(true)
+          if (!controller.signal.aborted) setContentError(true)
         } finally {
-          if (contentSearchSeq.current === seq) setContentLoading(false)
+          if (!controller.signal.aborted) setContentLoading(false)
         }
       })()
     }, 320)
-    return () => window.clearTimeout(timer)
-  }, [filter, tab, activeProjectId, settings])
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [activeProjectId, contentSelectors, kw, projectBlocks, resourceEnabled])
 
   const onReconnect = async (remoteId: string, projectId?: string, path?: string) => {
     const key = projectId ? `${remoteId}:${projectId}` : remoteId
@@ -517,10 +641,6 @@ export default function Sidebar({ section = 'projects', projectExtra }: { sectio
     }
   }
 
-  const active = useMemo(
-    () => projects.find((p) => p.id === activeProjectId),
-    [projects, activeProjectId]
-  )
   const hiddenIds = useMemo(() => hiddenProjectIds(), [storeRev])
   const displayName = (p: Project) => projectAlias(p.id) ?? p.name
 
@@ -652,8 +772,7 @@ export default function Sidebar({ section = 'projects', projectExtra }: { sectio
   }
 
   const onRenameNode = (node: DocNode): void => {
-    const parents = node.path.split('/').slice(0, -1)
-    parents.forEach((_, index) => treeOpenState.set(parents.slice(0, index + 1).join('/'), true))
+    if (tab !== 'docs') setFilter(node.path)
     setTab('docs')
     setNameValue(node.name)
     setTreeEdit({ mode: 'rename', node })
@@ -677,7 +796,12 @@ export default function Sidebar({ section = 'projects', projectExtra }: { sectio
   }
 
   const openNamePrompt = (kind: 'file' | 'dir', dir: string): void => {
-    if (dir !== '') treeOpenState.set(dir, true)
+    setTab('docs')
+    if (kw) setFilter('')
+    if (dir !== '') {
+      const parts = dir.split('/')
+      changeExpanded(parts.map((_, index) => parts.slice(0, index + 1).join('/')))
+    }
     setSelectedDir(dir)
     setNameValue('')
     setTreeEdit({ mode: 'create', kind, dir })
@@ -744,7 +868,7 @@ export default function Sidebar({ section = 'projects', projectExtra }: { sectio
     const to = joinPath(target, node.name)
     if (await useStore.getState().fsOp('move', { from: node.path, to })) {
       toast('ok', `已移动「${node.name}」到 ${target === '' ? '项目根目录' : `「${target}」`}`)
-      if (target !== '') treeOpenState.set(target, true)
+      if (target !== '') changeExpanded([target])
     }
   }
 
@@ -818,9 +942,27 @@ export default function Sidebar({ section = 'projects', projectExtra }: { sectio
   }
 
   const visibleProjects = projects.filter((p) => showHidden || !hiddenIds.includes(p.id))
-  const docsOnly = active ? filterDocsForProject(settings, active) : false
-  const shownTree = docsOnly ? tree : codeTree
-  const shownTreeLoading = docsOnly ? treeLoading : codeTreeLoading
+  const rootPage = resourceTree.directories['']
+  const nameMatches = resourceTree.names.items.filter((item) => !isPathBlocked(projectBlocks, item.path))
+  const treeCtx: TreeCtx = {
+    blocked: projectBlocks,
+    expanded,
+    directories: resourceTree.directories,
+    onToggleDirectory: (path, open) => changeExpanded([path], open),
+    onLoadDirectory: resourceTree.loadDirectory,
+    onMenu: treeMenu,
+    dropTarget,
+    onDropInto: (target) => void onDropInto(target),
+    onDragOverDir: (target) => setDropTarget((current) => current === target ? current : target),
+    onDragLeaveDir: () => setDropTarget(null),
+    selectedDir,
+    onSelectDir: (target) => setSelectedDir(target || null),
+    edit: treeEdit,
+    editValue: nameValue,
+    onEditChange: setNameValue,
+    onEditSubmit: submitTreeEdit,
+    onEditCancel: () => setTreeEdit(null)
+  }
   const contentTotal = contentResult?.files.reduce((n, f) => n + f.count, 0) ?? 0
 
   /** 点击内容命中：打开文档并定位到关键词（与搜索面板一致） */
@@ -1040,7 +1182,7 @@ export default function Sidebar({ section = 'projects', projectExtra }: { sectio
                 >
                   ＋
                 </button>
-                <button onClick={() => void rescan()} title="重新扫描文档">⟳</button>
+                <button onClick={() => void rescan()} title="重新扫描文件">⟳</button>
                 <button onClick={() => void onRemove(active)} title="从列表移除">✕</button>
               </div>
             </div>
@@ -1078,58 +1220,48 @@ export default function Sidebar({ section = 'projects', projectExtra }: { sectio
                 />
               </div>
               <div className="sb-tree">
-                {shownTreeLoading && <div className="sb-empty">扫描中…</div>}
-                {!shownTreeLoading && shownTree && (shownTree.children?.length ?? 0) === 0 && !filter.trim() && (
-                  <div className="sb-empty">{docsOnly ? '未找到 Markdown / HTML / TXT 文档' : '无匹配文件'}</div>
-                )}
-                {!shownTreeLoading && filter.trim() && (shownTree?.children?.length ?? 0) > 0 && (
-                  <div className="sb-search-label">文件名匹配</div>
-                )}
-                {treeEdit?.mode === 'create' && treeEdit.dir === '' && (
-                  <div className="tree-inline-row" style={{ paddingLeft: 10 }}>
-                    <TreeNameInput
-                      value={nameValue}
-                      onChange={setNameValue}
-                      onSubmit={submitTreeEdit}
-                      onCancel={() => setTreeEdit(null)}
-                    />
+                {!kw ? (
+                  <>
+                    {treeEdit?.mode === 'create' && treeEdit.dir === '' && (
+                      <div className="tree-inline-row" style={{ paddingLeft: 10 }}>
+                        <TreeNameInput
+                          value={nameValue}
+                          onChange={setNameValue}
+                          onSubmit={submitTreeEdit}
+                          onCancel={() => setTreeEdit(null)}
+                        />
+                      </div>
+                    )}
+                    {rootPage?.children.map((node) => <TreeNode key={node.path} node={node} depth={0} ctx={treeCtx} />)}
+                    <TreeDirectoryStatus path="" depth={0} ctx={treeCtx} />
+                    {resourceTree.legacy && resourceTree.truncated && (
+                      <div className="tree-truncated" title="此项目的远端服务不支持按目录加载">
+                        远端服务只返回部分文件，请更新服务后重试
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="resource-name-matches">
+                    <div className="sb-search-label">文件名匹配</div>
+                    {resourceTree.names.loading && <div className="sb-empty" role="status">搜索文件名中…</div>}
+                    {!resourceTree.names.loading && resourceTree.names.error && (
+                      <div className="sb-empty" title={resourceTree.names.error}>文件名搜索失败，请稍后重试</div>
+                    )}
+                    {!resourceTree.names.loading && !resourceTree.names.error && !nameMatches.length && (
+                      <div className="sb-empty">没有匹配的文件名</div>
+                    )}
+                    {nameMatches.map((node) => <TreeNode key={node.path} node={node} depth={0} ctx={treeCtx} nameResult />)}
+                    {resourceTree.names.truncated && <div className="sp-more">已显示部分匹配文件，请缩小搜索范围</div>}
                   </div>
                 )}
-                {shownTree?.children?.map((c) => (
-                  <TreeNode
-                    key={c.path}
-                    node={c}
-                    depth={0}
-                    ctx={{
-                      projectId: active.id,
-                      onMenu: treeMenu,
-                      dropTarget,
-                      onDropInto: (t) => void onDropInto(t),
-                      onDragOverDir: (t) => setDropTarget((cur) => (cur === t ? cur : t)),
-                      onDragLeaveDir: () => setDropTarget(null),
-                      selectedDir,
-                      onSelectDir: (t) => setSelectedDir(t),
-                      edit: treeEdit,
-                      editValue: nameValue,
-                      onEditChange: setNameValue,
-                      onEditSubmit: submitTreeEdit,
-                      onEditCancel: () => setTreeEdit(null)
-                    }}
-                  />
-                ))}
-                {shownTree?.truncated && (
-                  <div className="tree-truncated" title="项目文件数超过扫描上限，超出部分未显示；可屏蔽大目录后重新扫描">
-                    文件过多，仅显示前 2 万个
-                  </div>
-                )}
-                {filter.trim() && (
+                {kw && (
                   <div className="sb-content-hits">
                     {contentLoading && <div className="sb-empty">搜索内容中…</div>}
                     {!contentLoading && contentError && (
                       <div className="sb-empty">内容搜索失败，请稍后重试</div>
                     )}
                     {!contentLoading && !contentError && contentResult && contentResult.files.length === 0 && (
-                      <div className="sb-empty">没有匹配的文件或内容</div>
+                      <div className="sb-empty">没有匹配的文件内容</div>
                     )}
                     {!contentLoading && !contentError && contentResult && contentResult.files.length > 0 && (
                       <>
@@ -1178,7 +1310,7 @@ export default function Sidebar({ section = 'projects', projectExtra }: { sectio
             </>
           ) : tab === 'recent' ? (
             <div className="sb-tree git-tree">
-              <RecentFilesPanel projectId={active.id} onMenu={(event, node) => treeMenu(event, node, isExactBlocked(active.id, node.path), true)} />
+              <RecentFilesPanel projectId={active.id} onMenu={(event, node) => treeMenu(event, node, projectBlocks.has(node.path), true)} />
             </div>
           ) : (
             <div className="sb-tree git-tree">
@@ -1196,3 +1328,5 @@ export default function Sidebar({ section = 'projects', projectExtra }: { sectio
     </aside>
   )
 }
+
+export default memo(Sidebar)

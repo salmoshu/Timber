@@ -44,6 +44,8 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   fs.writeFileSync(definitionFile, "export function greet(name: string): string { return 'Hello ' + name }\n")
   fs.writeFileSync(referenceFile, "import { greet } from './index'\nexport const message = greet('Timber')\n")
   fs.writeFileSync(path.join(projectDir, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true, moduleResolution: 'node' } }))
+  fs.writeFileSync(path.join(projectDir, 'image.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><rect width="12" height="12" fill="blue"/></svg>')
+  fs.writeFileSync(path.join(projectDir, 'pixel.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jT5sAAAAASUVORK5CYII=', 'base64'))
   const nativeFiles = {
     'native-api.hpp': '#pragma once\nnamespace app {\nint measure(int value);\ndouble measure(double value);\n}\nnamespace other { int measure(int value); }\n',
     'native-api.cpp': '#include "native-api.hpp"\nint app::measure(int value) { return value; }\ndouble app::measure(double value) { return value; }\nint other::measure(int value) { return -value; }\n',
@@ -248,6 +250,39 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       key('O', ['alt'])
       await waitCodePath('native-api.hpp')
       checks.push('C++ references open the call site, preserve history, and switch to the header')
+
+      check(await openFile('consumer.ts'), 'Could not reopen the existing TypeScript file')
+      await waitCodePath('consumer.ts')
+      await wait(() => evaluate("!!document.querySelector('.code-editor-host textarea')"), 'TypeScript draft editor did not mount')
+      const originalText = fs.readFileSync(referenceFile, 'utf8')
+      await evaluate("document.querySelector('.code-editor-host textarea').focus()")
+      key('End', ['control'])
+      const draft = '// manually saved in Timber'
+      await win.webContents.insertText(draft)
+      await wait(() => evaluate("!!document.querySelector('.resource-save-button')"), 'Editing did not mark TypeScript dirty')
+      await pause(1500)
+      check(fs.readFileSync(referenceFile, 'utf8') === originalText, 'TypeScript was saved without command')
+      check(await openFile('CMakeLists.txt'), 'Could not switch away from the dirty tab')
+      await waitCodePath('CMakeLists.txt')
+      check(fs.readFileSync(referenceFile, 'utf8') === originalText, 'Switching tabs saved a non-Markdown draft')
+      check(await openFile('consumer.ts'), 'Could not return to the dirty file')
+      await waitCodePath('consumer.ts')
+      await wait(() => evaluate(`document.querySelector('.code-editor-host .view-lines')?.textContent.replace(/\\s+/g, ' ').includes(${JSON.stringify(draft)})`), 'Switching tabs lost the unsaved draft')
+      await evaluate("document.querySelector('.code-editor-host textarea').focus()")
+      key('S', [process.platform === 'darwin' ? 'meta' : 'control'])
+      await wait(() => fs.readFileSync(referenceFile, 'utf8').includes(draft), 'Ctrl/Cmd+S did not save the focused code editor')
+      await wait(() => evaluate("!document.querySelector('.resource-save-button')"), 'Manual save did not clear the dirty state')
+      checks.push('non-Markdown drafts stay local until manual save, and survive switching tabs')
+
+      check(await openFile('image.svg'), 'SVG source was not in the tree')
+      await waitCodePath('image.svg')
+      await evaluate(`document.querySelector('button[aria-label="预览已保存的文件"]').click()`)
+      await wait(() => evaluate("document.querySelector('.img-view')?.naturalWidth === 12"), 'SVG preview did not render')
+      await evaluate(`document.querySelector('button[aria-label="源码模式"]').click()`)
+      await waitCodePath('image.svg')
+      check(await openFile('pixel.png'), 'PNG was not in the tree')
+      await wait(() => evaluate("!!document.querySelector('.img-view') && !document.querySelector('.code-editor-host, .CodeMirror')"), 'Binary images did not keep their read-only preview')
+      checks.push('SVG source edits and previews, while binary images remain previews')
 
       const image = await win.webContents.capturePage().catch(() => null)
       if (image) fs.writeFileSync(path.join(temp, 'code-editor.png'), image.toPNG())

@@ -43,7 +43,7 @@ export default function EditorSettings() {
         <label className="st-label" htmlFor={`writing-${key}`}>{label}</label>
         <input id={`writing-${key}`} type="checkbox" checked={writing[key]} onChange={() => toggleWritingPreference(key)} />
       </div>)}
-      <div className="st-row"><div className="st-label">自动保存</div><div className="st-hint">停止输入后自动保存；Ctrl+S 可立即保存。</div></div>
+      <div className="st-row"><div className="st-label">Markdown 自动保存</div><div className="st-hint">Markdown 停止输入后自动保存，其他文本使用保存按钮或 Ctrl+S（macOS 用 ⌘S）。</div></div>
       <div className="st-row"><div className="st-label">自动保存延迟</div><div className="seg">
         {[1000, 2000, 3000].map((ms) => <button key={ms} className={settings.autoSaveDelayMs === ms ? 'active' : ''} onClick={() => setSetting('autoSaveDelayMs', ms)}>{ms / 1000}s</button>)}
       </div></div>

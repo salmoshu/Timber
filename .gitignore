@@ -1,6 +1,7 @@
 node_modules/
 out/
 dist/
+!/vendor/understand-anything-viewer/dist/
 release/
 sidecar/bin/
 sidecar/data*/
@@ -19,6 +20,9 @@ tmp/
 
 # agent
 .zcode
+.codex/
+.entire/settings.local.json
+.entire/logs/
 
 # Timber 本地数据（批注/架构缓存）
 .timber/

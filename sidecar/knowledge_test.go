@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -262,5 +263,160 @@ func TestKnowledgeOnlyReadsObjectsForEligiblePaths(t *testing.T) {
 	}
 	if _, err := s.knowledge.loadSnapshot(id, withDoc); err == nil {
 		t.Fatal("a partially available commit was cached permanently")
+	}
+}
+
+func TestKnowledgeImportsUnderstandAnythingSummariesForMatchingSourceCommit(t *testing.T) {
+	repo := t.TempDir()
+	if _, err := gitRun(repo, 10*time.Second, "init", "-q", "-b", "main"); err != nil {
+		t.Skipf("git unavailable: %v", err)
+	}
+	source := strings.Repeat("// filler row\n", 95) + "void alignEpoch() {\n  return;\n}\n"
+	knowledgeTestFile(t, repo, "src/epoch.cpp", source)
+	knowledgeTestFile(t, repo, "src/clock.cpp", "void resetClock() {}\n")
+	knowledgeTestGit(t, repo, "add", ".")
+	knowledgeTestGit(t, repo, "commit", "-qm", "source")
+	sourceCommit := knowledgeTestGit(t, repo, "rev-parse", "HEAD")
+	graph := fmt.Sprintf(`{"version":"1","project":{"gitCommitHash":"%s"},"nodes":[
+		{"filePath":"src/epoch.cpp","lineRange":"not a line range","summary":"无效结构"},
+		{"name":"alignEpoch","filePath":"src/epoch.cpp","lineRange":[96,98],"summary":"把基准站和流动站的观测对齐到同一历元","tags":["RTK","历元"]},
+		{"filePath":"src/epoch.cpp","lineRange":[99,120],"summary":"越界节点"},
+		{"name":"resetClock","filePath":"src/clock.cpp","lineRange":[1,1],"summary":"清除时钟偏差缓存"}]}`, sourceCommit)
+	knowledgeTestFile(t, repo, ".ua/knowledge-graph.json", graph)
+	knowledgeTestGit(t, repo, "add", ".ua/knowledge-graph.json")
+	knowledgeTestGit(t, repo, "commit", "-qm", "knowledge graph")
+	graphCommit := knowledgeTestGit(t, repo, "rev-parse", "HEAD")
+
+	s, mux, id := newTestAPI(t, repo)
+	basePath := "/api/projects/" + id + "/knowledge/"
+	indexed := knowledgeTestAPI[knowledgeIndexResult](t, s, mux, "POST", basePath+"index", map[string]string{"commit": graphCommit}, 200)
+	if indexed.FileCount != 2 {
+		t.Fatalf("graph directory should not become an indexed source file: %+v", indexed)
+	}
+	snapshot, err := s.knowledge.loadSnapshot(id, graphCommit)
+	if err != nil || len(snapshot.Files) != 2 || len(snapshot.Files[0].Summaries) != 1 || len(snapshot.Files[1].Summaries) != 1 {
+		t.Fatalf("Understand-Anything summary was not imported: err=%v snapshot=%+v", err, snapshot)
+	}
+	params := url.Values{"commit": {graphCommit}, "q": {"基准站和流动站怎么对齐历元"}}
+	hits := knowledgeTestAPI[[]knowledgeHit](t, s, mux, "GET", basePath+"search?"+params.Encode(), nil, 200)
+	if len(hits) != 1 || hits[0].Path != "src/epoch.cpp" || hits[0].FirstLine <= 1 || hits[0].LastLine < 98 ||
+		!strings.Contains(hits[0].Text, "alignEpoch") || strings.Contains(hits[0].Text, "基准站") || hits[0].Commit != graphCommit {
+		t.Fatalf("summary recall did not return pinned source: %+v", hits)
+	}
+	pageURL := url.Values{"commit": {graphCommit}, "path": {hits[0].Path}, "line": {"96"}}
+	page := knowledgeTestAPI[knowledgeFilePage](t, s, mux, "GET", basePath+"file?"+pageURL.Encode(), nil, 200)
+	if page.FirstLine != 96 || page.Text != "void alignEpoch() {\n  return;\n}\n" {
+		t.Fatalf("summary citation did not open actual source: %+v", page)
+	}
+
+	knowledgeTestFile(t, repo, "src/epoch.cpp", "void alignEpoch() {\n  return 1;\n}\n")
+	knowledgeTestGit(t, repo, "add", "src/epoch.cpp")
+	knowledgeTestGit(t, repo, "commit", "-qm", "source changed")
+	changedCommit := knowledgeTestGit(t, repo, "rev-parse", "HEAD")
+	next := knowledgeTestAPI[knowledgeIndexResult](t, s, mux, "POST", basePath+"index", map[string]string{
+		"commit": changedCommit, "previousCommit": graphCommit,
+	}, 200)
+	if next.FileCount != 2 || next.Changes.Reused != 1 || next.Changes.Modified != 1 {
+		t.Fatalf("changed source was not indexed: %+v", next)
+	}
+	stale := knowledgeTestAPI[[]knowledgeHit](t, s, mux, "GET", basePath+"search?"+url.Values{"commit": {changedCommit}, "q": {"基准站和流动站怎么对齐历元"}}.Encode(), nil, 200)
+	if len(stale) != 0 {
+		t.Fatalf("stale graph summary was attached to changed source: %+v", stale)
+	}
+	clock := knowledgeTestAPI[[]knowledgeHit](t, s, mux, "GET", basePath+"search?"+url.Values{"commit": {changedCommit}, "q": {"时钟偏差缓存"}}.Encode(), nil, 200)
+	if len(clock) != 1 || clock[0].Path != "src/clock.cpp" {
+		t.Fatalf("unchanged file lost its valid summary: %+v", clock)
+	}
+}
+
+func TestKnowledgeUpgradesLegacySnapshotAtSameCommit(t *testing.T) {
+	repo := t.TempDir()
+	if _, err := gitRun(repo, 10*time.Second, "init", "-q", "-b", "main"); err != nil {
+		t.Skipf("git unavailable: %v", err)
+	}
+	const filePath = "src/model.go"
+	const graphPath = ".understand-anything/knowledge-graph.json"
+	const source = "func parseOrbit() {}\n"
+	knowledgeTestFile(t, repo, filePath, source)
+	knowledgeTestGit(t, repo, "add", ".")
+	knowledgeTestGit(t, repo, "commit", "-qm", "source")
+	analyzed := knowledgeTestGit(t, repo, "rev-parse", "HEAD")
+	graph := fmt.Sprintf(`{"project":{"gitCommitHash":"%s"},"nodes":[{"filePath":"src/model.go","lineRange":[1,1],"summary":"解析星历参数"}]}`, analyzed)
+	knowledgeTestFile(t, repo, graphPath, graph)
+	knowledgeTestGit(t, repo, "add", ".")
+	knowledgeTestGit(t, repo, "commit", "-qm", "legacy graph")
+	commit := knowledgeTestGit(t, repo, "rev-parse", "HEAD")
+
+	s, mux, id := newTestAPI(t, repo)
+	snapshot := &knowledgeSnapshot{Version: knowledgeLegacyIndexVersion, Commit: commit, Files: []knowledgeIndexedFile{
+		{Path: filePath, OID: knowledgeTestGit(t, repo, "rev-parse", "HEAD:"+filePath), Text: source, Ranges: knowledgeRanges(source)},
+		{Path: graphPath, OID: knowledgeTestGit(t, repo, "rev-parse", "HEAD:"+graphPath), Text: graph, Ranges: knowledgeRanges(graph)},
+	}}
+	if err := s.knowledge.saveSnapshot(id, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	s.knowledge = newKnowledgeStore(s.knowledge.dir) // Exercise compatibility on disk after a restart.
+	basePath := "/api/projects/" + id + "/knowledge/"
+	searchPath := basePath + "search?" + url.Values{"commit": {commit}, "q": {"解析星历参数"}}.Encode()
+	old := knowledgeTestAPI[[]knowledgeHit](t, s, mux, "GET", searchPath, nil, 200)
+	if len(old) != 1 || old[0].Path != graphPath {
+		t.Fatalf("the v1 snapshot must still be readable before upgrade: %+v", old)
+	}
+	result := knowledgeTestAPI[knowledgeIndexResult](t, s, mux, "POST", basePath+"index", map[string]string{
+		"commit": commit, "previousCommit": commit,
+	}, 200)
+	if result.Commit != commit || result.FileCount != 1 || result.Changes.Reused != 1 || result.Changes.Removed != 1 {
+		t.Fatalf("unexpected same-commit upgrade result: %+v", result)
+	}
+	s.knowledge = newKnowledgeStore(s.knowledge.dir)
+	hits := knowledgeTestAPI[[]knowledgeHit](t, s, mux, "GET", searchPath, nil, 200)
+	if len(hits) != 1 || hits[0].Path != filePath || hits[0].Text != source {
+		t.Fatalf("same-commit upgrade did not persist source-linked recall: %+v", hits)
+	}
+}
+
+func TestKnowledgeUsesCommittedGraphAndRejectsMutableProvenance(t *testing.T) {
+	repo := t.TempDir()
+	if _, err := gitRun(repo, 10*time.Second, "init", "-q", "-b", "main"); err != nil {
+		t.Skipf("git unavailable: %v", err)
+	}
+	knowledgeTestFile(t, repo, "pkg/module.go", "func parseOrbit() {}\n")
+	knowledgeTestFile(t, repo, "pkg/pkg/module.go", "func parseOther() {}\n")
+	knowledgeTestGit(t, repo, "add", ".")
+	knowledgeTestGit(t, repo, "commit", "-qm", "source")
+	analyzed := knowledgeTestGit(t, repo, "rev-parse", "HEAD")
+	s, mux, id := newTestAPI(t, filepath.Join(repo, "pkg"))
+	basePath := "/api/projects/" + id + "/knowledge/"
+	search := func(commit, query string) []knowledgeHit {
+		t.Helper()
+		params := url.Values{"commit": {commit}, "q": {query}}
+		return knowledgeTestAPI[[]knowledgeHit](t, s, mux, "GET", basePath+"search?"+params.Encode(), nil, 200)
+	}
+	index := func(commit string) {
+		t.Helper()
+		knowledgeTestAPI[knowledgeIndexResult](t, s, mux, "POST", basePath+"index", map[string]string{"commit": commit}, 200)
+	}
+	const graphPath = ".ua/knowledge-graph.json"
+	const graphTemplate = `{"project":{"gitCommitHash":"%s"},"nodes":[{"filePath":"pkg/module.go","lineRange":[1,1],"summary":"解析星历参数"}]}`
+	knowledgeTestFile(t, repo, graphPath, fmt.Sprintf(graphTemplate, analyzed))
+	index(analyzed)
+	if hits := search(analyzed, "解析星历参数"); len(hits) != 0 {
+		t.Fatalf("a worktree-only graph was used: %+v", hits)
+	}
+	knowledgeTestFile(t, repo, graphPath, fmt.Sprintf(graphTemplate, "HEAD"))
+	knowledgeTestGit(t, repo, "add", ".")
+	knowledgeTestGit(t, repo, "commit", "-qm", "graph with mutable ref")
+	mutable := knowledgeTestGit(t, repo, "rev-parse", "HEAD")
+	index(mutable)
+	if hits := search(mutable, "解析星历参数"); len(hits) != 0 {
+		t.Fatalf("a mutable graph analysis ref was used: %+v", hits)
+	}
+	knowledgeTestFile(t, repo, graphPath, fmt.Sprintf(graphTemplate, analyzed))
+	knowledgeTestGit(t, repo, "add", ".")
+	knowledgeTestGit(t, repo, "commit", "-qm", "graph with exact hash")
+	valid := knowledgeTestGit(t, repo, "rev-parse", "HEAD")
+	index(valid)
+	if hits := search(valid, "解析星历参数"); len(hits) != 1 || hits[0].Path != "module.go" || !strings.Contains(hits[0].Text, "parseOrbit") {
+		t.Fatalf("repo-wide graph didn't map uniquely into the subproject: %+v", hits)
 	}
 }

@@ -14,21 +14,37 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-// ensureGitIgnore：若项目是 git 仓库且 .gitignore 未忽略 .timber，则追加忽略项（幂等）。
-// 批注库等本地数据写入 <项目>/.timber/，不应进入版本库。
+var projectIgnoreMu sync.Mutex
+
+// Keep project-local application data out of Git without editing a tracked
+// .gitignore. Git resolves the correct exclude file for linked worktrees.
 func ensureGitIgnore(projectPath string) {
-	out, err := gitRun(projectPath, 10*time.Second, "rev-parse", "--is-inside-work-tree")
-	if err != nil || strings.TrimSpace(out) != "true" {
+	projectIgnoreMu.Lock()
+	defer projectIgnoreMu.Unlock()
+	if _, err := gitRun(projectPath, 4*time.Second, "check-ignore", "--no-index", "--", ".timber/"); err == nil {
 		return
 	}
-	ignorePath := filepath.Join(projectPath, ".gitignore")
+	out, err := gitRun(projectPath, 4*time.Second, "rev-parse", "--git-path", "info/exclude")
+	ignorePath := strings.TrimSpace(out)
+	if err != nil || ignorePath == "" {
+		return
+	}
+	if !filepath.IsAbs(ignorePath) {
+		ignorePath = filepath.Join(projectPath, ignorePath)
+	}
+	if info, statErr := os.Lstat(ignorePath); statErr == nil && !info.Mode().IsRegular() {
+		return
+	}
 	data, err := os.ReadFile(ignorePath)
 	content := string(data)
-	if err == nil && strings.Contains(content, ".timber") {
-		return
+	for _, existing := range strings.Split(content, "\n") {
+		if strings.TrimSpace(existing) == ".timber/" {
+			return
+		}
 	}
 	line := ".timber/"
 	if err == nil && len(content) > 0 && !strings.HasSuffix(content, "\n") {

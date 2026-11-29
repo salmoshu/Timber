@@ -10,6 +10,7 @@ import {
   type MessageConnection
 } from 'vscode-jsonrpc/node.js'
 import type {
+  CodeCompletion,
   CodeDocumentInput,
   CodeDocumentRef,
   CodeHoverResult,
@@ -19,8 +20,9 @@ import type {
   CodeRange,
   CodeSymbol
 } from '@shared/code'
-import { codeLanguageForPath, usesClangd } from '@shared/code'
+import { codeLanguageForPath, languageServiceFor, usesClangd, type LanguageService } from '@shared/code'
 import { temporaryCompilationDatabase } from './clangd-workspace'
+import { LocalCodeIndex } from './local-code-index'
 
 interface OpenDocument extends CodeDocumentRef {
   uri: string
@@ -28,12 +30,13 @@ interface OpenDocument extends CodeDocumentRef {
   content: string
 }
 
-interface ServerLaunch {
+export interface ServerLaunch {
   name: string
   command: string
   args: string[]
   env?: NodeJS.ProcessEnv
   cwd?: string
+  initializationOptions?: object
 }
 
 interface LspLocation {
@@ -213,6 +216,7 @@ class LspClient {
         clientInfo: { name: 'Timber' },
         rootUri: pathToFileURL(rootPath).href,
         workspaceFolders: [{ uri: pathToFileURL(rootPath).href, name: 'Timber Project' }],
+        initializationOptions: launch.initializationOptions,
         capabilities: {
           general: { positionEncodings: ['utf-16'] },
           workspace: {
@@ -224,6 +228,7 @@ class LspClient {
             definition: { linkSupport: true },
             references: {},
             hover: { contentFormat: ['markdown', 'plaintext'] },
+            completion: { completionItem: { snippetSupport: true } },
             documentSymbol: { hierarchicalDocumentSymbolSupport: true },
             publishDiagnostics: { relatedInformation: true, versionSupport: true }
           },
@@ -323,6 +328,17 @@ class LspClient {
     return normalizeSymbols(this.rootPath, result, open.path)
   }
 
+  async completion(document: CodeDocumentRef, position: CodePosition): Promise<CodeCompletion[]> {
+    type Item = { label: string; detail?: string; insertText?: string; insertTextFormat?: number; textEdit?: { newText?: string } }
+    const open = this.document(document.path)
+    const result = await withDeadline(this.connection.sendRequest('textDocument/completion', {
+      textDocument: { uri: open.uri }, position, context: { triggerKind: 1 }
+    }), 4000, '代码补全请求超时') as Item[] | { items: Item[] } | null
+    return (Array.isArray(result) ? result : result?.items ?? []).slice(0, 80).flatMap((item) =>
+      typeof item?.label === 'string' ? [{ label: item.label, detail: item.detail,
+        text: item.insertText ?? item.textEdit?.newText, snippet: item.insertTextFormat === 2 }] : [])
+  }
+
   async workspaceSymbols(query: string): Promise<CodeSymbol[]> {
     const result = await withDeadline(this.connection.sendRequest('workspace/symbol', { query }), 15_000, '工作区符号请求超时') as LspSymbol[] | null
     return normalizeSymbols(this.rootPath, result)
@@ -358,28 +374,49 @@ interface CodeServiceOptions {
   typescriptPath?: string
   clangdPath?: string
   queryDriver?: string
+  nativeServers?: Partial<Record<'gopls' | 'rust-analyzer' | 'pyright', ServerLaunch>>
 }
 
 export class CodeLanguageService {
   private readonly clients = new Map<string, Promise<LspClient>>()
+  private readonly failures = new Map<string, number>()
+  private readonly local = new LocalCodeIndex()
 
   constructor(private readonly options: CodeServiceOptions) {}
 
   private client(rootPath: string, languageId?: CodeLanguageId): Promise<LspClient> {
     const root = resolve(rootPath)
-    const clangd = usesClangd(languageId)
-    const key = `${clangd ? 'clangd' : 'typescript'}:${root}`
+    const family = languageServiceFor(languageId)
+    if (family === 'local') return Promise.reject(new Error('使用本地符号索引'))
+    const executable = family === 'clangd' ? this.options.clangdPath : family === 'typescript'
+      ? this.options.typescriptPath : this.options.nativeServers?.[family]?.command
+    const key = `${family}\0${root}\0${executable ?? ''}`
     const existing = this.clients.get(key)
-    if (existing) return existing
+    if (existing) {
+      this.clients.delete(key)
+      this.clients.set(key, existing)
+      return existing
+    }
+    if ((this.failures.get(key) ?? 0) > Date.now()) return Promise.reject(new Error('语言服务暂不可用'))
 
-    const client = Promise.resolve().then(() => this.startClient(root, clangd, () => {
+    const client = Promise.resolve().then(() => this.startClient(root, family, () => {
       if (this.clients.get(key) === client) this.clients.delete(key)
-    }))
+    })).catch((error) => {
+      this.failures.set(key, Date.now() + 30_000)
+      if (this.failures.size > 64) this.failures.delete(this.failures.keys().next().value!)
+      throw error
+    })
     this.clients.set(key, client)
+    if (this.clients.size > 8) {
+      const oldest = this.clients.keys().next().value!
+      const stopped = this.clients.get(oldest)!
+      this.clients.delete(oldest)
+      void stopped.then((running) => running.dispose()).catch(() => undefined)
+    }
     return client
   }
 
-  private async startClient(root: string, clangd: boolean, onClosed: () => void): Promise<LspClient> {
+  private async startClient(root: string, family: LanguageService, onClosed: () => void): Promise<LspClient> {
     let temporary: string | undefined
     const cleanup = (): void => {
       if (temporary) {
@@ -389,7 +426,7 @@ export class CodeLanguageService {
       onClosed()
     }
     try {
-      if (clangd) {
+      if (family === 'clangd') {
         const { clangdPath, queryDriver } = this.options
         if (!clangdPath) throw new Error('未找到 clangd。可运行 pnpm build:code-tools，或通过 TIMBER_CLANGD_PATH 指定 clangd 的绝对路径。')
         temporary = await temporaryCompilationDatabase(root)
@@ -398,6 +435,12 @@ export class CodeLanguageService {
         if (queryDriver) args.push(`--query-driver=${queryDriver}`)
         return await LspClient.create(root, { name: 'clangd', command: clangdPath, args, cwd: root }, cleanup)
       }
+      if (family !== 'typescript' && family !== 'local') {
+        const launch = this.options.nativeServers?.[family]
+        if (!launch) throw new Error(`未安装 ${family}`)
+        return await LspClient.create(root, { ...launch, cwd: root }, cleanup)
+      }
+      if (family === 'local') throw new Error('使用本地符号索引')
       const { typescriptPath } = this.options
       if (!typescriptPath) throw new Error('TypeScript 语言服务资源缺失，请先执行 pnpm build:code-tools')
       return await LspClient.create(root, {
@@ -412,12 +455,16 @@ export class CodeLanguageService {
     }
   }
 
-  async syncDocument(input: CodeDocumentInput): Promise<void> {
+  async syncDocument(input: CodeDocumentInput): Promise<'semantic' | 'local'> {
     if (codeLanguageForPath(input.path) !== input.languageId) throw new Error('代码语言与文件扩展名不匹配')
     const info = await stat(absoluteCodePath(input.rootPath, input.path))
     if (!info.isFile()) throw new Error('代码文件不存在')
-    const client = await this.client(input.rootPath, input.languageId)
-    await client.syncDocument(input)
+    this.local.sync(input)
+    try {
+      const client = await this.client(input.rootPath, input.languageId)
+      await client.syncDocument(input)
+      return 'semantic'
+    } catch { return 'local' }
   }
 
   private async documentClient(input: CodeDocumentRef): Promise<LspClient> {
@@ -433,31 +480,56 @@ export class CodeLanguageService {
   }
 
   async definition(input: CodeDocumentRef, position: CodePosition): Promise<CodeLocation[]> {
-    const client = await this.documentClient(input)
-    const locations = usesClangd(input.languageId)
-      ? await client.requestLocations('textDocument/definition', input, position)
-      : await client.sourceDefinition(input, position)
-    return this.withPreviews(input.rootPath, client, locations)
+    try {
+      const client = await this.documentClient(input)
+      const locations = languageServiceFor(input.languageId) === 'typescript'
+        ? await client.sourceDefinition(input, position)
+        : await client.requestLocations('textDocument/definition', input, position)
+      if (locations.length) return this.withPreviews(input.rootPath, client, locations)
+    } catch { /* Optional semantic service. */ }
+    return this.local.definitions(input, position)
   }
 
   async references(input: CodeDocumentRef, position: CodePosition): Promise<CodeLocation[]> {
-    const client = await this.documentClient(input)
-    const locations = await client.requestLocations('textDocument/references', input, position, {
-      context: { includeDeclaration: true }
-    })
-    return this.withPreviews(input.rootPath, client, locations.slice(0, 500))
+    try {
+      const client = await this.documentClient(input)
+      const locations = await client.requestLocations('textDocument/references', input, position, { context: { includeDeclaration: true } })
+      if (locations.length) return this.withPreviews(input.rootPath, client, locations.slice(0, 500))
+    } catch { /* Optional semantic service. */ }
+    return this.local.references(input, position)
   }
 
   async hover(input: CodeDocumentRef, position: CodePosition): Promise<CodeHoverResult | null> {
-    return (await this.documentClient(input)).hover(input, position)
+    try {
+      const result = await (await this.documentClient(input)).hover(input, position)
+      if (result) return result
+    } catch { /* Optional semantic service. */ }
+    const match = (await this.local.definitions(input, position))[0]
+    return match ? { contents: ['本地符号匹配\n\n' + (match.preview ?? match.path), match.path] } : null
   }
 
   async documentSymbols(input: CodeDocumentRef): Promise<CodeSymbol[]> {
-    return (await this.documentClient(input)).documentSymbols(input)
+    try {
+      const result = await (await this.documentClient(input)).documentSymbols(input)
+      if (result.length) return result
+    } catch { /* Optional semantic service. */ }
+    return this.local.symbols(input)
   }
 
   async workspaceSymbols(rootPath: string, query: string, languageId?: CodeLanguageId): Promise<CodeSymbol[]> {
-    return (await this.client(rootPath, languageId)).workspaceSymbols(query)
+    try {
+      const result = await (await this.client(rootPath, languageId)).workspaceSymbols(query)
+      if (result.length) return result
+    } catch { /* Optional semantic service. */ }
+    return this.local.search(rootPath, query, languageId)
+  }
+
+  async completion(input: CodeDocumentRef, position: CodePosition): Promise<CodeCompletion[]> {
+    try {
+      const result = await (await this.documentClient(input)).completion(input, position)
+      if (result.length) return result
+    } catch { /* Optional semantic service. */ }
+    return this.local.complete(input, position)
   }
 
   async switchSourceHeader(input: CodeDocumentRef): Promise<CodeLocation | null> {

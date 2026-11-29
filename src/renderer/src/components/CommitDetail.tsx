@@ -214,20 +214,16 @@ export default function CommitDetail() {
           <button type="button" className="cd-sha" onClick={copySha} title={c.sha} aria-label="复制完整提交 SHA">
             <IconCopy size={13} /> {c.short}
           </button>
+          {impact?.text && <div className="cd-impact" aria-label="架构影响">
+            <span className="cd-impact-title">架构影响</span>
+            <span className="cd-impact-summary">{impact.text}</span>
+            {parent && <button type="button" className="btn-ghost sm cd-impact-btn" onClick={() => openArchDelta(parent, c.sha)}>
+              查看架构对比 <IconChevronRight size={13} />
+            </button>}
+          </div>}
         </div>
       </header>
       {detail.body && <div className="cd-body">{detail.body}</div>}
-      {impact && impact.text && (
-        <div className="cd-impact">
-          <div className="cd-impact-title">架构影响</div>
-          <div className="cd-impact-summary">{impact.text}</div>
-          {parent && (
-            <button type="button" className="btn-ghost sm cd-impact-btn" onClick={() => openArchDelta(parent, c.sha)}>
-              查看架构对比 <IconChevronRight size={13} />
-            </button>
-          )}
-        </div>
-      )}
       {activeProjectId && checkpoints.map((id) => <EntireCard key={id} projectId={activeProjectId} checkpointId={id} />)}
       <div className="cd-files">
         <div className="cd-files-head">

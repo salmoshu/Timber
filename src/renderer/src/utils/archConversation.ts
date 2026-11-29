@@ -1,4 +1,4 @@
-import type { AiArchProgress, AiArchUsage, AiConversationExchange } from '../api'
+import type { AiArchProgress, AiArchUsage } from '../api'
 import type { ArchAgentBackend, ArchAgentKind, ArchAgentOptions, ArchChatMode } from './archAgentOptions'
 
 export interface AiFailure {
@@ -20,7 +20,7 @@ export interface ArchActivity extends Omit<AiArchProgress, 'text' | 'usage' | 's
 export interface ArchChatTurn {
   id: string
   prompt: string
-  action: 'ask' | 'edit' | 'optimize'
+  action: 'ask' | 'edit' | 'optimize' | 'ua-domain'
   backend: ArchAgentBackend
   model?: string
   startedAt: number
@@ -32,6 +32,7 @@ export interface ArchChatTurn {
   result?: string
   usage?: AiArchUsage
   failure?: AiFailure
+  handoff?: { from: ArchAgentBackend; count: number }
 }
 
 export interface ArchChatSession {
@@ -82,11 +83,4 @@ export function finishArchTurn(turn: ArchChatTurn, status: 'done' | 'error' | 's
       : step.stage === 'tool' && status !== 'stopped' ? { ...step, status: 'unreported' }
         : { ...step, finishedAt, status })
   }
-}
-
-export function recentArchExchanges(turns: ArchChatTurn[]): AiConversationExchange[] {
-  return turns.filter((turn) => turn.status === 'done' && turn.action !== 'optimize').slice(-6).map((turn) => ({
-    prompt: turn.prompt,
-    answer: turn.answer ?? turn.result ?? ''
-  }))
 }

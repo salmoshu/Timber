@@ -74,3 +74,29 @@ func TestReadDocChecksBothSizeAndMtime(t *testing.T) {
 		t.Fatalf("same-size external edit did not invalidate: %+v", checked)
 	}
 }
+
+func TestSaveTextWithExpectedHashDoesNotOverwriteExternalEdit(t *testing.T) {
+	root := t.TempDir()
+	const target = "manual.go"
+	knowledgeTestFile(t, root, target, "package manual\n")
+	s, mux, id := newTestAPI(t, root)
+	url := "/api/projects/" + id + "/doc"
+	initial := knowledgeTestAPI[map[string]any](t, s, mux, "GET", url+"?path="+target, nil, 200)
+	hash, ok := initial["hash"].(string)
+	if !ok || len(hash) != 64 {
+		t.Fatalf("missing SHA-256 from text read: %v", initial)
+	}
+	draft := map[string]string{"path": target, "content": "package saved\r\n", "baseHash": hash}
+	knowledgeTestFile(t, root, target, "package extern\n")
+	knowledgeTestAPI[map[string]string](t, s, mux, "PUT", url, draft, 409)
+	before := knowledgeTestAPI[map[string]any](t, s, mux, "GET", url+"?path="+target, nil, 200)
+	if before["content"] != "package extern\n" {
+		t.Fatal("external change was overwritten")
+	}
+	draft["baseHash"] = before["hash"].(string)
+	written := knowledgeTestAPI[map[string]any](t, s, mux, "PUT", url, draft, 200)
+	after := knowledgeTestAPI[map[string]any](t, s, mux, "GET", url+"?path="+target, nil, 200)
+	if written["hash"] != after["hash"] || after["content"] != draft["content"] {
+		t.Fatalf("manual save did not preserve content and the new hash: %v", after)
+	}
+}

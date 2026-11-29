@@ -336,6 +336,15 @@ type analysis struct {
 
 // analyzeProject 跑一次完整分析。无源码文件不视为错误：返回的 analysis.files 为空。
 func analyzeProject(ctx context.Context, p *Project, target archTarget) (*analysis, error) {
+	a, err := analyzeArchSources(ctx, p, target)
+	if err == nil && len(a.files) > 0 && target.sha != "" {
+		a.churn = gitChurn(ctx, p.Path, target.sha)
+	}
+	return a, err
+}
+
+// analyzeArchSources 提取当前源码结构。AI 成图无需计算历史提交热度。
+func analyzeArchSources(ctx context.Context, p *Project, target archTarget) (*analysis, error) {
 	files, err := collectSourceFiles(ctx, p, target)
 	if err != nil {
 		return nil, err
@@ -367,15 +376,14 @@ func analyzeProject(ctx context.Context, p *Project, target archTarget) (*analys
 		}
 		a.infos[f.path] = analyzeFile(f)
 	}
-	// git churn：近 300 提交窗口内各文件的触及提交数
-	if target.sha != "" {
-		a.churn = gitChurn(ctx, p.Path, target.sha)
-	}
 	// IPC 通道扫描（组件 id 级）
 	a.rendCh = map[string]map[string]bool{}
 	a.mainCh = map[string]map[string]bool{}
 	a.wcCh = map[string]map[string]bool{}
 	for _, f := range files {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		fileDir := path.Dir(f.path)
 		if fileDir == "/" {
 			fileDir = "."
@@ -385,8 +393,8 @@ func analyzeProject(ctx context.Context, p *Project, target archTarget) (*analys
 		}
 	}
 	// import 目录级边（import 取自单文件预分析结果）
-	a.counts = importEdges(a.groups, a.dirs, files, a.idOf, a.infos, detectGoModule(ctx, p.Path, target, files))
-	return a, nil
+	a.counts = importEdges(ctx, a.groups, a.dirs, files, a.idOf, a.infos, detectGoModule(ctx, p.Path, target, files))
+	return a, ctx.Err()
 }
 
 // ---- 组件划分 ----
@@ -702,11 +710,14 @@ type dirEdge struct{ from, to string }
 
 // importEdges 把 import 解析聚合为目录级边计数；import 取自各文件预分析结果
 // （Go 文件为 go/ast 精确结果，其余语言为正则近似）。
-func importEdges(groups map[string][]srcFile, dirs []string, files []srcFile, idOf map[string]string, infos map[string]*fileInfo, goModule string) map[dirEdge]int {
+func importEdges(ctx context.Context, groups map[string][]srcFile, dirs []string, files []srcFile, idOf map[string]string, infos map[string]*fileInfo, goModule string) map[dirEdge]int {
 	rsv := newResolver(dirs, files)
 	rsv.goModPath = goModule
 	counts := map[dirEdge]int{}
 	for _, f := range files {
+		if ctx.Err() != nil {
+			return nil
+		}
 		fileDir := path.Dir(f.path)
 		if fileDir == "/" {
 			fileDir = "."
@@ -799,6 +810,26 @@ func compWidth(label, sublabel string) int {
 // buildSpec 从共享分析产物组装 archify architecture v1 spec（严格保持 schema 兼容：
 // component 仅 id/type/label/sublabel/pos/size/sources，connection 仅 id/from/to/label）。
 func buildSpec(p *Project, a *analysis) *archSpec {
+	spec := buildArchSourceSpec(p, a)
+	repo := spec.Meta.Repository
+	if repo == nil {
+		return spec
+	}
+	if out, err := gitRun(p.Path, 10*time.Second, "config", "--get", "remote.origin.url"); err == nil {
+		if url := strings.TrimSpace(out); url != "" {
+			repo.URL = url
+			switch {
+			case strings.Contains(url, "github.com"):
+				repo.Provider = "github"
+			case strings.Contains(url, "gitlab.com"):
+				repo.Provider = "gitlab"
+			}
+		}
+	}
+	return spec
+}
+
+func buildArchSourceSpec(p *Project, a *analysis) *archSpec {
 	spec := &archSpec{
 		SchemaVersion: 1,
 		DiagramType:   "architecture",
@@ -923,19 +954,7 @@ func buildSpec(p *Project, a *analysis) *archSpec {
 		short = short[:7]
 	}
 	spec.Meta.Title = p.Name + " @ " + short
-	repo := &archRepo{Revision: a.sha}
-	if out, err := gitRun(p.Path, 10*time.Second, "config", "--get", "remote.origin.url"); err == nil {
-		if url := strings.TrimSpace(out); url != "" {
-			repo.URL = url
-			switch {
-			case strings.Contains(url, "github.com"):
-				repo.Provider = "github"
-			case strings.Contains(url, "gitlab.com"):
-				repo.Provider = "gitlab"
-			}
-		}
-	}
-	spec.Meta.Repository = repo
+	spec.Meta.Repository = &archRepo{Revision: a.sha}
 	return spec
 }
 

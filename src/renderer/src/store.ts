@@ -2,7 +2,7 @@ import { askConfirm } from './utils/dialogs'
 import { create } from 'zustand'
 import { BUILD_FILE_SELECTORS, CLANGD_EXTENSIONS, buildLanguageForPath } from '@shared/code'
 import type { Project, RemoteConfig } from '@shared/types'
-import type { Annotation, AnnotationKind, ArchDeltaReceipt, ArchRefs, ArchResult, ArchSpec, CommitDetail, CommitInfo, DocContent, DocNode } from '@shared/types'
+import type { Annotation, AnnotationKind, ArchDeltaReceipt, ArchRefs, ArchResult, ArchSpec, CommitDetail, CommitInfo, DocContent } from '@shared/types'
 import { api, apiWith, apiInfo, archRefs, archSpec, gitLog, gitShow, type ApiCall, type ApiOpts } from './api'
 import {
   establishRemote,
@@ -20,18 +20,7 @@ import { pruneRecentFiles, pushRecentFile, remapRecentFiles } from './utils/loca
 import { DOC_FORMAT_GROUPS } from '@shared/types'
 import { flushMarkdownEditor } from './utils/markdownEditorRuntime'
 
-/** 当前设置选中的扩展名列表（拼到 tree/rescan/search 请求） */
-function extsList(): string[] {
-  const keys = useStore.getState().settings.docFormats
-  return DOC_FORMAT_GROUPS.filter((g) => keys.includes(g.key)).flatMap((g) => g.exts)
-}
-
-function extsQuery(): string {
-  const exts = extsList()
-  return exts.length > 0 ? `&exts=${encodeURIComponent(exts.join(','))}` : ''
-}
-
-/** 源码 + 文本扩展名（代码视图树请求参数；原在 CodeView，v0.5.6 收敛到 store 供侧栏复用） */
+/** 源码 + 文本内容搜索扩展名，也用于兼容不支持全部文件请求的旧远端。 */
 export const CODE_EXTS = [
   '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.go', '.py', '.pyi', '.rs', '.java', '.kt', '.kts',
   '.vue', '.svelte', '.astro', ...CLANGD_EXTENSIONS, '.cs', '.rb', '.php', '.swift',
@@ -43,8 +32,30 @@ export const CODE_EXTS = [
   '.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.bmp', '.ico', '.xlsx', '.xls'
 ]
 
+export const RESOURCE_TREE_INVALIDATED = 'timber:resource-tree-invalidated'
+
+export interface ResourceTreeInvalidation {
+  projectId: string
+  /** Undefined refreshes every visible page. Local mutations name their parent directories. */
+  paths?: string[]
+}
+
+function invalidateResourceTree(projectId: string, paths?: string[]): void {
+  window.dispatchEvent(new CustomEvent<ResourceTreeInvalidation>(RESOURCE_TREE_INVALIDATED, { detail: { projectId, paths } }))
+}
+
+function resourceParent(path: string): string {
+  const normalized = path.replace(/\\/g, '/')
+  return normalized.slice(0, Math.max(0, normalized.lastIndexOf('/')))
+}
+
 /** 资源视图中走 Reader（可编辑/阅读渲染）的扩展名；其余源码文件走 Monaco 代码工作区 */
 const READER_EXTS = new Set(['md', 'markdown', 'mdown', 'mkd', 'txt', 'html', 'htm', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'ico', 'xlsx', 'xls'])
+const MARKDOWN_EXTS = new Set(['md', 'markdown', 'mdown', 'mkd'])
+
+function autoSaveDocument(doc: DocContent | null): boolean {
+  return !!doc && MARKDOWN_EXTS.has(doc.ext)
+}
 
 export function isReaderPath(path: string): boolean {
   return !buildLanguageForPath(path) && READER_EXTS.has((path.split('.').pop() ?? '').toLowerCase())
@@ -65,6 +76,7 @@ export interface DocTab {
   /** 编辑草稿与脏状态随标签保留（切标签不丢） */
   draft: string
   dirty: boolean
+  baseHash?: string
   /** 阅读区滚动位置（切换后恢复） */
   scrollTop: number
   /** 已加载的文档内容缓存（切回标签即时呈现，后台校验新鲜度） */
@@ -134,6 +146,7 @@ function loadProjectWorkspaces(): Map<string, ProjectWorkspace> {
           mode: tab.mode === 'source' ? 'source' as const : 'read' as const,
           draft: typeof tab.draft === 'string' ? tab.draft : '',
           dirty: tab.dirty === true,
+          baseHash: typeof tab.baseHash === 'string' ? tab.baseHash : undefined,
           scrollTop: typeof tab.scrollTop === 'number' && Number.isFinite(tab.scrollTop) ? Math.max(0, tab.scrollTop) : 0
         }]
       })
@@ -192,8 +205,7 @@ function formatImpactSummary(receipt: ArchDeltaReceipt): string {
   return parts.join(' ')
 }
 
-const IMAGE_EXT_SET = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'ico'])
-const BINARY_EXT_SET = new Set([...IMAGE_EXT_SET, 'xlsx', 'xls'])
+const BINARY_EXT_SET = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'xlsx', 'xls'])
 
 /** UTF-8 BOM（\uFEFF）是编码标记而非内容：所有加载入口统一剥离（v0.5.7 首载剥离，
  *  v0.6.3 补齐外部重载/手动刷新两条路径），否则 BOM 会让首行 `# 标题` 不解析，
@@ -225,64 +237,50 @@ async function readTextDoc(projectId: string, path: string, cached?: DocContent,
 
 let tabRead: AbortController | null = null
 
-/** 本地与远程项目共用的轻量同步：周期校验 + 窗口聚焦立即校验。
- *  文件树按结构去重，展开状态由 Sidebar 按路径独立保存，不会因刷新折叠或闪烁。 */
-let resourceWatcherStarted = false
-let resourceSyncing = false
+/** 只校验当前文档。文件树单独检查已显示目录的元数据。 */
+let documentWatcherStarted = false
+let documentSyncing = false
 
-async function syncResources(): Promise<void> {
+async function syncActiveDocument(): Promise<void> {
   const s = useStore.getState()
   const projectId = s.activeProjectId
-  if (!projectId || resourceSyncing || document.hidden) return
-  resourceSyncing = true
   const tabId = s.activeTabId
   const docSnapshot = s.activeDoc
-  const shouldReadDoc = !!docSnapshot && !!tabId && !tabRead && !s.dirty && !s.saving && !s.docLoading && !s.docError && !BINARY_EXT_SET.has(docSnapshot.ext)
+  if (!projectId || !tabId || !docSnapshot || documentSyncing || document.hidden ||
+    tabRead || s.dirty || s.saving || s.docLoading || s.docError || BINARY_EXT_SET.has(docSnapshot.ext)) return
+  documentSyncing = true
   try {
-    const treeRequest = s.treeLoading
-      ? Promise.resolve(null)
-      : apiFor<DocNode>(projectId)('GET', `/api/projects/${projectId}/tree?${extsQuery().slice(1)}`).catch(() => null)
-    const codeTreeRequest = s.codeTreeLoading
-      ? Promise.resolve(null)
-      : apiFor<DocNode>(projectId)('GET', `/api/projects/${projectId}/tree?exts=${encodeURIComponent(CODE_EXTS.join(','))}`).catch(() => null)
-    const docRequest = shouldReadDoc && docSnapshot
-      ? readTextDoc(projectId, docSnapshot.path, docSnapshot).catch(() => null)
-      : Promise.resolve(null)
-    const [tree, codeTree, doc] = await Promise.all([treeRequest, codeTreeRequest, docRequest])
+    const doc = await readTextDoc(projectId, docSnapshot.path, docSnapshot).catch(() => null)
     const cur = useStore.getState()
-    if (cur.activeProjectId !== projectId) return
-    const activeDoc = cur.activeDoc
-    const patch: Partial<State> = {}
-    if (tree && JSON.stringify(tree) !== JSON.stringify(cur.tree)) patch.tree = tree
-    if (codeTree && JSON.stringify(codeTree) !== JSON.stringify(cur.codeTree)) patch.codeTree = codeTree
     if (
-      doc && tabId && activeDoc && activeDoc === docSnapshot && cur.activeTabId === tabId &&
+      doc && cur.activeProjectId === projectId && cur.activeDoc === docSnapshot && cur.activeTabId === tabId &&
       !cur.dirty && !cur.saving && !cur.docLoading &&
-      (doc.mtime !== activeDoc.mtime || doc.size !== activeDoc.size)
+      (doc.mtime !== docSnapshot.mtime || doc.size !== docSnapshot.size)
     ) {
-      patch.activeDoc = doc
-      patch.draft = doc.content
-      patch.dirty = false
-      patch.tabs = cur.tabs.map((tab) => tab.id === tabId ? { ...tab, doc, draft: doc.content, dirty: false } : tab)
+      useStore.setState({
+        activeDoc: doc, draft: doc.content, dirty: false,
+        tabs: cur.tabs.map((tab) => tab.id === tabId ? { ...tab, doc, draft: doc.content, dirty: false } : tab)
+      })
     }
-    if (Object.keys(patch).length > 0) useStore.setState(patch)
   } finally {
-    resourceSyncing = false
+    documentSyncing = false
   }
 }
 
-function startResourceWatcher(): void {
-  if (resourceWatcherStarted) return
-  resourceWatcherStarted = true
-  setInterval(() => void syncResources(), 1500)
-  window.addEventListener('focus', () => void syncResources())
+function startDocumentWatcher(): void {
+  if (documentWatcherStarted) return
+  documentWatcherStarted = true
+  setInterval(() => void syncActiveDocument(), 1500)
+  window.addEventListener('focus', () => void syncActiveDocument())
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) void syncResources()
+    if (!document.hidden) void syncActiveDocument()
   })
 }
 
 /** 应用主视图：提交历史 / 架构图 / 资源（文档与代码合并，v0.5.9） */
-export type AppView = 'history' | 'architecture' | 'resources' | 'knowledge'
+// Keep the saved 'architecture' key for the renamed Explore workspace.
+export type AppView = 'history' | 'architecture' | 'resources'
+export type ArchCanvas = { html: string; commit?: string }
 export type HistoryMode = 'commits' | 'graph' | 'activity' | 'sessions'
 
 /** 提交「架构影响」懒算结果（提交与其首个 parent 的 spec delta 摘要） */
@@ -394,7 +392,7 @@ function scheduleAutoSave(): void {
   if (autoSaveTimer) clearTimeout(autoSaveTimer)
   autoSaveTimer = null
   const s = useStore.getState()
-  if (!s.dirty || !s.activeDoc || !s.activeProjectId || s.saving) return
+  if (!s.dirty || !autoSaveDocument(s.activeDoc) || !s.activeProjectId || s.saving) return
   autoSaveTimer = setTimeout(() => {
     autoSaveTimer = null
     void useStore.getState().saveDoc({ silent: true })
@@ -414,8 +412,6 @@ interface State {
   remotes: RemoteConfig[]
   addProjectOpen: boolean
   activeProjectId: string | null
-  tree: DocNode | null
-  treeLoading: boolean
   filter: string
   /** 文件树中选中的目录（「＋」新建的目标；null/'' = 项目根，文档树与源码树共享） */
   selectedDir: string | null
@@ -437,7 +433,7 @@ interface State {
   settings: AppSettings
   settingsOpen: boolean
   /** 打开设置时指定初始分区；AI 错误卡片可直达配置页 */
-  settingsSection: 'ai' | 'typography' | null
+  settingsSection: 'ai' | 'typography' | 'tools' | null
   extPageUrl: string | null
   /** 搜索结果点击后待定位：打开文档后滚到首个命中处 */
   pendingLocate: { path: string; keyword: string } | null
@@ -468,12 +464,9 @@ interface State {
   /** 架构 spec 缓存：ref（或 sha）→ spec；archRender/archDelta 复用 */
   archSpecCache: Map<string, ArchSpec>
   /** 架构 HTML 缓存：`<projectId>:<ref或sha对>` → 自包含 HTML */
-  archHtmlCache: Map<string, string>
+  archHtmlCache: Map<string, ArchCanvas>
   /** 提交架构影响懒算缓存：sha → 摘要（text 为空 = 不显示徽章） */
   commitImpactCache: Map<string, CommitImpact>
-  /** 资源视图的源码文件树（扩展名集合独立于文档树，v0.5.6 起由 store 托管供侧栏复用） */
-  codeTree: DocNode | null
-  codeTreeLoading: boolean
   /** 历史详情「查看架构对比」发起的 delta 请求（architecture 视图消费） */
   archDeltaRequest: ArchDeltaRequest | null
 
@@ -487,7 +480,7 @@ interface State {
   /** 选中提交并加载详情 */
   selectCommit(sha: string | null): Promise<void>
   /** 取某 ref 的架构 spec（带缓存；失败返回 { ok:false, error }，错误不缓存） */
-  ensureArchSpec(ref: string, refresh?: boolean): Promise<ArchResult>
+  ensureArchSpec(ref: string, refresh?: boolean, projectId?: string): Promise<ArchResult>
   /** 懒算提交架构影响（与其首个 parent 的 delta 摘要），结果写入 commitImpactCache */
   ensureCommitImpact(c: CommitInfo): Promise<void>
   /** 在资源视图中打开文件（按类型路由 Reader/CodeReader） */
@@ -501,7 +494,7 @@ interface State {
   setAnnPanelWidth(w: number): void
 
   setSetting<K extends keyof AppSettings>(key: K, value: AppSettings[K]): void
-  openSettings(section?: 'ai' | 'typography'): void
+  openSettings(section?: 'ai' | 'typography' | 'tools'): void
   closeSettings(): void
   openAddProject(): void
   closeAddProject(): void
@@ -525,9 +518,8 @@ interface State {
   openFiles(paths: string[]): Promise<void>
   removeProject(id: string): Promise<void>
   selectProject(id: string): Promise<void>
+  /** 刷新资源视图当前可见的目录页，不递归扫描。 */
   rescan(): Promise<void>
-  /** 加载/刷新代码视图的源码文件树（selectProject/rescan/fsOp 后调用） */
-  loadCodeTree(): Promise<void>
 
   /** 单击：预览语义（复用预览标签）；双击：固定为新标签 */
   openTab(path: string, opts?: { pinned?: boolean }): Promise<void>
@@ -555,7 +547,7 @@ interface State {
   refreshActiveDoc(): Promise<void>
   /**
    * 文件树操作（重命名/移动、复制、删除、新建目录、新建文档）。
-   * 成功后静默重扫文件树并维护打开的标签（移动改路径、删除关闭），
+   * 成功后使受影响的父目录页失效，并维护打开的标签（移动改路径、删除关闭），
    * 批注锚点由 sidecar 在 move/delete 时同步迁移。silent 抑制错误 toast。
    */
   fsOp(op: FsOp, args: { from?: string; to?: string; content?: string }, opts?: { silent?: boolean }): Promise<boolean>
@@ -643,8 +635,6 @@ export const useStore = create<State>((set, get) => ({
   remotes: loadRemotes(),
   addProjectOpen: false,
   activeProjectId: null,
-  tree: null,
-  treeLoading: false,
   filter: '',
   selectedDir: null,
   tabs: [],
@@ -685,8 +675,6 @@ export const useStore = create<State>((set, get) => ({
   archSpecCache: new Map(),
   archHtmlCache: new Map(),
   commitImpactCache: new Map(),
-  codeTree: null,
-  codeTreeLoading: false,
   archDeltaRequest: null,
 
   toggleSidebar() {
@@ -710,15 +698,10 @@ export const useStore = create<State>((set, get) => ({
   },
 
   setView(v) {
-    if (v === 'knowledge') {
-      set({ view: v, resourceFocused: false })
-      return
-    }
     const s = get()
     const project = s.projects.find((item) => item.id === s.activeProjectId)
-    if (v !== 'resources' && (!project || project.kind === 'file')) return
-    if (v === 'history' && !s.gitRefs) return
-    if (project) rememberProjectView(project.id, v)
+    if (v === 'history' && (!project || project.kind === 'file' || !s.gitRefs)) return
+    if (project && project.kind !== 'file') rememberProjectView(project.id, v)
     if (v !== 'resources' && s.view !== v && !s.annPanelOpen) {
       set({ view: v, annPanelOpen: true, annPanelWidth: clamp(s.annPanelWidth, ANN_MIN_W, annDynMax(s.sidebarCollapsed, s.sidebarWidth)) })
     } else {
@@ -806,14 +789,13 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  async ensureArchSpec(ref, refresh) {
-    const id = get().activeProjectId
+  async ensureArchSpec(ref, refresh, projectId) {
+    const id = projectId ?? get().activeProjectId
     if (!id) return { ok: false as const, error: 'no-project' }
-    const cached = refresh ? undefined : get().archSpecCache.get(ref)
+    const cached = !refresh && get().activeProjectId === id ? get().archSpecCache.get(ref) : undefined
     if (cached) return { ok: true as const, spec: cached }
     const r = await archSpec(id, ref, apiCallFor(id))
-    if (get().activeProjectId !== id) return { ok: false as const, error: 'stale-project' }
-    if (r.ok) {
+    if (r.ok && get().activeProjectId === id) {
       const next = new Map(get().archSpecCache)
       next.set(ref, r.spec)
       set({ archSpecCache: next })
@@ -999,7 +981,6 @@ export const useStore = create<State>((set, get) => ({
       activeProjectId:
         activeId && activeId.startsWith(remoteId + ':') ? null : activeId,
       gitRefs: activeId?.startsWith(remoteId + ':') ? null : get().gitRefs,
-      tree: activeId && activeId.startsWith(remoteId + ':') ? null : get().tree,
       tabs: activeId && activeId.startsWith(remoteId + ':') ? [] : get().tabs,
       activeTabId: activeId && activeId.startsWith(remoteId + ':') ? null : get().activeTabId,
       activeDoc: activeId && activeId.startsWith(remoteId + ':') ? null : get().activeDoc
@@ -1019,7 +1000,6 @@ export const useStore = create<State>((set, get) => ({
       activeProjectId:
         activeId && activeId.startsWith(remoteId + ':') ? null : activeId,
       gitRefs: activeId?.startsWith(remoteId + ':') ? null : get().gitRefs,
-      tree: activeId && activeId.startsWith(remoteId + ':') ? null : get().tree,
       tabs: activeId && activeId.startsWith(remoteId + ':') ? [] : get().tabs,
       activeTabId: activeId && activeId.startsWith(remoteId + ':') ? null : get().activeTabId,
       activeDoc: activeId && activeId.startsWith(remoteId + ':') ? null : get().activeDoc
@@ -1043,7 +1023,7 @@ export const useStore = create<State>((set, get) => ({
     const settings = get().settings
     applyAppearance(settings)
     set({ sidebarCollapsed: false, annPanelOpen: true })
-    startResourceWatcher()
+    startDocumentWatcher()
     try {
       const r = await api<{ projects: Project[] }>('GET', '/api/projects')
       const localProjects = r.projects ?? []
@@ -1169,7 +1149,7 @@ export const useStore = create<State>((set, get) => ({
       const activeId = get().activeProjectId
       set({ remotes, projects: get().projects.filter((x) => x.id !== id) })
       if (activeId === id) {
-        set({ activeProjectId: null, gitRefs: null, tree: null, tabs: [], activeTabId: null, activeDoc: null, docError: null, annotations: [] })
+        set({ activeProjectId: null, gitRefs: null, tabs: [], activeTabId: null, activeDoc: null, docError: null, annotations: [] })
         const first = get().projects[0]
         if (first) await get().selectProject(first.id)
       }
@@ -1186,7 +1166,7 @@ export const useStore = create<State>((set, get) => ({
       const { activeProjectId } = get()
       set({ localProjects, projects: mergeProjects(localProjects, get().remotes, get().projects) })
       if (activeProjectId === id) {
-        set({ activeProjectId: null, gitRefs: null, tree: null, tabs: [], activeTabId: null, activeDoc: null, docError: null, annotations: [] })
+        set({ activeProjectId: null, gitRefs: null, tabs: [], activeTabId: null, activeDoc: null, docError: null, annotations: [] })
         const first = get().projects[0]
         if (first) await get().selectProject(first.id)
       }
@@ -1196,9 +1176,10 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async selectProject(id) {
+    flushMarkdownEditor()
     const before = get()
     if (id === before.activeProjectId) return
-    if (before.dirty) await before.saveDoc({ silent: true })
+    if (before.dirty && autoSaveDocument(before.activeDoc)) await before.saveDoc({ silent: true })
     const s = get()
     if (id === s.activeProjectId) return
     // 保存当前项目的工作区（打开的标签 + 活动标签状态）
@@ -1216,18 +1197,20 @@ export const useStore = create<State>((set, get) => ({
     tabRead = null
     historyRequest?.abort()
     gitRefsRequest?.abort()
+    const workspace = projectWorkspaces.get(id)
+    const target = workspace?.tabs.find((t) => t.id === workspace.activeTabId) ?? workspace?.tabs[0]
     try { localStorage.setItem(ACTIVE_PROJECT_KEY, id) } catch { /* 忽略不可用存储 */ }
     set({
       activeProjectId: id,
       view: s.projects.find((project) => project.id === id)?.kind === 'file' ? 'resources' : readProjectView(id),
       gitRefs: null,
-      tree: null,
-      treeLoading: true,
-      tabs: [],
+      tabs: workspace?.tabs ?? [],
       activeTabId: null,
       activeDoc: null,
-      docLoading: false,
+      docLoading: Boolean(target),
       docError: null,
+      draft: '',
+      dirty: false,
       resourceFocused: false,
       annotations: [],
       composeQuote: null,
@@ -1247,27 +1230,12 @@ export const useStore = create<State>((set, get) => ({
       archSpecCache: new Map(),
       archHtmlCache: new Map(),
       commitImpactCache: new Map(),
-      codeTree: null,
       archDeltaRequest: null
     })
     void get().refreshGitRefs()
-    void get().loadCodeTree()
-    try {
-      const tree = await apiFor<DocNode>(id)('GET', `/api/projects/${id}/tree?${extsQuery().slice(1)}`)
-      if (get().activeProjectId !== id) return
-      set({ tree, treeLoading: false })
-    } catch (err) {
-      if (get().activeProjectId !== id) return
-      set({ treeLoading: false })
-      get().toast('err', `文档树加载失败：${err}`)
-    }
-    // 还原该项目上次的工作区
-    if (get().activeProjectId !== id) return
-    const ws = projectWorkspaces.get(id)
-    if (ws && ws.tabs.length > 0) {
-      set({ tabs: ws.tabs, activeTabId: ws.activeTabId })
-      const target = ws.tabs.find((t) => t.id === ws.activeTabId) ?? ws.tabs[0]
-      if (target) await loadTabInto(target, set, get)
+    // 打开的文档恢复不再等待递归文件树扫描。
+    if (target) {
+      await loadTabInto(target, set, get)
     } else {
       const project = get().projects.find((item) => item.id === id)
       if (project?.kind === 'file' && project.file) await get().openTab(project.file, { pinned: true })
@@ -1277,46 +1245,25 @@ export const useStore = create<State>((set, get) => ({
   async rescan() {
     const id = get().activeProjectId
     if (!id) return
-    set({ treeLoading: true })
-    try {
-      await apiFor(id)('POST', `/api/projects/${id}/rescan`, { exts: extsList() })
-      const tree = await apiFor<DocNode>(id)('GET', `/api/projects/${id}/tree?${extsQuery().slice(1)}`)
-      set({ tree, treeLoading: false })
-      get().toast('ok', '已重新扫描')
-      void get().refreshGitRefs()
-      void get().loadCodeTree()
-    } catch (err) {
-      set({ treeLoading: false })
-      get().toast('err', `重新扫描失败：${err}`)
-    }
-  },
-
-  async loadCodeTree() {
-    const id = get().activeProjectId
-    if (!id) return
-    set({ codeTreeLoading: true })
-    try {
-      const codeTree = await apiFor<DocNode>(id)(
-        'GET',
-        `/api/projects/${id}/tree?exts=${encodeURIComponent(CODE_EXTS.join(','))}`
-      )
-      // 加载期间项目可能已切换，过期结果直接丢弃
-      if (get().activeProjectId === id) set({ codeTree, codeTreeLoading: false })
-    } catch {
-      if (get().activeProjectId === id) set({ codeTree: null, codeTreeLoading: false })
-    }
+    invalidateResourceTree(id)
+    void get().refreshGitRefs()
   },
 
   async openTab(path, opts) {
     // 文档链接/外部输入可能带 Windows 反斜杠，统一为正斜杠相对路径
     path = path.replace(/\\/g, '/')
     flushMarkdownEditor()
+    const before = get()
+    if (before.dirty && autoSaveDocument(before.activeDoc) && before.activeDoc?.path !== path) {
+      await before.saveDoc({ silent: true })
+    }
     const s = get()
+    if (s.activeProjectId !== before.activeProjectId || s.activeTabId !== before.activeTabId) return
     const projectId = s.activeProjectId
     if (!projectId) return
     const pinned = opts?.pinned === true
-    const mode = ['md', 'markdown', 'mdown', 'mkd', 'txt', 'html', 'htm'].includes((path.split('.').pop() ?? '').toLowerCase())
-      ? s.settings.defaultMode : 'read'
+    const ext = (path.split('.').pop() ?? '').toLowerCase()
+    const mode = MARKDOWN_EXTS.has(ext) ? s.settings.defaultMode : BINARY_EXT_SET.has(ext) ? 'read' : 'source'
 
     // 已开同路径标签：激活（双击则顺带固定）
     const existing = s.tabs.find((t) => t.path === path)
@@ -1340,7 +1287,7 @@ export const useStore = create<State>((set, get) => ({
     if (preview) {
       if (preview.dirty && !await askConfirm('预览标签有未保存的修改，切换文档将丢弃。继续？')) return
       if (get().activeProjectId !== projectId || get().tabs !== s.tabs) return
-      const tab: DocTab = { ...preview, path, mode, draft: '', dirty: false, scrollTop: 0, doc: undefined }
+      const tab: DocTab = { ...preview, path, mode, draft: '', dirty: false, baseHash: undefined, scrollTop: 0, doc: undefined }
       set({ tabs: s.tabs.map((t) => (t.id === tab.id ? tab : t)) })
       await loadTabInto(tab, set, get)
       return
@@ -1358,7 +1305,7 @@ export const useStore = create<State>((set, get) => ({
     flushMarkdownEditor()
     const before = get()
     if (!before.tabs.some((t) => t.id === id) || before.activeTabId === id) return
-    if (before.dirty) await before.saveDoc({ silent: true })
+    if (before.dirty && autoSaveDocument(before.activeDoc)) await before.saveDoc({ silent: true })
     const s = get()
     if (s.activeProjectId !== before.activeProjectId || s.activeTabId !== before.activeTabId) return
     const target = s.tabs.find((t) => t.id === id)
@@ -1508,7 +1455,9 @@ export const useStore = create<State>((set, get) => ({
     // 导致输入/退格后光标重置到文首（v0.4.3 修复）。
     set(
       cur
-        ? { tabs: s.tabs.map((t) => (t.id === cur.id ? { ...t, draft: d, dirty } : t)), draft: d, dirty }
+        ? { tabs: s.tabs.map((t) => (t.id === cur.id ? { ...t, draft: d, dirty,
+          pinned: t.pinned || dirty && !autoSaveDocument(s.activeDoc),
+          baseHash: dirty ? t.baseHash ?? s.activeDoc?.hash : undefined } : t)), draft: d, dirty }
         : { draft: d, dirty }
     )
     scheduleAutoSave()
@@ -1529,24 +1478,33 @@ export const useStore = create<State>((set, get) => ({
     const baseDoc = s.activeDoc
     set({ saving: true })
     try {
-      await apiFor(projectId)('PUT', `/api/projects/${projectId}/doc`, { path, content })
+      const baseHash = s.tabs.find((tab) => tab.id === tabId)?.baseHash ?? baseDoc.hash
+      const saved = await apiFor<{ hash?: string; size?: number }>(projectId)('PUT', `/api/projects/${projectId}/doc`, { path, content, baseHash })
       const cur = get()
       const active = cur.activeProjectId === projectId && cur.activeTabId === tabId && cur.activeDoc?.path === path
-      const tabs = cur.tabs.map((tab) => {
+      const savedDocument = { ...baseDoc, content, hash: saved.hash, size: saved.size ?? baseDoc.size }
+      const updateTabs = (tabs: DocTab[]) => tabs.map((tab) => {
         if (tab.id !== tabId || tab.path !== path) return tab
         const draft = active ? cur.draft : tab.draft
+        const dirty = normalizeDocText(draft) !== normalizeDocText(content)
         return {
           ...tab,
           draft,
-          dirty: normalizeDocText(draft) !== normalizeDocText(content),
+          dirty,
+          baseHash: dirty ? saved.hash : undefined,
           // 保存后不再以斜体预览态存在：正式固定为独立标签（v0.8.1）
           pinned: true,
-          doc: { ...(tab.doc ?? baseDoc), content }
+          doc: savedDocument
         }
       })
+      if (cur.activeProjectId !== projectId) {
+        const existing = projectWorkspaces.get(projectId)
+        if (existing) projectWorkspaces.set(projectId, { ...existing, tabs: updateTabs(existing.tabs) })
+        persistProjectWorkspacesSoon()
+      }
       set({
-        tabs,
-        activeDoc: active && cur.activeDoc ? { ...cur.activeDoc, content } : cur.activeDoc,
+        tabs: cur.activeProjectId === projectId ? updateTabs(cur.tabs) : cur.tabs,
+        activeDoc: active ? savedDocument : cur.activeDoc,
         dirty: active ? normalizeDocText(cur.draft) !== normalizeDocText(content) : cur.dirty,
         saving: false
       })
@@ -1573,7 +1531,7 @@ export const useStore = create<State>((set, get) => ({
       if (!fresh || current.activeProjectId !== s.activeProjectId || current.activeTabId !== tabId ||
         current.activeDoc?.path !== s.activeDoc.path || current.draft !== s.draft) return
       set({
-        tabs: current.tabs.map((tab) => tab.id === tabId ? { ...tab, doc: fresh, draft: fresh.content, dirty: false } : tab),
+        tabs: current.tabs.map((tab) => tab.id === tabId ? { ...tab, doc: fresh, draft: fresh.content, dirty: false, baseHash: undefined } : tab),
         activeDoc: fresh, draft: fresh.content, dirty: false
       })
       get().toast('ok', '已刷新')
@@ -1599,8 +1557,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async fsOp(op, args, opts) {
-    const s = get()
-    const projectId = s.activeProjectId
+    const projectId = get().activeProjectId
     if (!projectId) return false
     try {
       await apiFor(projectId)('POST', `/api/projects/${projectId}/fs`, { op, ...args })
@@ -1608,6 +1565,10 @@ export const useStore = create<State>((set, get) => ({
       if (!opts?.silent) get().toast('err', `操作失败：${err}`)
       return false
     }
+    const changedPaths = op === 'move' ? [args.from, args.to] : [op === 'delete' ? args.from : args.to]
+    invalidateResourceTree(projectId, [...new Set(changedPaths.filter((p): p is string => !!p).map(resourceParent))])
+    const s = get()
+    if (s.activeProjectId !== projectId) return true
 
     // 移动：重映射打开标签与当前文档的路径（目录移动按前缀展开）
     if (op === 'move' && args.from && args.to) {
@@ -1645,16 +1606,6 @@ export const useStore = create<State>((set, get) => ({
       }
     }
 
-    // 静默重扫（不走 rescan()，避免每次操作弹 toast）
-    set({ treeLoading: true })
-    try {
-      await apiFor(projectId)('POST', `/api/projects/${projectId}/rescan`, { exts: extsList() })
-      const tree = await apiFor<DocNode>(projectId)('GET', `/api/projects/${projectId}/tree?${extsQuery().slice(1)}`)
-      set({ tree, treeLoading: false })
-      void get().loadCodeTree()
-    } catch {
-      set({ treeLoading: false })
-    }
     return true
   },
 
@@ -1733,7 +1684,7 @@ export const useStore = create<State>((set, get) => ({
 let workspacePersistTimer: ReturnType<typeof setTimeout> | null = null
 
 function snapshotProjectWorkspace(s: State): void {
-  if (!s.activeProjectId || (s.treeLoading && s.tabs.length === 0)) return
+  if (!s.activeProjectId) return
   const current = s.tabs.find((tab) => tab.id === s.activeTabId)
   const scrollTop = workspaceView(s) === 'resources'
     ? document.querySelector('.reader-body')?.scrollTop ?? current?.scrollTop ?? 0
@@ -1821,7 +1772,7 @@ async function loadTabInto(
     docError: null,
     annotations: [],
     composeQuote: null,
-    mode: tab.mode,
+    mode: isBinary ? 'read' : tab.mode,
     draft: tab.dirty ? tab.draft : (cached?.content ?? tab.draft),
     dirty: tab.dirty
   })
@@ -1842,10 +1793,13 @@ async function loadTabInto(
     const current = get()
     if (cached && (current.dirty || current.saving || current.activeDoc !== cached ||
       (doc.mtime === cached.mtime && doc.size === cached.size))) return
+    const draft = current.dirty ? current.draft : doc.content
+    const dirty = normalizeDocText(draft) !== normalizeDocText(doc.content)
     set({
-      tabs: current.tabs.map((item) => item.id === tab.id ? { ...item, doc, draft: doc.content, dirty: false } : item),
-      activeDoc: doc, draft: doc.content, dirty: false, docLoading: false
+      tabs: current.tabs.map((item) => item.id === tab.id ? { ...item, doc, draft, dirty, baseHash: dirty ? item.baseHash ?? doc.hash : undefined } : item),
+      activeDoc: doc, draft, dirty, docLoading: false
     })
+    if (dirty) scheduleAutoSave()
     if (!cached) {
       pushRecentFile(projectId, tab.path)
       void get().loadAnnotations()

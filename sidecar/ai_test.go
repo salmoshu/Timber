@@ -15,7 +15,7 @@ import (
 
 func TestArchitectureQuestionUsesCurrentContextWithoutDrawingContract(t *testing.T) {
 	context := json.RawMessage(`{"mode":"delta","ref":"HEAD","baseRef":"v0.6.0","spec":{"components":[{"id":"current_api"}]}}`)
-	prompt := buildAiArchRequestPrompt(aiArchRequest{Action: "ask", Prompt: "为什么 API 依赖存储？", Context: context})
+	prompt := buildAiArchRequestPrompt(aiArchRequest{Action: "ask", Prompt: "为什么 API 依赖存储？", Context: context}, "")
 	for _, text := range []string{"为什么 API 依赖存储？", `"answer"`, string(context), "只读"} {
 		if !strings.Contains(prompt, text) {
 			t.Errorf("question prompt missing %q", text)
@@ -28,7 +28,7 @@ func TestArchitectureQuestionUsesCurrentContextWithoutDrawingContract(t *testing
 
 func TestArchitectureEditPreservesCurrentSpecAndReference(t *testing.T) {
 	context := json.RawMessage(`{"mode":"current","spec":{"components":[{"id":"user_group"}]}}`)
-	prompt := buildAiArchRequestPrompt(aiArchRequest{Action: "edit", Prompt: "保留模块，调整分组", Ref: "release", Context: context})
+	prompt := buildAiArchRequestPrompt(aiArchRequest{Action: "edit", Prompt: "保留模块，调整分组", Ref: "release", Context: context}, "")
 	for _, text := range []string{"保留模块，调整分组", "release", string(context), "完整 spec", "不要创建或修改任何文件"} {
 		if !strings.Contains(prompt, text) {
 			t.Errorf("edit prompt missing %q", text)
@@ -140,14 +140,19 @@ func TestWithAiCliPathPrependsRuntimeDirectory(t *testing.T) {
 func TestArchitectureOptimizeRequiresSourceFacts(t *testing.T) {
 	context := json.RawMessage(`{"mode":"current","spec":{"components":[{"id":"old_ai_layout"}]}}`)
 	req := aiArchRequest{Action: "optimize", Prompt: "完全基于源码重新生成", Context: context}
-	for _, prompt := range []string{buildAiArchRequestPrompt(req), buildAiArchApiPrompt(req, "\n\n项目结构上下文：源码静态分析")} {
+	evidence := "\n\n项目结构上下文：源码静态分析"
+	cli := buildAiArchRequestPrompt(req, evidence)
+	if !strings.Contains(cli, "最多精读 6 个") || strings.Contains(cli, aiArchCliPrelude) {
+		t.Fatal("CLI optimization still starts with unrestricted file exploration")
+	}
+	for _, prompt := range []string{cli, buildAiArchApiPrompt(req, evidence)} {
 		for _, text := range []string{"全量再生成", "源码、配置、Git 事实", "不要参考或沿用现有 AI 画布", "没有源码或配置证据", "跨边界依赖", "不要画成简化流程图", "按用户指定的范围", "不要求逐项入图"} {
 			if !strings.Contains(prompt, text) {
 				t.Errorf("optimize prompt missing %q", text)
 			}
 		}
-		if strings.Contains(prompt, "最多 12 个") || strings.Contains(prompt, "4～10 个") {
-			t.Errorf("optimization still imposes the old simplified-graph limit")
+		if !strings.Contains(prompt, evidence) || strings.Contains(prompt, "old_ai_layout") {
+			t.Errorf("optimization must use fresh evidence without the previous diagram")
 		}
 	}
 }
@@ -284,5 +289,29 @@ func TestShouldRetryKimiWithoutEffort(t *testing.T) {
 				t.Fatalf("unexpected retry decision: got %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestNormalizeSpecDropsUnsupportedConnectionVariants(t *testing.T) {
+	spec := map[string]any{
+		"components": []any{map[string]any{"id": "api", "type": "backend"}},
+		"connections": []any{
+			map[string]any{"from": "api", "to": "api", "variant": "default"},
+			map[string]any{"from": "api", "to": "api", "variant": "return"},
+			map[string]any{"from": "api", "to": "api", "variant": "invalid"},
+		},
+	}
+	normalizeSpec(spec)
+	connections := spec["connections"].([]any)
+	if got := connections[0].(map[string]any)["variant"]; got != "default" {
+		t.Fatalf("valid variant changed: %v", got)
+	}
+	for _, connection := range connections[1:] {
+		if _, exists := connection.(map[string]any)["variant"]; exists {
+			t.Fatalf("unsupported variant was preserved: %+v", connection)
+		}
+	}
+	if strings.Contains(aiArchSpecRules, "dashed|return") {
+		t.Fatal("prompt advertises a variant rejected by the architecture schema")
 	}
 }

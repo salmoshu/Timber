@@ -1,0 +1,40 @@
+.explore-scope {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  flex: none;
+  margin: 9px 11px 5px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--ui-control, var(--bg));
+  border: 1px solid var(--ui-stroke, var(--line));
+}
+.explore-scope button {
+  min-height: 28px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.explore-scope button:hover:not(:disabled),
+.explore-scope button[aria-pressed='true'] { color: var(--ink); }
+.explore-scope button[aria-pressed='true'] {
+  background: var(--ui-panel, var(--paper));
+  border-color: var(--ui-stroke, var(--line));
+  font-weight: 650;
+}
+.explore-scope button:disabled { opacity: .55; cursor: default; }
+.architecture-ai-host[hidden] { display: none; }
+.reader-wrap.explore-empty {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 20px;
+}
+.explore-empty h1 { font-size: 20px; margin: 0 0 7px; }
+.explore-empty p { color: var(--ink2); }
+.explore-empty-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.graph-knowledge-action { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }

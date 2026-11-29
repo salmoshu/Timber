@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CodeDocumentInput, CodeDocumentRef, CodeLocation, CodeRange, CodeSymbol } from '@shared/code'
-import { codeLanguageForPath, usesClangd } from '@shared/code'
+import { codeLanguageForPath, languageServiceFor, usesClangd } from '@shared/code'
 import type { DocContent } from '@shared/types'
 import { apiFor, origProjectId, useStore } from '../store'
 import { isDarkTheme } from '../utils/settings'
@@ -14,6 +14,7 @@ import {
   type CodeNavigationLocation
 } from '../code/navigation'
 import TabsBar from './TabsBar'
+import { IconRead } from './icons'
 import './CodeEditor.css'
 
 interface Props {
@@ -94,15 +95,18 @@ const SYMBOL_KINDS = ['文件', '模块', '命名空间', '包', '类', '方法'
 export default function CodeEditor({ path }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
+  const syncingModel = useRef(false)
   const syncRef = useRef<Promise<boolean>>(Promise.resolve(false))
   const activeDoc = useStore((state) => state.activeDoc)
+  const draft = useStore((state) => state.draft)
+  const dirty = useStore((state) => state.dirty)
   const docLoading = useStore((state) => state.docLoading)
   const docError = useStore((state) => state.docError)
   const projectId = useStore((state) => state.activeProjectId)
   const project = useStore((state) => state.projects.find((item) => item.id === state.activeProjectId))
   const settings = useStore((state) => state.settings)
   const resolvedTheme = useResolvedTheme()
-  const [serviceState, setServiceState] = useState<'loading' | 'ready' | 'error' | 'none'>('none')
+  const [serviceState, setServiceState] = useState<'loading' | 'ready' | 'local' | 'error' | 'none'>('none')
   const [serviceMessage, setServiceMessage] = useState('')
   const [cursor, setCursor] = useState({ line: 1, column: 1 })
   const [workspaceOpen, setWorkspaceOpen] = useState(false)
@@ -110,10 +114,12 @@ export default function CodeEditor({ path }: Props) {
   const [workspaceSymbols, setWorkspaceSymbols] = useState<CodeSymbol[]>([])
   const [workspaceIndex, setWorkspaceIndex] = useState(0)
   const [workspaceSearching, setWorkspaceSearching] = useState(false)
-  const content = activeDoc?.path === path ? activeDoc.content : null
-  const languageId = codeLanguageForPath(path)
+  const content = activeDoc?.path === path ? draft : null
+  const large = (activeDoc?.content.length ?? 0) > 2 * 1024 * 1024
+  const languageId = large ? null : codeLanguageForPath(path)
   const cppLanguage = usesClangd(languageId)
-  const serviceLabel = cppLanguage ? 'clangd' : 'TS / JS'
+  const family = languageServiceFor(languageId)
+  const serviceLabel = family === 'typescript' ? 'TS / JS' : family === 'local' ? '本地索引' : family
   const rootPath = project && project.kind !== 'file' && !project.remoteId && projectId && !projectId.includes(':') ? project.path : null
 
   useEffect(() => {
@@ -130,7 +136,7 @@ export default function CodeEditor({ path }: Props) {
     const input: CodeDocumentInput = { rootPath, path, languageId, content }
     syncRef.current = bridge.codeSyncDocument(input).then((status) => {
       if (!active) return false
-      setServiceState(status.ok ? 'ready' : 'error')
+      setServiceState(status.ok ? status.mode === 'local' ? 'local' : 'ready' : 'error')
       setServiceMessage(status.message ?? '')
       return status.ok
     }).catch((error) => {
@@ -140,19 +146,19 @@ export default function CodeEditor({ path }: Props) {
       return false
     })
     return () => { active = false }
-  }, [content, languageId, path, projectId, rootPath])
+  }, [activeDoc?.content, languageId, path, projectId, rootPath])
 
   useEffect(() => {
     const host = hostRef.current
     if (!host || content === null || !projectId) return
     configureMonaco()
     let disposed = false
-    const model = monaco.editor.getModel(codeUri(projectId, path)) ?? monaco.editor.createModel(content, monacoLanguageForPath(path), codeUri(projectId, path))
-    if (model.getValue() !== content) model.setValue(content)
+    const model = monaco.editor.getModel(codeUri(projectId, path)) ?? monaco.editor.createModel(content, large ? 'plaintext' : monacoLanguageForPath(path), codeUri(projectId, path))
+    const value = () => model.getValue(monaco.editor.EndOfLinePreference.TextDefined, true)
+    if (value() !== content) model.setValue(content)
     const editor = monaco.editor.create(host, {
       model,
-      readOnly: true,
-      readOnlyMessage: { value: '代码文件目前以只读模式打开' },
+      readOnly: false,
       automaticLayout: true,
       fontFamily: 'var(--code-font-family)',
       fontSize: settings.codeFontSize,
@@ -162,7 +168,7 @@ export default function CodeEditor({ path }: Props) {
       scrollBeyondLastLine: false,
       smoothScrolling: true,
       folding: true,
-      stickyScroll: { enabled: true },
+      stickyScroll: { enabled: !large },
       minimap: { enabled: false },
       bracketPairColorization: { enabled: true },
       guides: { bracketPairs: true },
@@ -176,6 +182,10 @@ export default function CodeEditor({ path }: Props) {
     const viewState = viewStates.get(viewKey)
     if (viewState) editor.restoreViewState({ ...viewState, contributionsState: {} })
     const disposables: monaco.IDisposable[] = []
+    disposables.push(editor.onDidChangeModelContent(() => {
+      const state = useStore.getState()
+      if (!syncingModel.current && state.activeProjectId === projectId && state.activeDoc?.path === path) state.setDraft(value())
+    }))
     const revealPending = (): void => {
       const pending = consumePendingCodeLocation(projectId, path)
       if (!pending) return
@@ -223,13 +233,38 @@ export default function CodeEditor({ path }: Props) {
     const bridge = window.timber
     if (bridge && rootPath && languageId) {
       const document: CodeDocumentRef = { rootPath, path, languageId }
-      const ready = async (): Promise<boolean> => await syncRef.current && !disposed
+      const ready = async (): Promise<boolean> => {
+        if (!await syncRef.current || disposed) return false
+        const current = value()
+        if (current === synced) return true
+        const status = await bridge.codeSyncDocument({ ...document, content: current })
+        if (status.ok) {
+          synced = current
+          if (!disposed) setServiceState(status.mode === 'local' ? 'local' : 'ready')
+        }
+        return status.ok && !disposed
+      }
+      let synced = content
       const fail = (error: unknown): void => {
         if (disposed) return
         setServiceState('error')
         setServiceMessage(error instanceof Error ? error.message : String(error))
       }
       const selector = { scheme: model.uri.scheme, language: model.getLanguageId() }
+      if (bridge.codeCompletion) disposables.push(monaco.languages.registerCompletionItemProvider(selector, {
+        provideCompletionItems: async (source, position, _context, token) => {
+          if (source !== model || !await ready() || token.isCancellationRequested) return { suggestions: [] }
+          try {
+            const results = await bridge.codeCompletion(document, { line: position.lineNumber - 1, character: position.column - 1 })
+            if (disposed || token.isCancellationRequested) return { suggestions: [] }
+            const word = model.getWordUntilPosition(position)
+            const range = new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, position.column)
+            return { suggestions: results.map((entry) => ({ label: entry.label, detail: entry.detail, range,
+              kind: monaco.languages.CompletionItemKind.Text, insertText: entry.text ?? entry.label,
+              insertTextRules: entry.snippet ? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet : undefined })) }
+          } catch { return { suggestions: [] } }
+        }
+      }))
       disposables.push(monaco.languages.registerDefinitionProvider(selector, {
         provideDefinition: async (source, position) => {
           try {
@@ -335,9 +370,10 @@ export default function CodeEditor({ path }: Props) {
       window.removeEventListener('timber:code-location', revealPending)
       for (const disposable of disposables) disposable.dispose()
       editor.dispose()
+      if (large) model.dispose()
       if (editorRef.current === editor) editorRef.current = null
     }
-  }, [path, projectId, rootPath, languageId, content === null])
+  }, [path, projectId, rootPath, languageId, large, content === null])
 
   useEffect(() => {
     monaco.editor.setTheme(monacoTheme(isDarkTheme(resolvedTheme)))
@@ -353,7 +389,10 @@ export default function CodeEditor({ path }: Props) {
   useEffect(() => {
     if (content === null || !projectId) return
     const model = monaco.editor.getModel(codeUri(projectId, path))
-    if (model && model.getValue() !== content) model.setValue(content)
+    if (model && model.getValue(monaco.editor.EndOfLinePreference.TextDefined, true) !== content) {
+      syncingModel.current = true
+      try { model.setValue(content) } finally { syncingModel.current = false }
+    }
   }, [content, path, projectId])
 
   useEffect(() => {
@@ -386,7 +425,8 @@ export default function CodeEditor({ path }: Props) {
 
   return (
     <div className="reader">
-      <TabsBar />
+      <TabsBar>{/\.(?:html?|svg)$/i.test(path) && <button className="rt-btn" type="button" title="预览已保存的文件" aria-label="预览已保存的文件"
+        onClick={() => useStore.getState().setMode('read')}><IconRead /></button>}</TabsBar>
       <div className="rt-breadcrumb cv-head" title={path}>
         {path.split('/').map((part, index, parts) => (
           <span key={index} className="crumb">
@@ -398,16 +438,17 @@ export default function CodeEditor({ path }: Props) {
           {content !== null && `${content.split('\n').length} 行 · ${cursor.line}:${cursor.column} · `}
           {languageId && rootPath ? (
             <span
-              className={`code-editor-status ${serviceState === 'ready' ? 'ready' : serviceState === 'error' ? 'error' : ''}`}
-              title={serviceMessage || (cppLanguage ? 'clangd 语言服务。项目引用随后台索引更新。' : 'TypeScript / JavaScript 语言服务')}
+              className={`code-editor-status ${serviceState === 'ready' || serviceState === 'local' ? 'ready' : serviceState === 'error' ? 'error' : ''}`}
+              title={serviceState === 'local' ? '按项目内符号匹配，非编译器语义。可在设置中查看支持的语言工具。' : serviceMessage || `${serviceLabel} 语言服务`}
             >
               {serviceState === 'ready'
                 ? `${serviceLabel} 已连接`
-                : serviceState === 'error'
+                : serviceState === 'local' ? '本地符号 · 近似匹配' : serviceState === 'error'
                   ? '仅语法高亮'
                   : `${serviceLabel} 启动中`}
             </span>
-          ) : '只读'}
+          ) : large ? '大文件 · 文本编辑' : '文本编辑'}
+          {dirty && <span className="code-editor-unsaved"> · 未保存</span>}
         </span>
       </div>
       <div className="code-editor-shell">

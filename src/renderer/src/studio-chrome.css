@@ -66,7 +66,17 @@ body {
 .mac-titlebar .tb-leading { padding-inline-start: 82px; }
 .tb-wordmark { gap: 7px; }
 .tb-wordmark > svg { flex: none; }
-.tb-name { font-size: 13px; font-weight: 650; letter-spacing: -.015em; }
+@font-face {
+  font-family: "Inter Variable";
+  src: url("../../../vendor/inter/inter-latin-wght-normal.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+.tb-name {
+  font: 500 14px/20px -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  letter-spacing: -.025em;
+}
 .tb-version { color: var(--ui-muted); font: 10px var(--font-mono); white-space: nowrap; }
 .tb-leading:not([data-sidebar-aligned]) .tb-version { display: none; }
 .tb-leading[data-compact-brand] .tb-version { display: none; }

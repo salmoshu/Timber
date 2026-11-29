@@ -747,6 +747,31 @@ function provenanceDetail(provenance) {
   }).join(' · ');
 }
 
+const deltaStageMessage = 'archify:delta-stage';
+
+function comparisonSnapshot(html) {
+  // The outer comparison owns presentation for all three views. Use a
+  // message so this also works with opaque-origin Timber srcdoc frames.
+  const bridge = `<style>#btn-present{display:none!important}</style><script>(() => {
+    let requested = false;
+    const root = document.documentElement;
+    const type = ${JSON.stringify(deltaStageMessage)};
+    window.addEventListener('message', (event) => {
+      if (event.source !== window.parent || event.data?.type !== type || typeof event.data.presenting !== 'boolean') return;
+      requested = event.data.presenting;
+      const presentation = window.Archify?.presentation;
+      if (requested) presentation?.enter();
+      else presentation?.exit();
+    });
+    new MutationObserver(() => {
+      if (!requested || root.dataset.present === 'true') return;
+      requested = false;
+      window.parent.postMessage({ type, exit: true }, '*');
+    }).observe(root, { attributes: true, attributeFilter: ['data-present'] });
+  })();</script>`;
+  return html.replace('</body>', bridge + '</body>');
+}
+
 export function renderArchitectureDeltaHtml({ receipt, baseSvg, deltaSvg, headSvg, baseHtml = '', headHtml = '', artifactCss }) {
   const rows = architectureDeltaChangeRows(receipt);
   const changed = total(receipt.summary, 'changed');
@@ -765,10 +790,10 @@ export function renderArchitectureDeltaHtml({ receipt, baseSvg, deltaSvg, headSv
     ? '<li class="empty">No component, relationship, or boundary changes; repository provenance changed.</li>'
     : '<li class="empty">No authored architecture changes.</li>';
   const baseView = baseHtml
-    ? `<iframe class="snapshot-frame" title="Before architecture explorer" srcdoc="${esc(baseHtml)}"></iframe>`
+    ? `<iframe class="snapshot-frame" title="Before architecture explorer" srcdoc="${esc(comparisonSnapshot(baseHtml))}"></iframe>`
     : baseSvg;
   const headView = headHtml
-    ? `<iframe class="snapshot-frame" title="After architecture explorer" srcdoc="${esc(headHtml)}"></iframe>`
+    ? `<iframe class="snapshot-frame" title="After architecture explorer" srcdoc="${esc(comparisonSnapshot(headHtml))}"></iframe>`
     : headSvg;
   const html = `<!doctype html>
 <html lang="en" data-theme="dark" data-preset="${esc(receipt.view.visualPreset)}">
@@ -799,6 +824,10 @@ body{margin:0;overflow-x:hidden;background:#071019;color:var(--d-ink);font:400 1
 .view-switch button,.utility,.review-step{min-height:28px;border:0;border-radius:6px;background:transparent;color:var(--d-muted);padding:5px 11px;font:600 12px/1.35 var(--d-font-ui);cursor:pointer}
 .view-switch button[aria-selected="true"]{background:#173047;color:#fff}
 .utility{border:1px solid var(--d-line)}
+#btn-present{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+#btn-present svg{width:14px;height:14px}
+#btn-present[aria-pressed="true"]{border-color:var(--d-focus);color:var(--d-ink)}
+html[data-timber-theme] #theme{display:none}
 .view-switch button:hover:not([aria-selected="true"]),.utility:hover:not(:disabled),.review-step:hover:not(:disabled){background:color-mix(in srgb,var(--d-ink) 7%,transparent);color:var(--d-ink)}
 .view-switch button:focus-visible,.utility:focus-visible,.review-step:focus-visible,.change-row:focus-visible{outline:2px solid var(--d-focus);outline-offset:2px}
 .utility:disabled,.review-step:disabled{cursor:not-allowed;opacity:.45}
@@ -825,12 +854,18 @@ summary{padding:11px 13px;cursor:pointer;font-size:13px;font-weight:600}
 .token,.changes code{font-family:var(--d-font-mono)}.token{font-weight:700}
 .changes code,.change-row>span:last-child{color:var(--d-muted)}
 .proof-foot{display:flex;justify-content:space-between;gap:24px;margin-top:14px;color:var(--d-muted);font-size:11px}
+html[data-present="true"] body{height:100dvh;overflow:hidden}
+html[data-present="true"] .proof-page{display:flex;flex-direction:column;width:100%;height:100%;padding:8px 12px 12px}
+html[data-present="true"] :is(.proof-head,.provenance-change,.proof-page>details,.proof-foot){display:none}
+html[data-present="true"] .proof-tools{margin-top:0}
+html[data-present="true"] .canvas:not([hidden]){display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:center;flex:1;min-height:0;overflow:hidden}
+html[data-present="true"] .canvas>:is(svg,.snapshot-frame){width:100%;height:100%;min-width:0;min-height:0;max-width:none;max-height:none}
 html[data-theme="dark"] body{background:#071019!important;background-image:none!important}html[data-theme="light"]{color-scheme:light;--d-ink:#10283c;--d-muted:#587187;--d-line:#c8d6e2;--d-focus:#006b8f}html[data-theme="light"] body{background:#eef3f7!important;background-image:none!important;color:var(--d-ink)}html[data-theme="light"] .metric,html[data-theme="light"] .view-switch,html[data-theme="light"] details{background:#fff}html[data-theme="light"] .canvas{background:#f8fbfd}html[data-theme="light"] .view-switch button[aria-selected="true"]{background:#dbeaf5;color:#10283c}html[data-theme="light"] .delta-node-marker circle{fill:#fff}html[data-preset="blueprint"] body{background-image:none!important}
 @media(max-width:760px){.proof-page{width:100%;padding:12px}.proof-head{grid-template-columns:1fr;gap:14px;align-items:start}.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}.metric{min-width:0}.provenance-change{align-items:flex-start;flex-wrap:wrap}.provenance-change span{width:100%;margin-left:0}.proof-tools{align-items:stretch;gap:8px}.view-switch{display:flex;flex:1 1 100%}.view-switch button{flex:1;padding-inline:8px}.legend{flex-wrap:wrap;gap:8px}.review-strip{grid-template-columns:auto auto auto auto}.review-status{grid-column:1/-1;padding:4px 2px 0}.canvas{min-height:0;padding:6px;overflow:auto}.canvas svg{min-width:720px;max-height:none}.snapshot-frame{min-width:720px}.changes{overflow-x:auto}.change-row{min-width:600px}.proof-foot{flex-direction:column;gap:4px}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}.canvas[data-delta-review-active] [data-delta-review-current]{transition:none!important}}@media print{body{min-width:0;background:#fff;color:#111}.proof-page{width:100%;padding:0}.proof-tools,.review-strip,details{display:none!important}.canvas{display:none!important}.canvas[data-view="delta"]{display:block!important;border:0}.canvas[data-view="delta"] [data-delta-state="same"]{opacity:1!important;transition:none!important}.canvas[data-delta-review-active]{--review-same-opacity:1;--review-change-opacity:1}.canvas[data-delta-review-active] [data-delta-review-current]{opacity:1!important;transition:none!important}.proof-foot{color:#444}}
 </style></head>
 <body><main class="proof-page"><header class="proof-head"><div><p class="eyebrow">ARCHITECTURE DELTA · ${proof}</p><h1>See what changed</h1><p class="subtitle">${esc(receipt.base.title)} → ${esc(receipt.head.title)}</p></div><div class="metrics"><div class="metric add"><strong>${total(receipt.summary, 'added')}</strong><span>ADDED</span></div><div class="metric remove"><strong>${total(receipt.summary, 'removed')}</strong><span>REMOVED</span></div><div class="metric change"><strong>${changed}</strong><span>CHANGED</span></div></div></header>${provenanceNotice}
-<div class="proof-tools"><div class="view-switch" role="tablist" aria-label="Architecture snapshot"><button role="tab" data-target="base" aria-selected="false">Before</button><button role="tab" data-target="delta" aria-selected="true">Delta</button><button role="tab" data-target="head" aria-selected="false">After</button></div><div class="legend"><span class="add"><i></i>+ ADD</span><span class="remove"><i></i>− DEL</span><span class="change"><i></i>~ MOD</span><span class="move"><i></i>↔ MOVE</span></div><div><button class="utility" id="export-svg" type="button">Export SVG</button> <button class="utility" id="share-card" type="button">Share Card</button> <button class="utility" id="preset" type="button">Preset</button> <button class="utility" id="theme" type="button">Theme</button></div></div>
+<div class="proof-tools"><div class="view-switch" role="tablist" aria-label="Architecture snapshot"><button role="tab" data-target="base" aria-selected="false">Before</button><button role="tab" data-target="delta" aria-selected="true">Delta</button><button role="tab" data-target="head" aria-selected="false">After</button></div><div class="legend"><span class="add"><i></i>+ ADD</span><span class="remove"><i></i>− DEL</span><span class="change"><i></i>~ MOD</span><span class="move"><i></i>↔ MOVE</span></div><div><button class="utility" id="export-svg" type="button">Export SVG</button> <button class="utility" id="share-card" type="button">Share Card</button> <button class="utility" id="preset" type="button">Preset</button> <button class="utility" id="theme" type="button">Theme</button> <button class="utility" id="btn-present" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/></svg><span>Full screen</span></button></div></div>
 <nav class="review-strip" aria-label="Authored change review"><button class="review-step" id="review-overview" type="button" disabled>Overview</button><button class="review-step" id="review-previous" type="button" aria-label="Previous authored change" disabled>←</button><button class="review-step" id="review-play" type="button" aria-pressed="false"${rows.length ? '' : ' disabled'}>Review</button><button class="review-step" id="review-next" type="button" aria-label="Next authored change" disabled>→</button><div class="review-status" id="review-status" role="status" aria-live="polite">Overview · ${rows.length} authored ${provenanceChanged ? 'graph changes · provenance changed' : 'changes'}</div></nav>
 <section class="canvas" data-view="base" hidden>${baseView}</section><section class="canvas" data-view="delta">${deltaSvg}</section><section class="canvas" data-view="head" hidden>${headView}</section>
 <details${rows.length <= 10 ? ' open' : ''}><summary>Exact authored changes · ${rows.length}</summary><ul class="changes">${rowHtml}</ul></details>
@@ -848,6 +883,10 @@ html[data-theme="dark"] body{background:#071019!important;background-image:none!
   const nextButton = document.querySelector('#review-next');
   const status = document.querySelector('#review-status');
   const receiptNode = document.querySelector('#archify-compare-receipt');
+  const root = document.documentElement;
+  const presentationButton = document.querySelector('#btn-present');
+  const snapshots = [...document.querySelectorAll('.snapshot-frame')];
+  const stageMessage = ${JSON.stringify(deltaStageMessage)};
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const exportCss = ${safeJson(artifactCss)};
   let activeIndex = -1;
@@ -856,11 +895,52 @@ html[data-theme="dark"] body{background:#071019!important;background-image:none!
   let playing = false;
   let reviewAvailable = false;
   let reviewSources = [];
+  let savedScroll = 0;
 
   function show(id) {
     tabs.forEach((tab) => tab.setAttribute('aria-selected', String(tab.dataset.target === id)));
     views.forEach((view) => { view.hidden = view.dataset.view !== id; });
   }
+
+  const isPresenting = () => root.dataset.present === 'true';
+  function syncSnapshot(frame) {
+    frame.contentWindow?.postMessage({ type: stageMessage, presenting: isPresenting() }, '*');
+  }
+  function setPresentation(active) {
+    if (active === isPresenting()) return;
+    if (active) {
+      savedScroll = window.scrollY;
+      root.dataset.present = 'true';
+      window.scrollTo(0, 0);
+    } else {
+      delete root.dataset.present;
+      requestAnimationFrame(() => window.scrollTo(0, savedScroll));
+    }
+    presentationButton.setAttribute('aria-pressed', String(active));
+    renderPresentationLabel();
+    snapshots.forEach(syncSnapshot);
+  }
+  function renderPresentationLabel() {
+    const localized = root.hasAttribute('data-timber-theme');
+    const label = localized ? isPresenting() ? '退出全屏' : '全屏'
+      : isPresenting() ? 'Exit full screen' : 'Full screen';
+    presentationButton.querySelector('span').textContent = label;
+    presentationButton.title = label + (isPresenting() ? ' (Esc)' : '');
+  }
+  renderPresentationLabel();
+  presentationButton.addEventListener('click', () => setPresentation(!isPresenting()));
+  snapshots.forEach((snapshot) => snapshot.addEventListener('load', () => syncSnapshot(snapshot)));
+  window.addEventListener('message', (event) => {
+    if (event.data?.type === stageMessage && event.data.exit === true && snapshots.some((snapshot) => snapshot.contentWindow === event.source)) {
+      setPresentation(false);
+    }
+  });
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !isPresenting()) return;
+    event.preventDefault();
+    setPresentation(false);
+    presentationButton.focus({ preventScroll: true });
+  });
 
   function stopPlayback() {
     playbackToken += 1;
@@ -1258,7 +1338,9 @@ html[data-theme="dark"] body{background:#071019!important;background-image:none!
     }
   });
 
-  document.querySelector('#theme').addEventListener('click', () => { document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; });
+  const themeButton = document.querySelector('#theme');
+  if (document.documentElement.hasAttribute('data-timber-theme')) themeButton.remove();
+  else themeButton.addEventListener('click', () => { document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; });
   const presets = ['classic', 'signal-flow', 'blueprint'];
   document.querySelector('#preset').addEventListener('click', () => { const now = document.documentElement.dataset.preset; document.documentElement.dataset.preset = presets[(presets.indexOf(now) + 1) % presets.length]; });
   document.querySelector('#export-svg').addEventListener('click', exportCanonicalSvg);

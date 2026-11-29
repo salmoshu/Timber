@@ -20,6 +20,8 @@ export interface ArchResult {
 
 // vendor/archify 根目录：dev 取仓库内，打包后取 extraResources 拷贝位置
 const vendorBase = join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'vendor', 'archify')
+// Invalidate cached snapshots and comparisons when their embedded viewer changes.
+const renderTemplateVersion = 'graph-presentation-v1'
 
 /** 缓存目录：<userData>/arch */
 function cacheDir(): string {
@@ -31,7 +33,7 @@ function cacheDir(): string {
 /** 缓存键哈希：输入除 cacheKey 外含 spec 内容 —— spec 任何变化自动生成新缓存文件 */
 function keyHash(cacheKey: string, specJson: string): string {
   return createHash('sha256')
-    .update(cacheKey + '\n' + specJson)
+    .update(renderTemplateVersion + '\n' + cacheKey + '\n' + specJson)
     .digest('hex')
 }
 
@@ -64,6 +66,10 @@ async function renderArchHtmlIn(specJson: string, cacheKey: string, dir: string)
       spec.meta.output ??= 'architecture.html'
     }
     for (const c of spec.components ?? []) delete c.sources
+    const variants = new Set(['default', 'emphasis', 'security', 'dashed'])
+    for (const connection of spec.connections ?? []) {
+      if (connection.variant !== undefined && !variants.has(connection.variant)) delete connection.variant
+    }
 
     const render = async (candidate: ArchSpec, salt: string, profile: 'showcase' | 'standard'): Promise<string> => {
       const json = JSON.stringify(candidate)

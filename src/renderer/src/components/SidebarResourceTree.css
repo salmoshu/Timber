@@ -1,0 +1,47 @@
+.resource-sidebar .resource-tree-detail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  padding: 3px 5px 4px 0;
+  color: var(--sidebar-ink2);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.resource-sidebar .resource-tree-detail button {
+  padding: 2px 5px;
+  border: 1px solid var(--sidebar-line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--sidebar-ink);
+  font: inherit;
+}
+
+.resource-sidebar .resource-tree-detail button:hover:not(:disabled) {
+  background: var(--sb-hover);
+}
+
+.resource-sidebar .resource-tree-detail button:disabled {
+  opacity: .45;
+}
+
+.resource-sidebar .resource-tree-pages span {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.resource-sidebar .resource-name-result-label {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.resource-sidebar .resource-name-result-label small {
+  overflow: hidden;
+  color: var(--sidebar-ink2);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

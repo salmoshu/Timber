@@ -31,6 +31,7 @@ type knowledgeAnswerInput struct {
 	AI       aiConfig                  `json:"ai"`
 	Options  aiCliOptions              `json:"options"`
 	Evidence []knowledgeAnswerEvidence `json:"evidence"`
+	History  []aiConversationExchange  `json:"history,omitempty"`
 }
 
 func knowledgeAnswerPrompt(input knowledgeAnswerInput, provider, instructions string) (string, int) {
@@ -48,7 +49,12 @@ func knowledgeAnswerPrompt(input knowledgeAnswerInput, provider, instructions st
 	var out strings.Builder
 	out.WriteString(instructions)
 	question, _ := json.Marshal(input.Question)
-	fmt.Fprintf(&out, "\n问题 %s\n证据（每行一个 JSON 对象）：\n", question)
+	fmt.Fprintf(&out, "\n问题 %s\n", question)
+	if len(input.History) > 0 {
+		out.WriteString("历史回答仅用于理解追问，不是本轮证据；不要沿用历史引用的编号。")
+		out.WriteString(portableAIContext(input.History, 4000))
+	}
+	out.WriteString("证据（每行一个 JSON 对象）：\n")
 	for i, item := range input.Evidence {
 		item.Text = limitRunes(item.Text, 5000)
 		fragment, _ := json.Marshal(item)

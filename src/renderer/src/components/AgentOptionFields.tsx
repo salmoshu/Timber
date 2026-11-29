@@ -13,8 +13,8 @@ export default function AgentOptionFields({ agent, options, apiModel, modelLabel
       <label className="ai-option-model">
         <span>{modelLabel}</span>
         <input
-          aria-label={modelLabel} value={options.model} spellCheck={false} autoComplete="off"
-          placeholder={agent === 'api' ? apiModel : '跟随 CLI 默认模型'}
+          aria-label={modelLabel} value={options.model} maxLength={200} spellCheck={false} autoComplete="off"
+          placeholder={agent === 'api' ? apiModel || '输入服务商模型名称' : '模型名称（留空跟随 CLI）'}
           onChange={(event) => onChange({ model: event.target.value })}
         />
       </label>
