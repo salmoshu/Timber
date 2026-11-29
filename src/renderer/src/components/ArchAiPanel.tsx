@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import type { ArchSpec } from '@shared/types'
 import { archAiGenerate, type AiArchProgress, type AiArchResult } from '../api'
 import { apiCallFor, useStore } from '../store'
 import { DEFAULT_ARCHITECTURE_PROMPT } from '../utils/settings'
 import { AGENT_LABELS, CLI_AGENTS, agentEffortChoices, archRuntimeOptionsForAgent, effectiveArchAgent, type ArchAgentKind, type ArchAgentOptions, type ArchChatMode } from '../utils/archAgentOptions'
-import { createArchSession, finishArchTurn, readArchConversation, recentArchExchanges, saveArchConversation, type AiFailure, type ArchActivity, type ArchChatSession, type ArchChatTurn, type ArchConversation } from '../utils/archConversation'
+import { appendArchActivity, presentArchActivity } from '../utils/archActivity'
+import { createArchSession, finishArchTurn, readArchConversation, recentArchExchanges, saveArchConversation, type AiFailure, type ArchChatSession, type ArchChatTurn, type ArchConversation } from '../utils/archConversation'
 import { askConfirm, askInput } from '../utils/dialogs'
 import { connectionLabel, useAgentConnections } from '../utils/useAgentConnections'
 import AgentOptionFields from './AgentOptionFields'
+import ArchActivityTimeline, { ArchAssistantMarkdown } from './ArchActivityTimeline'
 import { IconAnnotation, IconChevronDown, IconCopy, IconPlus, IconSettings } from './icons'
 import './ArchAiPanel.css'
 
@@ -130,60 +130,20 @@ function inferChatAction(prompt: string): 'edit' | 'ask' {
     ? 'ask' : 'edit'
 }
 
-function formatElapsed(milliseconds: number): string {
-  const seconds = Math.max(0, Math.floor(milliseconds / 1000))
-  const minutes = Math.floor(seconds / 60)
-  return minutes ? `${minutes}分${String(seconds % 60).padStart(2, '0')}秒` : `${seconds}秒`
-}
-
-function appendActivity(steps: ArchActivity[], event: AiArchProgress): ArchActivity[] {
-  const key = event.toolId || event.stage
-  const previous = steps.find((step) => step.key === key)
-  const next: ArchActivity = {
-    key, toolId: event.toolId, stage: event.stage, status: event.status,
-    label: previous && event.label === '工具执行完成' ? previous.label : event.label,
-    detail: event.text ? undefined : event.detail
-  }
-  if (event.stage === 'tool' && previous?.detail && event.status !== 'running') {
-    next.detail = previous.detail
-    next.output = event.detail !== previous.detail ? event.detail : undefined
-  }
-  return previous ? steps.map((step) => step.key === key ? next : step) : [...steps, next]
-}
-
 function copyMessage(text: string): void {
   void navigator.clipboard.writeText(text).then(() => useStore.getState().toast('ok', '已复制'))
     .catch(() => useStore.getState().toast('err', '无法写入剪贴板'))
 }
 
-function LiveActivity({ turn }: { turn: ArchChatTurn }) {
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [])
-  const step = turn.steps.findLast((item) => item.status === 'running') ?? turn.steps.at(-1)
-  return (
-    <div className="av-ai-live" role="status">
-      <span className="spin-dot" aria-hidden="true" />
-      <div className="av-ai-live-body">
-        <strong>{step?.label ?? '正在启动 Agent'}</strong>
-        {step?.detail && <span className="av-ai-live-detail">{step.detail}</span>}
-      </div>
-      <time className="av-ai-live-time">{formatElapsed(now - turn.startedAt)}</time>
-    </div>
-  )
-}
-
-function TurnCard({ turn, onRetry, onReuse, canRetry }: {
+function TurnCard({ turn, onRetry, onReuse, canRetry, readingHistory }: {
   turn: ArchChatTurn
   onRetry(): void
   onReuse(): void
   canRetry: boolean
+  readingHistory: boolean
 }) {
   const running = turn.status === 'running'
-  const [expanded, setExpanded] = useState<boolean | undefined>()
-  const stepsOpen = expanded ?? running
+  const { entries, answer } = presentArchActivity(turn)
   const failure = turn.failure
   const outcome = turn.status === 'stopped' ? '已停止' : turn.status === 'error' ? '请求失败' : turn.result
   return (
@@ -201,38 +161,12 @@ function TurnCard({ turn, onRetry, onReuse, canRetry }: {
         <div className="ai-response-meta">
           <strong>{AGENT_LABELS[turn.backend]}</strong>
           {turn.model && <span className="ai-turn-model" title={turn.model}>{turn.model}</span>}
-          {turn.finishedAt && <span className="ai-turn-duration">{formatElapsed(turn.finishedAt - turn.startedAt)}</span>}
           {turn.usage && <span className="ai-turn-usage" title="输入 / 输出 token">
             {turn.usage.inputTokens.toLocaleString()} 入 · {turn.usage.outputTokens.toLocaleString()} 出
           </span>}
         </div>
-        {running && <LiveActivity turn={turn} />}
-        {turn.steps.length > 0 && (
-          <div className="av-ai-steps">
-            <button type="button" className="av-ai-steps-header" aria-expanded={stepsOpen} onClick={() => setExpanded(!stepsOpen)}>
-              <IconChevronDown size={12} />
-              <span>执行过程</span><small>{turn.steps.length} 步</small>
-            </button>
-            {stepsOpen && <ol className="av-ai-steps-list">
-              {turn.steps.map((step) => <li className="av-ai-step" data-status={step.status ?? 'done'} key={step.key}>
-                <span className="av-ai-step-mark" aria-hidden="true" />
-                <div className="av-ai-step-content">
-                  <div className="av-ai-step-label">{step.label}</div>
-                  {step.detail && <pre className="av-ai-step-detail">{step.detail}</pre>}
-                  {step.output && <details className="ai-tool-output"><summary>查看输出</summary><pre>{step.output}</pre></details>}
-                </div>
-              </li>)}
-            </ol>}
-          </div>
-        )}
-        {turn.answer && (
-          <div className="av-ai-answer" aria-label="AI 回答">
-            <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}
-              components={{ a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a> }}>
-              {turn.answer}
-            </ReactMarkdown>
-          </div>
-        )}
+        <ArchActivityTimeline turn={turn} entries={entries} readingHistory={readingHistory} onCopy={copyMessage} />
+        {answer && <ArchAssistantMarkdown text={answer} />}
         {failure && (
           <div className="av-ai-error" role="alert">
             <strong>{failure.title}</strong>
@@ -242,10 +176,10 @@ function TurnCard({ turn, onRetry, onReuse, canRetry }: {
             {failure.showSettings && <button className="btn-ghost sm" onClick={() => useStore.getState().openSettings('ai')}>AI 设置</button>}
           </div>
         )}
-        {(outcome || turn.answer || failure) && !running && (
+        {(outcome || answer || failure) && !running && (
           <div className="ai-response-actions">
             {outcome && <span className={`ai-outcome ${turn.status}`}>{outcome}</span>}
-            {turn.answer && <button type="button" className="ai-icon" title="复制回答" aria-label="复制回答" onClick={() => copyMessage(turn.answer!)}><IconCopy /></button>}
+            {answer && <button type="button" className="ai-icon" title="复制回答" aria-label="复制回答" onClick={() => copyMessage(answer)}><IconCopy /></button>}
             {turn.status !== 'done' && <button className="btn-ghost sm" disabled={!canRetry} onClick={onRetry}>重试</button>}
           </div>
         )}
@@ -419,9 +353,10 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
     const fail = (failure: AiFailure) => finish(run, 'error', { failure })
     const progress = (event: AiArchProgress) => {
       if (signal.aborted || running.current !== run) return
+      const receivedAt = Date.now()
       change((value) => updateTurn(value, run, (current) => ({
         ...current,
-        steps: appendActivity(current.steps, event),
+        steps: appendArchActivity(current.steps, event, receivedAt, backend !== 'codex'),
         answer: event.text ? current.answer ? current.answer + (backend === 'codex' ? '\n\n' : '') + event.text : event.text : current.answer,
         usage: event.usage ?? current.usage
       })), false)
@@ -547,6 +482,7 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
             </div>
           )}
           {session.turns.map((item) => <TurnCard key={item.id} turn={item} canRetry={!busy && !checkingAgent}
+            readingHistory={showLatest}
             onReuse={() => reuse(item.prompt)} onRetry={() => void send({ prompt: item.prompt, action: item.action })} />)}
         </div>
         {showLatest && <button type="button" className="ai-jump-latest" onClick={() => {

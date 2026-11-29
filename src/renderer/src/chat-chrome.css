@@ -219,7 +219,6 @@
   background: transparent;
   box-shadow: none;
 }
-.av-ai-live { border-color: var(--ui-stroke, var(--line)); background: var(--ui-control, var(--Fills-F1)); }
 .kb-answer { padding: 12px 4px 2px; border: 0; background: transparent; }
 .kb-answer header { gap: 6px; }
 

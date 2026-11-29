@@ -268,6 +268,12 @@ export interface AiArchProgress {
   label: string
   detail?: string
   toolId?: string
+  toolKind?: 'command' | 'read' | 'write' | 'search' | 'tool'
+  toolName?: string
+  output?: string
+  outputTruncated?: boolean
+  exitCode?: number
+  files?: { path: string; kind: 'added' | 'modified' | 'deleted' }[]
   text?: string
   usage?: AiArchUsage
 }
@@ -327,12 +333,24 @@ export async function archAiGenerate(
         if (event.event !== 'progress' || typeof event.label !== 'string') return
         const status = event.status === 'running' || event.status === 'done' || event.status === 'error' ? event.status : undefined
         const usage = event.usage as Partial<AiArchUsage> | undefined
+        const kind = event.toolKind
+        const files = Array.isArray(event.files) ? event.files.flatMap<NonNullable<AiArchProgress['files']>[number]>((file: unknown) => {
+          if (!file || typeof file !== 'object' || !('path' in file) || typeof file.path !== 'string' || !file.path || !('kind' in file)) return []
+          const change = file.kind
+          return change === 'added' || change === 'modified' || change === 'deleted' ? [{ path: file.path, kind: change }] : []
+        }) : undefined
         options?.onProgress?.({
           stage: typeof event.stage === 'string' ? event.stage : 'agent',
           status,
           label: event.label,
           detail: typeof event.detail === 'string' ? event.detail : undefined,
           toolId: typeof event.toolId === 'string' ? event.toolId : undefined,
+          toolKind: kind === 'command' || kind === 'read' || kind === 'write' || kind === 'search' || kind === 'tool' ? kind : undefined,
+          toolName: typeof event.toolName === 'string' ? event.toolName : undefined,
+          output: typeof event.output === 'string' ? event.output : undefined,
+          outputTruncated: typeof event.outputTruncated === 'boolean' ? event.outputTruncated : undefined,
+          exitCode: typeof event.exitCode === 'number' && Number.isInteger(event.exitCode) ? event.exitCode : undefined,
+          files,
           text: typeof event.text === 'string' ? event.text : undefined,
           usage: typeof usage?.inputTokens === 'number' && typeof usage.outputTokens === 'number'
             ? { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens } : undefined

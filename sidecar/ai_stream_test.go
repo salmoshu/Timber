@@ -18,7 +18,7 @@ func TestParseKimiToolProgress(t *testing.T) {
 		t.Fatalf("unexpected tool event: %#v", event)
 	}
 	done := parseAiCliProgress("kimi", `{"role":"tool","tool_call_id":"tool_1","content":"/tmp\n"}`)
-	if len(done) != 1 || done[0].Status != "done" || done[0].Detail != "/tmp" || done[0].ToolID != "tool_1" {
+	if len(done) != 1 || done[0].Status != "done" || done[0].Output != "/tmp" || done[0].ToolID != "tool_1" {
 		t.Fatalf("unexpected tool result: %#v", done)
 	}
 }
@@ -29,7 +29,7 @@ func TestParseCodexCommandProgress(t *testing.T) {
 		t.Fatalf("unexpected command start: %#v", started)
 	}
 	completed := parseAiCliProgress("codex", `{"type":"item.completed","item":{"id":"cmd_1","type":"command_execution","command":"git status","aggregated_output":"clean"}}`)
-	if len(completed) != 1 || completed[0].Status != "done" || completed[0].Detail != "clean" {
+	if len(completed) != 1 || completed[0].Status != "done" || completed[0].Detail != "git status" || completed[0].Output != "clean" {
 		t.Fatalf("unexpected command completion: %#v", completed)
 	}
 }

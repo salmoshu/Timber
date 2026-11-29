@@ -12,14 +12,20 @@ import (
 )
 
 type aiArchProgress struct {
-	Event  string       `json:"event"`
-	Stage  string       `json:"stage"`
-	Status string       `json:"status,omitempty"`
-	Label  string       `json:"label"`
-	Detail string       `json:"detail,omitempty"`
-	ToolID string       `json:"toolId,omitempty"`
-	Text   string       `json:"text,omitempty"`
-	Usage  *aiArchUsage `json:"usage,omitempty"`
+	Event           string           `json:"event"`
+	Stage           string           `json:"stage"`
+	Status          string           `json:"status,omitempty"`
+	Label           string           `json:"label"`
+	Detail          string           `json:"detail,omitempty"`
+	ToolID          string           `json:"toolId,omitempty"`
+	Text            string           `json:"text,omitempty"`
+	Usage           *aiArchUsage     `json:"usage,omitempty"`
+	ToolKind        string           `json:"toolKind,omitempty"`
+	ToolName        string           `json:"toolName,omitempty"`
+	Output          string           `json:"output,omitempty"`
+	OutputTruncated bool             `json:"outputTruncated,omitempty"`
+	ExitCode        *int             `json:"exitCode,omitempty"`
+	Files           []aiArchToolFile `json:"files,omitempty"`
 }
 
 type aiArchUsage struct {
@@ -87,34 +93,6 @@ func limitRunes(text string, limit int) string {
 	return text
 }
 
-func aiToolLabel(name string) string {
-	switch strings.ToLower(name) {
-	case "bash", "shell", "command_execution", "exec":
-		return "执行命令"
-	case "read", "readfile", "read_file":
-		return "读取项目文件"
-	case "glob", "list", "ls":
-		return "查找项目文件"
-	case "grep", "search":
-		return "搜索项目代码"
-	default:
-		return "调用工具 " + name
-	}
-}
-
-func aiToolArguments(raw string) string {
-	var args map[string]any
-	if json.Unmarshal([]byte(raw), &args) != nil {
-		return processDetail(raw)
-	}
-	for _, key := range []string{"command", "path", "file_path", "pattern", "query", "url"} {
-		if value, ok := args[key].(string); ok && strings.TrimSpace(value) != "" {
-			return processDetail(value)
-		}
-	}
-	return processDetail(raw)
-}
-
 func codexItemText(item map[string]any, keys ...string) string {
 	for _, key := range keys {
 		if value, ok := item[key].(string); ok && strings.TrimSpace(value) != "" {
@@ -137,7 +115,7 @@ func parseAiCliProgress(cliName, line string) []aiArchProgress {
 		switch event["role"] {
 		case "assistant":
 			progress := make([]aiArchProgress, 0, 2)
-			if content, ok := event["content"].(string); ok && strings.TrimSpace(content) != "" {
+			if content := aiEventText(event["content"], ""); strings.TrimSpace(content) != "" {
 				progress = append(progress, aiArchProgress{Stage: "answer", Status: "running", Label: "正在整理回答", Detail: processDetail(content), Text: content})
 			}
 			if calls, ok := event["tool_calls"].([]any); ok {
@@ -151,16 +129,18 @@ func parseAiCliProgress(cliName, line string) []aiArchProgress {
 					if name == "" {
 						continue
 					}
-					arguments, _ := function["arguments"].(string)
+					kind := aiToolKind(name)
+					arguments := aiToolArguments(function["arguments"], kind)
+					if kind == "command" {
+						kind = aiShellActivityKind(arguments)
+					}
 					id, _ := call["id"].(string)
-					progress = append(progress, aiArchProgress{Stage: "tool", Status: "running", Label: aiToolLabel(name), Detail: aiToolArguments(arguments), ToolID: id})
+					progress = append(progress, aiArchProgress{Stage: "tool", Status: "running", Label: aiActivityLabel(kind, name), Detail: processDetail(arguments), ToolID: id, ToolKind: kind, ToolName: name})
 				}
 			}
 			return progress
 		case "tool":
-			id, _ := event["tool_call_id"].(string)
-			content, _ := event["content"].(string)
-			return []aiArchProgress{{Stage: "tool", Status: "done", Label: "工具执行完成", Detail: processDetail(content), ToolID: id}}
+			return []aiArchProgress{aiKimiToolProgress(event)}
 		}
 		return nil
 	}
@@ -182,7 +162,7 @@ func parseAiCliProgress(cliName, line string) []aiArchProgress {
 	case "error":
 		message, _ := event["message"].(string)
 		return []aiArchProgress{{Stage: "agent", Status: "error", Label: "Codex 执行失败", Detail: processDetail(message)}}
-	case "item.started", "item.completed":
+	case "item.started", "item.updated", "item.completed":
 		item, ok := event["item"].(map[string]any)
 		if !ok {
 			return nil
@@ -194,23 +174,15 @@ func parseAiCliProgress(cliName, line string) []aiArchProgress {
 			status = "done"
 		}
 		switch itemType {
-		case "command_execution":
-			detail := codexItemText(item, "command")
-			if status == "done" {
-				if output := codexItemText(item, "aggregated_output", "output"); output != "" {
-					detail = output
-				}
-				if item["status"] == "failed" {
-					status = "error"
-				}
-			}
-			return []aiArchProgress{{Stage: "tool", Status: status, Label: aiToolLabel(itemType), Detail: processDetail(detail), ToolID: id}}
 		case "agent_message":
 			if status == "done" {
 				text := codexItemText(item, "text")
 				return []aiArchProgress{{Stage: "answer", Status: "running", Label: "正在整理回答", Detail: processDetail(text), Text: text}}
 			}
 		case "reasoning":
+			if eventType == "item.updated" {
+				return nil
+			}
 			label := "正在分析项目结构"
 			if status == "done" {
 				label = "项目结构分析完成"
@@ -218,7 +190,7 @@ func parseAiCliProgress(cliName, line string) []aiArchProgress {
 			return []aiArchProgress{{Stage: "analysis", Status: status, Label: label}}
 		default:
 			if itemType != "" {
-				return []aiArchProgress{{Stage: "tool", Status: status, Label: aiToolLabel(itemType), ToolID: id}}
+				return aiCodexToolProgress(eventType, itemType, id, status, item)
 			}
 		}
 	}

@@ -11,8 +11,10 @@ export interface AiFailure {
 
 export interface ArchActivity extends Omit<AiArchProgress, 'text' | 'usage' | 'status'> {
   key: string
-  status?: AiArchProgress['status'] | 'stopped'
-  output?: string
+  status?: AiArchProgress['status'] | 'stopped' | 'unreported'
+  message?: string
+  startedAt?: number
+  finishedAt?: number
 }
 
 export interface ArchChatTurn {
@@ -73,9 +75,12 @@ export function saveArchConversation(project: string, conversation: ArchConversa
 }
 
 export function finishArchTurn(turn: ArchChatTurn, status: 'done' | 'error' | 'stopped'): ArchChatTurn {
+  const finishedAt = Date.now()
   return {
-    ...turn, status, finishedAt: Date.now(),
-    steps: turn.steps.map((step) => step.status === 'running' ? { ...step, status } : step)
+    ...turn, status, finishedAt,
+    steps: turn.steps.map((step) => step.status !== 'running' ? step
+      : step.stage === 'tool' && status !== 'stopped' ? { ...step, status: 'unreported' }
+        : { ...step, finishedAt, status })
   }
 }
 

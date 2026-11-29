@@ -18,6 +18,58 @@ const SECTIONS: Array<{ key: Section; icon: Section; label: string }> = [
   { key: 'version', icon: 'version', label: '版本' }
 ]
 
+type ThemeChoice = ThemeId | 'system'
+// Curation only affects discovery. The complete palette map still recognizes
+// previously saved themes and keeps their appearance unchanged.
+const THEME_GROUPS = [
+  { label: '基础', choices: ['system', 'light', 'dark'] },
+  { label: '精选', choices: ['rose-pine-dawn', 'nord', 'catppuccin-mocha', 'everforest-dark'] }
+] as const satisfies readonly { label: string; choices: readonly ThemeChoice[] }[]
+const OFFERED_THEMES = new Set<ThemeChoice>(THEME_GROUPS.flatMap(({ choices }) => [...choices]))
+
+function ThemePicker({ value, onChange }: { value: ThemeChoice; onChange: (theme: ThemeChoice) => void }) {
+  const legacy = value !== 'system' && !OFFERED_THEMES.has(value) ? THEME_PALETTES[value] : null
+  return (
+    <div className="theme-picker" role="group" aria-label="应用主题">
+      {THEME_GROUPS.map(({ label, choices }) => (
+        <div className="theme-category" key={label} role="group" aria-label={label}>
+          <span className="theme-category-label">{label}</span>
+          <div className="theme-options">
+            {choices.map((id) => {
+              const palette = id === 'system' ? null : THEME_PALETTES[id]
+              return (
+                <button key={id} type="button" data-theme-id={id}
+                  className={`theme-option ${value === id ? 'active' : ''}`}
+                  onClick={() => onChange(id)} aria-pressed={value === id}>
+                  {palette ? (
+                    <span className="theme-swatch" aria-hidden="true"
+                      style={{ background: palette.background, color: palette.text, borderColor: palette.accent }}>
+                      Aa<span style={{ background: palette.accent }} />
+                    </span>
+                  ) : (
+                    <span className="theme-swatch" aria-hidden="true" style={{ borderColor: 'var(--line)' }}>
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="3" y="4.5" width="18" height="13" rx="2" />
+                        <path d="M8 20h8m-4-2.5V20" />
+                      </svg>
+                    </span>
+                  )}
+                  {palette?.label ?? '跟随系统'}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      ))}
+      {legacy && (
+        <div className="st-hint theme-current-legacy" data-legacy-theme={value} role="status">
+          当前沿用旧版主题「{legacy.label}」。改选后，此主题不再提供选择。
+        </div>
+      )}
+    </div>
+  )
+}
+
 function SettingsIcon({ section }: { section: Section }) {
   if (section === 'typography') return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 19 6-14 6 14M5.5 13h7M16 10h6m-3 0v9" /></svg>
   return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -166,17 +218,7 @@ export default function SettingsView() {
 
             <div className="st-row">
               <div className="st-label">主题</div>
-              <div className="theme-picker" role="group" aria-label="应用主题">
-                <button className={`theme-option ${settings.theme === 'system' ? 'active' : ''}`} onClick={() => setSetting('theme', 'system')} aria-pressed={settings.theme === 'system'}>跟随系统</button>
-                {([false, true] as const).map((dark) => <div className="theme-category" key={String(dark)}>
-                  <span className="theme-category-label">{dark ? '深色' : '浅色'}</span>
-                  <div className="theme-options">{(Object.entries(THEME_PALETTES) as [ThemeId, typeof THEME_PALETTES[ThemeId]][]).filter(([, palette]) => palette.dark === dark).map(([id, palette]) =>
-                    <button key={id} className={`theme-option ${settings.theme === id ? 'active' : ''}`} onClick={() => setSetting('theme', id)} aria-pressed={settings.theme === id}>
-                      <span className="theme-swatch" aria-hidden="true" style={{ background: palette.background, color: palette.text, borderColor: palette.accent }}>Aa<span style={{ background: palette.accent }} /></span>{palette.label}
-                    </button>
-                  )}</div>
-                </div>)}
-              </div>
+              <ThemePicker value={settings.theme} onChange={(theme) => setSetting('theme', theme)} />
             </div>
 
             <div className="st-row">

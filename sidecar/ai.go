@@ -620,9 +620,7 @@ func extractAssistantText(cliName, raw string) string {
 		}
 		if cliName == "kimi" {
 			if ev["role"] == "assistant" {
-				if c, ok := ev["content"].(string); ok {
-					b.WriteString(c)
-				}
+				b.WriteString(aiEventText(ev["content"], ""))
 			}
 			continue
 		}

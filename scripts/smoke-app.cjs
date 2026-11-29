@@ -308,7 +308,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
 
       await evaluate("document.querySelector('.tb-set[title=\"设置\"]').click()")
       await wait(() => evaluate("!!document.querySelector('.theme-picker')"), 'Appearance settings did not open')
-      check(await evaluate("document.querySelectorAll('.theme-option').length === 34"), 'Expected 33 palettes plus system theme')
+      check(await evaluate("[...document.querySelectorAll('.theme-option')].map(button => button.dataset.themeId).join(',') === 'system,light,dark,rose-pine-dawn,nord,catppuccin-mocha,everforest-dark'"), 'Appearance picker did not show the seven curated themes')
       const chooseStockPalette = async (label, theme, canvas) => {
         await evaluate(`Array.from(document.querySelectorAll('.theme-option')).find(button => button.textContent.trim().endsWith(${JSON.stringify(label)})).click()`)
         await wait(() => evaluate(`document.documentElement.dataset.palette === ${JSON.stringify(theme)} && document.documentElement.style.getPropertyValue('--Bg-Primary') === ${JSON.stringify(canvas)}`), 'Stock workspace palette did not apply: ' + theme)
@@ -318,7 +318,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await screenshot('studio-settings-dark.png', true)
       await chooseStockPalette('浅色', 'light', '#fcfcfc')
       await screenshot('studio-settings-light.png', true)
-      checks.push('stock light and dark workspace palettes, while all imported themes remain available')
+      checks.push('seven curated appearances, including stock light and dark workspace palettes')
       await evaluate("[...document.querySelectorAll('.theme-option')].find(button => button.textContent.endsWith('Nord')).click()")
       await wait(() => evaluate("document.documentElement.dataset.palette === 'nord'"), 'Nord palette did not apply')
       await screenshot('settings-nord.png')
@@ -483,17 +483,24 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       key('Z', ['control'])
       await wait(() => evaluate("document.querySelector('.CodeMirror').CodeMirror.getValue() === '# edited-native\\n'"), 'Configured indentation could not be undone')
       const persistedFonts = await evaluate("JSON.parse(localStorage.getItem('timber-settings')).editorFontFamily")
+      await evaluate(`(() => {
+        const settings = JSON.parse(localStorage.getItem('timber-settings'))
+        localStorage.setItem('timber-settings', JSON.stringify({ ...settings, theme: 'one-dark' }))
+      })()`)
       win.webContents.reload()
-      await wait(() => evaluate("!!document.querySelector('.prose, .CodeMirror') && document.documentElement.dataset.palette === 'nord'").catch(() => false), 'Editor did not restore after renderer restart')
+      await wait(() => evaluate("!!document.querySelector('.prose, .CodeMirror') && document.documentElement.dataset.palette === 'one-dark'").catch(() => false), 'Editor or saved legacy theme did not restore after renderer restart')
       check(await evaluate("JSON.parse(localStorage.getItem('timber-settings')).editorFontFamily") === persistedFonts, 'Font selection was lost on restart')
       await evaluate("document.querySelector('.tb-set[title=\"设置\"]').click()")
+      await wait(() => evaluate("document.querySelector('.theme-current-legacy')?.dataset.legacyTheme === 'one-dark' && !document.querySelector('.theme-option[data-theme-id=one-dark]')"), 'A saved legacy palette was not kept outside the theme choices')
+      await evaluate("document.querySelector('.theme-option[data-theme-id=nord]').click()")
+      await wait(() => evaluate("document.documentElement.dataset.palette === 'nord' && !document.querySelector('.theme-current-legacy')"), 'Picking a curated theme did not replace the saved legacy palette')
       await evaluate("document.querySelector('[data-section=\"editor\"]').click()")
       await wait(() => evaluate("!!document.getElementById('editor-font-family')"), 'Font dropdown did not restore after restart')
       check(await evaluate("document.getElementById('editor-font-family').value") === bodyFont, 'Restored font dropdown lost its selection')
       check(await evaluate("document.getElementById('editor-tab-size').value === '4' && !document.getElementById('writing-autoPairBracket').checked && document.getElementById('writing-autoPairQuote').checked"), 'Editor preferences were lost on restart')
       await evaluate("document.querySelector('.st-close').click()")
       checks.push('live preview, saved font dropdown selections, line numbers, four-space Tab and split pairing restored after restart')
-      checks.push('33 palette choices and themed settings/editor restoration')
+      checks.push('a saved legacy palette remains active until a curated theme is selected')
 
       const env = { ...process.env, TIMBER_APP_SMOKE_SECONDARY: '1', TIMBER_APP_SMOKE_ID: path.basename(temp).replace('app-smoke-', '') }
       delete env.ELECTRON_RUN_AS_NODE
@@ -787,8 +794,26 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
           const stream = new ReadableStream({
             start(controller) {
               const emit = value => controller.enqueue(encoder.encode(JSON.stringify(value) + '\\n'))
-              emit({ event: 'progress', stage: 'tool', status: 'running', label: '执行命令', detail: 'git status', toolId: 'smoke-tool' })
+              const command = { event: 'progress', stage: 'tool', label: '执行命令', detail: 'git status', toolId: 'smoke-tool' }
+              emit({ ...command, status: 'running', ...(index === 1 ? { toolKind: 'command', output: 'Scanning worktree…' } : {}) })
               if (index >= 3) return
+              if (index === 1) {
+                window.__archAdvanceFirstTool = () => emit({ ...command, status: 'running', toolKind: 'command', output: 'Reading index…' })
+                window.__archCompleteFirstTool = () => {
+                  emit({ ...command, status: 'done', toolKind: 'command', output: 'working tree clean', exitCode: 0 })
+                  emit({ event: 'progress', stage: 'answer', status: 'running', label: '正在整理回答', text: '工作区干净，接下来检查入口。' })
+                  emit({ event: 'progress', stage: 'tool', status: 'done', label: '读取文件', detail: 'src/entry.ts', toolId: 'read-tool', toolKind: 'read', output: 'export const entry = 1' })
+                  emit({ event: 'progress', stage: 'tool', status: 'done', label: '修改文件', toolId: 'edit-tool', toolKind: 'write', files: [
+                    { path: 'src/entry.ts', kind: 'modified' }, { path: 'src/old.ts', kind: 'deleted' }
+                  ] })
+                  emit({ event: 'progress', stage: 'answer', status: 'running', label: '正在整理回答', text: '**模拟**' })
+                }
+                window.__archFinishFirstTurn = () => {
+                  emit({ event: 'result', result: { ok: true, answer: '工作区干净，接下来检查入口。**模拟**完成 1', backend: 'cli', cli: 'kimi' } })
+                  controller.close()
+                }
+                return
+              }
               setTimeout(() => {
                 emit({ event: 'progress', stage: 'tool', status: 'done', label: '工具执行完成', detail: 'clean', toolId: 'smoke-tool' })
                 emit({ event: 'progress', stage: 'answer', status: 'running', label: '正在整理回答', text: '**模拟**' })
@@ -806,11 +831,36 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await fill('.av-ai-input', '当前架构如何工作？')
       await evaluate("document.querySelector('[aria-label=\"发送\"]').click()")
       await wait(() => evaluate("document.querySelector('.av-ai-live-time')?.textContent.length > 0 && document.querySelector('.av-ai-live-detail')?.textContent === 'git status'"), 'Live Agent stage, elapsed time and tool preview did not render')
-      await wait(() => evaluate("document.querySelector('.av-ai-answer strong')?.textContent === '模拟' && !!document.querySelector('.av-ai-live')"), 'Partial Markdown did not render while the request was running')
-      await wait(() => evaluate("document.querySelector('.av-ai-answer')?.textContent === '模拟完成 1'"), 'Streamed Agent answer did not complete')
+      await evaluate("document.querySelector('.arch-work-tool[data-kind=command] button').click(); window.__archAdvanceFirstTool()")
+      await wait(() => evaluate("document.querySelector('.arch-work-tool[data-kind=command][data-status=running] .arch-work-output')?.textContent === 'Reading index…'"), 'A command output update did not arrive in the open row')
+      await evaluate("window.__archCompleteFirstTool()")
+      await wait(() => evaluate("document.querySelector('[aria-label=\"AI 回答\"] strong')?.textContent === '模拟' && !!document.querySelector('.av-ai-live')"), 'Partial Markdown did not render while the request was running')
+      await evaluate("window.__archFinishFirstTurn()")
+      await wait(() => evaluate("document.querySelector('[aria-label=\"AI 回答\"]')?.textContent === '模拟完成 1'"), 'Streamed Agent answer did not complete')
+      check(await evaluate(`(() => {
+        const command = document.querySelector('.arch-work-tool[data-kind=command]')
+        const note = document.querySelector('.arch-work-message')
+        const read = document.querySelector('.arch-work-tool[data-kind=read]')
+        return command?.querySelector('.arch-work-input')?.textContent === 'git status' &&
+          command.querySelector('.arch-work-output')?.textContent === 'working tree clean' &&
+          command.querySelector('.arch-work-exit code')?.textContent === '0' &&
+          note?.textContent === '工作区干净，接下来检查入口。' &&
+          Boolean(command.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+          Boolean(note.compareDocumentPosition(read) & Node.DOCUMENT_POSITION_FOLLOWING)
+      })()`), 'Command invocation, final output, exit code or chronological commentary was lost')
+      await evaluate("document.querySelector('.arch-work-group-toggle').click(); document.querySelector('.arch-work-tool[data-kind=read] button').click(); document.querySelector('.arch-work-tool[data-kind=write] button').click()")
+      check(await evaluate(`(() => {
+        const read = document.querySelector('.arch-work-tool[data-kind=read]')
+        const files = [...document.querySelectorAll('.arch-work-files li')].map(row => [row.querySelector('span').dataset.change, row.querySelector('code').textContent])
+        return read?.querySelector('.arch-work-output')?.textContent === 'export const entry = 1' &&
+          JSON.stringify(files) === JSON.stringify([['modified', 'src/entry.ts'], ['deleted', 'src/old.ts']])
+      })()`), 'Expanded read and change operations did not show their reported data')
       await fill('.av-ai-input', '进一步说明调用链')
       await evaluate("document.querySelector('[aria-label=\"发送\"]').click()")
-      await wait(() => evaluate("document.querySelectorAll('.av-ai-answer').length === 2 && document.querySelector('.ai-turn:last-child .av-ai-answer')?.textContent === '模拟完成 2'"), 'A follow-up replaced the previous turn or did not finish')
+      await wait(() => evaluate("document.querySelectorAll('[aria-label=\"AI 回答\"]').length === 2 && document.querySelector('.ai-turn:last-child [aria-label=\"AI 回答\"]')?.textContent === '模拟完成 2'"), 'A follow-up replaced the previous turn or did not finish')
+      check(await evaluate("document.querySelector('.ai-turn:last-child .arch-work-fold[aria-expanded=false]')?.textContent.startsWith('用时')"), 'Completed activity did not fold into its elapsed summary')
+      await evaluate("document.querySelector('.ai-turn:last-child .arch-work-fold').click(); document.querySelector('.ai-turn:last-child .arch-work-tool button').click()")
+      check(await evaluate("document.querySelector('.ai-turn:last-child .arch-work-output')?.textContent === 'clean'"), 'Activity from an older gateway did not retain its output')
       check(await evaluate("window.__archRequests[1]?.history?.[0]?.prompt === '当前架构如何工作？' && window.__archRequests[1]?.options.model === 'kimi-session-smoke'"), 'A follow-up did not carry the session context and model')
       await fill('.av-ai-input', '停止这轮请求')
       await evaluate("document.querySelector('[aria-label=\"发送\"]').click()")
@@ -827,7 +877,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await chooseView('architecture')
       await wait(() => evaluate("document.querySelector('.av-ai-input')?.value === '保留的草稿'"), 'Leaving the architecture view did not persist the draft')
       await choose('.ai-thread-select', sessionId)
-      await wait(() => evaluate("document.querySelectorAll('.ai-turn').length === 3 && document.querySelectorAll('.av-ai-answer').length === 2"), 'Reopening a session lost turns or answers')
+      await wait(() => evaluate("document.querySelectorAll('.ai-turn').length === 3 && document.querySelectorAll('[aria-label=\"AI 回答\"]').length === 2"), 'Reopening a session lost turns or answers')
       await evaluate("window.fetch = window.__archOriginalFetch; undefined")
       checks.push('persistent project sessions, multi-turn context, Markdown streaming, tool timeline and stop without a real model call')
 

@@ -1,0 +1,64 @@
+.arch-work { display: grid; min-width: 0; gap: 2px; color: var(--ink2); font-size: 11.5px; }
+.arch-work [hidden] { display: none; }
+.arch-work-fold, .arch-work-row {
+  display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; min-height: 25px;
+  padding: 3px 5px; border: 0; border-radius: 5px; background: transparent; color: var(--ink2);
+  line-height: 1.35; font-size: inherit; text-align: left;
+}
+button.arch-work-row, .arch-work-fold { cursor: pointer; }
+button.arch-work-row:hover, .arch-work-fold:hover { background: var(--ui-hover, var(--Fills-F1)); color: var(--ink); }
+button.arch-work-row:focus-visible, .arch-work :is(button, pre):focus-visible {
+  outline: 1px solid var(--ui-accent, var(--accent)); outline-offset: -1px;
+}
+.arch-work-divider { flex: 1; min-width: 8px; height: 1px; background: var(--ui-stroke, var(--line)); }
+.arch-work-chevron { flex: none; display: inline-flex; color: var(--ink3); }
+.arch-work [aria-expanded='false'] > .arch-work-chevron,
+.arch-work [aria-expanded='false'] > .arch-work-end > .arch-work-chevron { transform: rotate(-90deg); }
+.arch-work-list { min-width: 0; padding: 1px 0 3px; }
+.arch-work-group-items { margin-inline-start: 11px; padding-inline-start: 5px; border-inline-start: 1px solid var(--ui-stroke, var(--line)); }
+.arch-work-icon { flex: none; width: 15px; height: 15px; }
+.arch-work-spin { color: var(--ui-accent, var(--accent)); animation: arch-work-spinner 1.2s linear infinite; }
+@keyframes arch-work-spinner { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .arch-work-spin { animation: none; } }
+.arch-work-tool-label, .arch-work-preview, .arch-work .av-ai-live-detail, .arch-work .av-ai-live strong {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.arch-work-tool-label { flex-shrink: .7; }
+.arch-work-preview { flex: 1 2 35%; color: var(--ink3); font: 10.5px/1.35 var(--font-mono); }
+.arch-work-end { display: flex; flex: none; align-items: center; gap: 5px; margin-inline-start: auto; color: var(--ink3); font-size: 10px; font-variant-numeric: tabular-nums; }
+.arch-work-end .arch-work-icon, .arch-work-error-count .arch-work-icon { width: 12px; height: 12px; }
+.arch-work-item[data-status='error'] .arch-work-end, .arch-work-error-count { color: var(--danger); }
+.arch-work-error-count { display: inline-flex; align-items: center; font-size: 10px; }
+.arch-work-detail {
+  min-width: 0; margin: 2px 4px 5px 23px; padding: 4px 7px;
+  border-inline-start: 1px solid var(--ui-stroke, var(--line));
+  color: var(--ink2); user-select: text;
+}
+.arch-work-detail :is(pre, code) { font: 10.5px/1.55 var(--font-mono); }
+.arch-work-detail pre {
+  margin: 0; padding: 4px 6px; border-radius: 5px; overflow: auto; tab-size: 2;
+  background: var(--ui-control, var(--Fills-F1)); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.arch-work-input { max-height: 94px; }
+.arch-work-output { max-height: 210px; overflow-anchor: none; }
+.arch-work-output-meta, .arch-work-exit { color: var(--ink3); font-size: 10.5px; }
+.arch-work-output-meta { display: flex; align-items: center; justify-content: space-between; margin-block-start: 3px; }
+.arch-work-output-meta .ai-icon { width: 21px; height: 21px; }
+.arch-work-exit { display: block; padding-top: 4px; }
+.arch-work-files { display: grid; gap: 4px; padding: 3px 0; margin: 0; list-style: none; }
+.arch-work-files li { display: flex; min-width: 0; gap: 7px; align-items: baseline; }
+.arch-work-files li span { flex: none; font-size: 10px; }
+.arch-work-files code { overflow-wrap: anywhere; }
+.arch-work-files [data-change='added'] { color: var(--Colors-PositiveGreen); }
+.arch-work-files [data-change='deleted'] { color: var(--danger); }
+.arch-work-files [data-change='modified'] { color: var(--ui-accent, var(--accent)); }
+.arch-work .arch-work-message { margin: 5px 4px; color: var(--ink2); user-select: text; }
+.arch-work .av-ai-live {
+  display: flex; align-items: center; gap: 7px; min-width: 0; padding: 3px 5px;
+  border: 0; background: transparent;
+}
+.arch-work .av-ai-live-body { display: flex; flex: 1; align-items: baseline; gap: 6px; min-width: 0; }
+.arch-work .av-ai-live strong { font-size: 11.5px; font-weight: 500; }
+.arch-work .av-ai-live-detail { display: block; color: var(--ink3); font: 10.5px/1.35 var(--font-mono); }
+.arch-work .av-ai-live-time { flex: none; color: var(--ink3); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.arch-work-sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
