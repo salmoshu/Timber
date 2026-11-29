@@ -175,7 +175,7 @@ body {
 }
 .btn-ghost { min-height: var(--ui-control-height); border-color: var(--ui-stroke); border-radius: var(--ui-control-radius); }
 .btn-ghost:hover:not(:disabled) { background: var(--ui-hover); }
-.kb .kb-button.kb-primary:where(:not(.kb-composer-send, .kb-new)), .cd-impact-btn, .ann-pop:hover { color: var(--ui-accent-contrast); }
+.kb .kb-button.kb-primary:where(:not(.kb-composer-send, .kb-new)), .ann-pop:hover { color: var(--ui-accent-contrast); }
 :where(button, select, input, textarea, a, [role='button']):focus-visible { outline-color: var(--ui-focus); }
 :where(button, select, input, textarea):disabled { cursor: not-allowed; }
 

@@ -123,7 +123,8 @@ export async function compareArchDelta(
 ): Promise<ArchResult> {
   try {
     const dir = cacheDir()
-    const hash = keyHash(cacheKey, baseJson + '\n' + headJson)
+    // Version the generated page so cached comparisons pick up changes to the template.
+    const hash = keyHash(cacheKey + ':delta-v2', baseJson + '\n' + headJson)
     const outPath = join(dir, `${hash}-delta.html`)
     if (existsSync(outPath)) {
       const receiptPath = join(dir, `${hash}-delta.receipt.json`)

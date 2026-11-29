@@ -69,7 +69,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     const identity = ['-c', 'user.name=Smoke', '-c', 'user.email=smoke@example.com']
     git('init')
     git('add', '.')
-    git(...identity, 'commit', '-m', 'initial')
+    git(...identity, 'commit', '-m', 'initial', '-m', '扫描入口与依赖，并记录校验结果。')
     git('tag', 'smoke-base')
     fs.writeFileSync(path.join(projectDir, 'index.ts'), 'export const answer = 43\n')
     const checkpoint = '01M0123456789ABCDEFGHJKMNP'
@@ -889,12 +889,36 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await wait(() => evaluate("document.querySelectorAll('.hv-row').length === 2 && !!document.querySelector('[aria-label=\"历史分支或标签\"] option[value=\"refs/tags/smoke-base\"]')"), 'Commit search reset or tag discovery failed')
       await choose('[aria-label="历史分支或标签"]', 'refs/tags/smoke-base')
       await wait(() => evaluate("document.querySelectorAll('.hv-row').length === 1 && document.querySelector('.cd-subject')?.textContent === 'initial'"), 'Commit history did not follow the selected tag')
+      const workspaceFont = await evaluate(`(() => {
+        const probe = document.createElement('span')
+        probe.hidden = true
+        probe.style.fontFamily = 'var(--system-fonts)'
+        document.body.append(probe)
+        const font = getComputedStyle(probe).fontFamily
+        probe.remove()
+        return font
+      })()`)
+      const detailType = await evaluate(`(() => {
+        const font = (selector) => {
+          const element = document.querySelector(selector)
+          return element && getComputedStyle(element).fontFamily
+        }
+        return {
+          message: document.querySelector('.cd-body')?.textContent,
+          title: font('.cd-subject'), details: font('.cd-body'), path: font('.cd-path'), sha: font('.cd-sha')
+        }
+      })()`)
+      check(detailType.message?.includes('扫描入口与依赖') && workspaceFont === detailType.title && workspaceFont === detailType.details &&
+        workspaceFont === detailType.path && detailType.sha && workspaceFont !== detailType.sha,
+        'Commit subjects, messages and file names must share the UI font while the SHA stays monospaced: ' + JSON.stringify(detailType))
       await fill('[aria-label="筛选变更文件"]', 'index.ts')
       await wait(() => evaluate("document.querySelectorAll('.cd-file').length === 1 && document.querySelector('.cd-path')?.textContent.trim() === 'index.ts'"), 'Changed-file filter did not work')
       await evaluate("document.querySelector('.cd-file').click()")
       await wait(() => evaluate("document.querySelector('.cd-diff-line.add')?.textContent.includes('answer = 42')"), 'Inline diff does not show the selected file')
       await evaluate("document.querySelector('.cd-diff-wrap').click()")
       check(await evaluate("document.querySelector('.cd-diff-scroll').classList.contains('wrap') && !!document.querySelector('[aria-label=\"下一处差异\"]')"), 'Diff controls did not apply wrapping or show hunk navigation')
+      check(await evaluate(`getComputedStyle(document.querySelector('.cd-diff-text')).fontFamily.includes(${JSON.stringify(codeFont)}) &&
+        getComputedStyle(document.querySelector('.cd-diff-tools')).fontFamily === ${JSON.stringify(workspaceFont)}`), 'Diff code must honor the configured code face while the controls use the UI face')
       checks.push('history reference and commit search, auto selection, file filtering and inline diff controls')
 
       const chooseHistoryView = (label) => evaluate(`[...document.querySelectorAll('.history-view-switch button')].find(button => button.textContent === ${JSON.stringify(label)}).click()`)
@@ -1139,6 +1163,24 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       check(fs.readdirSync(path.join(temp, 'profile/architecture-library')).filter(name => name.endsWith('.json')).length === 2, 'Saved diagrams were not stored separately by project')
       checks.push('the previous default prompt and saved diagram migrate without losing the original architecture')
       await wait(() => evaluate("[...document.querySelectorAll('.av-mode button')].some(button => button.textContent.trim() === '对比') && !!document.querySelector('.av-toolbar select option[value=smoke-base]')"), 'Returning to Git did not restore architecture comparison or tag selection')
+      await chooseArchMode('对比')
+      let comparison
+      await wait(async () => {
+        const name = await evaluate("[...document.querySelectorAll('.av-frame')].find(frame => frame.getClientRects().length)?.name")
+        if (!name) return false
+        comparison = win.webContents.mainFrame.frames.find((frame) => frame.name === name)
+        return comparison?.executeJavaScript("!!document.querySelector('.proof-head h1')").catch(() => false)
+      }, 'Architecture comparison did not open')
+      const appearance = await comparison.executeJavaScript(`(() => {
+        const heading = document.querySelector('.proof-head h1')
+        const tab = document.querySelector('[data-target="base"]')
+        const inheritedFont = getComputedStyle(heading).fontFamily
+        tab.click()
+        return { heading: heading.textContent, inheritedFont, tabFont: getComputedStyle(tab).fontFamily, switched: tab.getAttribute('aria-selected') === 'true' }
+      })()`)
+      check(appearance.heading === 'See what changed' && appearance.inheritedFont === workspaceFont && appearance.tabFont === workspaceFont && appearance.switched,
+        'Architecture comparison typography, heading or tab behavior regressed: ' + JSON.stringify(appearance))
+      checks.push('shared UI typography in architecture compare and commit detail, plus the shorter comparison heading')
       await chooseView('history')
       await evaluate("[...document.querySelectorAll('.proj-item')].find(button => button.textContent.includes('second.markdown')).click()")
       await wait(() => evaluate("document.querySelector('.tb-view-trigger').dataset.view === 'resources' && document.querySelector('.prose')?.textContent.includes('second-open')"), 'Selecting a file from history did not restore the resource view')

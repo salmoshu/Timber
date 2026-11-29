@@ -5,13 +5,7 @@ import { apiFor, useStore } from '../store'
 import EntireCard from './EntireCard'
 import { IconChevronDown, IconChevronRight, IconChevronUp, IconCopy, IconSearch } from './icons'
 
-/** 文件变更状态徽章配色（功能色语义） */
-const STATUS_COLORS: Record<string, string> = {
-  A: 'var(--Colors-PositiveGreen)',
-  M: 'var(--Colors-Orange)',
-  D: 'var(--Colors-Red)',
-  R: 'var(--Colors-KMBlue)'
-}
+const FILE_STATUS_LABELS: Record<string, string> = { A: '新增', M: '修改', D: '删除', R: '重命名', C: '复制', T: '类型变更' }
 
 const fullTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 
@@ -27,10 +21,13 @@ function FileRow({ file, open, onToggle }: { file: CommitFile; open: boolean; on
       title={open ? '收起差异' : '在历史中查看差异'}
       aria-expanded={open}
     >
-      <span className={`cd-chevron ${open ? 'open' : ''}`}><IconChevronRight size={12} /></span>
+      <span className="cd-chevron" aria-hidden="true"><IconChevronRight size={12} /></span>
       <span
         className="cd-status"
-        style={{ background: STATUS_COLORS[file.status] ?? 'var(--Labels-Tertiary)' }}
+        data-status={file.status}
+        title={FILE_STATUS_LABELS[file.status]}
+        role="img"
+        aria-label={FILE_STATUS_LABELS[file.status] ?? file.status}
       >
         {file.status}
       </span>
@@ -207,28 +204,26 @@ export default function CommitDetail() {
   }
 
   return (
-    <div className="commit-detail">
-      <div className="cd-head">
-        <div className="cd-title">
-          <span className={`hv-kind ${c.kind === 'fix' ? 'fix' : ''}`}>{c.kind}</span>
-          <h1 className="cd-subject">{c.subject}</h1>
-        </div>
+    <article className="commit-detail" aria-label="提交详情">
+      <header className="cd-head">
+        <h1 className="cd-subject">{c.subject}</h1>
         <div className="cd-meta">
-          <button className="cd-sha" onClick={copySha} title={c.sha} aria-label="复制完整提交 SHA">
+          <span className={`hv-kind ${c.kind === 'fix' ? 'fix' : ''}`}>{c.kind}</span>
+          <span className="cd-author" title={c.email}>{c.author}</span>
+          <time dateTime={date.toISOString()}>{fullTime.format(date)}</time>
+          <button type="button" className="cd-sha" onClick={copySha} title={c.sha} aria-label="复制完整提交 SHA">
             <IconCopy size={13} /> {c.short}
           </button>
-          <span title={c.email}>{c.author}</span>
-          <time dateTime={date.toISOString()}>{fullTime.format(date)}</time>
         </div>
-      </div>
-      {detail.body && <pre className="cd-body">{detail.body}</pre>}
+      </header>
+      {detail.body && <div className="cd-body">{detail.body}</div>}
       {impact && impact.text && (
         <div className="cd-impact">
           <div className="cd-impact-title">架构影响</div>
           <div className="cd-impact-summary">{impact.text}</div>
           {parent && (
-            <button className="cd-impact-btn" onClick={() => openArchDelta(parent, c.sha)}>
-              查看架构对比 →
+            <button type="button" className="btn-ghost sm cd-impact-btn" onClick={() => openArchDelta(parent, c.sha)}>
+              查看架构对比 <IconChevronRight size={13} />
             </button>
           )}
         </div>
@@ -263,6 +258,6 @@ export default function CommitDetail() {
           )
         })}
       </div>
-    </div>
+    </article>
   )
 }
