@@ -1,9 +1,25 @@
 // 应用设置：localStorage 持久化（Web 预览模式同样可用），变更即生效
 import { DOC_FORMAT_GROUPS } from '@shared/types'
 import { normalizeEditorWidth, normalizeFontStack, resolveFontStack } from '@shared/fontFamilies'
-import { THEME_PALETTES, type ThemeId } from './themePalettes'
+import { THEME_PALETTES as EDITOR_PALETTES, type ThemeId } from './themePalettes'
 import { DEFAULT_AGENT_PREFERENCES, loadArchAgentPreferences, type ArchAgentPreferences } from './archAgentOptions'
-export { THEME_PALETTES, type ThemeId } from './themePalettes'
+export type { ThemeId } from './themePalettes'
+
+// Keep Timber's stock appearance separate from the imported MarkText palettes.
+// The settings swatches, editor and workspace use the same base colors.
+export const THEME_PALETTES = {
+  ...EDITOR_PALETTES,
+  light: {
+    ...EDITOR_PALETTES.light,
+    background: '#fcfcfc', sidebar: '#f7f7f8', panel: '#ffffff',
+    text: '#18181b', accent: '#1947ca', code: '#f1f1f3'
+  },
+  dark: {
+    ...EDITOR_PALETTES.dark,
+    background: '#111113', sidebar: '#0c0c0e', panel: '#19191c',
+    text: '#f0f0f2', accent: '#9bb3ff', code: '#1c1c20', comment: '#9b9ba6'
+  }
+}
 
 /** AI 服务配置（OpenAI 兼容接口，v0.6.3）：架构 AI 助手经此生成/解释；
  *  三项齐全时优先走该接口，否则回退本机 kimi / codex CLI */
@@ -234,10 +250,35 @@ export function isDarkTheme(theme: ThemeId): boolean {
   return THEME_PALETTES[theme].dark
 }
 
+function accentForeground(color: string, darkTheme: boolean): string {
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color)?.[1]
+  if (!hex) return darkTheme ? '#09090b' : '#ffffff'
+  const full = hex.length === 3 ? [...hex].map((channel) => channel.repeat(2)).join('') : hex
+  const channel = (offset: number): number => {
+    const value = Number.parseInt(full.slice(offset, offset + 2), 16) / 255
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  }
+  const luminance = 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4)
+  return luminance > 0.185 ? '#09090b' : '#ffffff'
+}
+
 export function themeProperties(theme: ThemeId): Record<string, string> {
   const palette = THEME_PALETTES[theme]
   const mix = (color: string, percent: number): string => `color-mix(in srgb, ${color} ${percent}%, transparent)`
+  const surface = (percent: number, base: string): string => `color-mix(in srgb, ${palette.text} ${percent}%, ${base})`
+  const stock = theme === 'light' || theme === 'dark'
   const properties: Record<string, string> = {
+    '--ui-chrome': stock ? (palette.dark ? '#0e0e10' : '#fafafa') : palette.sidebar,
+    '--ui-panel': palette.panel,
+    '--ui-control': surface(palette.dark ? 6 : 4, palette.panel),
+    '--ui-hover': mix(palette.text, palette.dark ? 9 : 6),
+    '--ui-selected': surface(palette.dark ? 9 : 5, palette.sidebar),
+    '--ui-stroke': mix(palette.text, stock ? 11 : 16),
+    '--ui-field-stroke': mix(palette.text, palette.dark ? 26 : 24),
+    '--ui-accent': palette.accent,
+    '--ui-accent-contrast': accentForeground(palette.accent, palette.dark),
+    '--ui-muted': stock ? (palette.dark ? '#a5a5af' : '#62626c') : mix(palette.text, 75),
+    '--ui-secondary': stock ? (palette.dark ? '#bcbcc4' : '#51515a') : mix(palette.text, 82),
     '--Colors-KMBlue': palette.accent,
     '--Colors-KMBlue-hover': palette.accent,
     '--Colors-KMBlue-active': palette.accent,
@@ -246,9 +287,13 @@ export function themeProperties(theme: ThemeId): Record<string, string> {
     '--Others-TextSelected': mix(palette.accent, 26),
     '--Others-LightBlueBg': mix(palette.accent, 12),
     '--Bg-Primary': palette.background,
+    '--Bg-Primary-hover': surface(4, palette.background),
+    '--Bg-Primary-active': surface(8, palette.background),
     '--Bg-Primary90': mix(palette.background, 90),
     '--Bg-Primary70': mix(palette.background, 85),
     '--Bg-Secondary': palette.sidebar,
+    '--Bg-Secondary-hover': surface(6, palette.sidebar),
+    '--Bg-Secondary-active': surface(10, palette.sidebar),
     '--Bg-Tertiary': palette.panel,
     '--Bg-Quaternary': palette.sidebar,
     '--Bg-GroundPC': palette.sidebar,

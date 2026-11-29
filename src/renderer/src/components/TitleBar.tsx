@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useStore, workspaceView, type AppView } from '../store'
 import Logo from './Logo'
-import { IconChevronDown, IconClose, IconMaximize, IconMinimize, IconPanelLeft, IconPanelRight, IconRestore, IconSettings, WorkspaceIcon } from './icons'
+import { IconChevronDown, IconClose, IconFolder, IconMaximize, IconMinimize, IconPanelLeft, IconPanelRight, IconRemote, IconRestore, IconSettings, WorkspaceIcon } from './icons'
 
 const VIEWS: { key: AppView; label: string; description: string }[] = [
   { key: 'resources', label: '资源', description: '文件、代码与文档' },
@@ -19,12 +19,14 @@ export default function TitleBar() {
   const annPanelOpen = useStore((s) => s.annPanelOpen)
   const toggleAnnPanel = useStore((s) => s.toggleAnnPanel)
   const sidebarCollapsed = useStore((s) => s.sidebarCollapsed)
+  const sidebarWidth = useStore((s) => s.sidebarWidth)
   const toggleSidebar = useStore((s) => s.toggleSidebar)
   const view = useStore(workspaceView)
   const setView = useStore((s) => s.setView)
   const resourceFocused = useStore((s) => s.resourceFocused && !!s.activeTabId && workspaceView(s) === 'resources' && !s.settingsOpen)
   const setResourceFocus = useStore((s) => s.setResourceFocus)
-  const folderProject = useStore((s) => s.projects.some((p) => p.id === s.activeProjectId && p.kind !== 'file'))
+  const project = useStore((s) => s.projects.find((p) => p.id === s.activeProjectId))
+  const folderProject = !!project && project.kind !== 'file'
   const hasGit = useStore((s) => s.gitRefs !== null)
   const refreshGitRefs = useStore((s) => s.refreshGitRefs)
   const [version, setVersion] = useState('')
@@ -34,6 +36,8 @@ export default function TitleBar() {
   const viewTrigger = useRef<HTMLButtonElement>(null)
   const currentView = VIEWS.find((item) => item.key === view) ?? VIEWS[0]
   const availableViews = folderProject && !hasGit ? VIEWS.filter((item) => item.key !== 'history') : VIEWS
+  const sidebarVisible = view !== 'knowledge' && !sidebarCollapsed && !resourceFocused && !settingsOpen
+  const sidebarLabel = resourceFocused ? '退出专注并显示左侧边栏' : sidebarCollapsed ? '展开左侧边栏' : '折叠左侧边栏'
 
   useEffect(() => {
     if (viewMenuOpen && folderProject) void refreshGitRefs()
@@ -86,9 +90,24 @@ export default function TitleBar() {
   return (
     <header className={`titlebar${mac ? ' mac-titlebar' : ''}`} data-view-menu-open={viewMenuOpen || undefined}>
       <div className="tb-drag">
-        <Logo size={20} animated={false} />
-        <span className="tb-name">Timber</span>
-        {version && <span className="tb-version">{`v${version}`}</span>}
+        <div className="tb-leading" data-sidebar-aligned={sidebarVisible || undefined}
+          data-compact-brand={sidebarVisible && sidebarWidth < 210 || undefined}
+          style={sidebarVisible ? { width: sidebarWidth } : undefined}>
+          {view !== 'knowledge' && (
+            <button className="tb-set tb-sidebar-toggle" type="button" title={sidebarLabel} aria-label={sidebarLabel} aria-pressed={sidebarVisible}
+              onClick={() => {
+                if (resourceFocused) setResourceFocus(false)
+                if (!resourceFocused || sidebarCollapsed) toggleSidebar()
+              }}>
+              <IconPanelLeft size={17} />
+            </button>
+          )}
+          <span className="tb-wordmark">
+            <Logo size={19} animated={false} />
+            <span className="tb-name">Timber</span>
+          </span>
+          {version && <span className="tb-version">{`v${version}`}</span>}
+        </div>
         <nav
           ref={viewNav}
           className="tb-views"
@@ -115,6 +134,14 @@ export default function TitleBar() {
             }
           }}
         >
+          {!settingsOpen && view !== 'knowledge' && project && (
+            <span className="tb-context" title={project.path}>
+              {project.remoteId ? <IconRemote size={15} /> : <IconFolder size={15} />}
+              <span className="tb-context-name">{project.name}</span>
+              <span className="tb-context-divider" aria-hidden="true">/</span>
+            </span>
+          )}
+          <div className="tb-view-picker">
           <button
             ref={viewTrigger}
             type="button"
@@ -155,20 +182,11 @@ export default function TitleBar() {
               ))}
             </div>
           )}
+          </div>
         </nav>
       </div>
       <div className="tb-btns">
-        {view !== 'knowledge' && <>
-        <button
-          className={`tb-set ${sidebarCollapsed || resourceFocused ? '' : 'on'}`}
-          onClick={() => {
-            if (resourceFocused) setResourceFocus(false)
-            if (!resourceFocused || sidebarCollapsed) toggleSidebar()
-          }}
-          title={resourceFocused ? '退出专注并显示左侧边栏' : sidebarCollapsed ? '展开左侧边栏' : '折叠左侧边栏'}
-        >
-          <IconPanelLeft />
-        </button>
+        {view !== 'knowledge' && (
         <button
           className={`tb-set ${annPanelOpen && !resourceFocused ? 'on' : ''}`}
           onClick={() => {
@@ -176,15 +194,17 @@ export default function TitleBar() {
             if (!resourceFocused || !annPanelOpen) toggleAnnPanel()
           }}
           title={resourceFocused ? '退出专注并显示右侧边栏' : view === 'history' ? '历史记录侧栏' : view === 'architecture' ? 'AI 对话侧栏' : hasGit ? '右侧边栏（文件 / 搜索 / Git）' : '右侧边栏（文件 / 搜索）'}
+          aria-pressed={annPanelOpen && !resourceFocused && !settingsOpen}
           disabled={settingsOpen}
         >
           <IconPanelRight />
         </button>
-        </>}
+        )}
         <button
           className={`tb-set ${settingsOpen ? 'on' : ''}`}
           onClick={() => (settingsOpen ? closeSettings() : openSettings())}
           title={settingsOpen ? '返回主界面' : '设置'}
+          aria-pressed={settingsOpen}
         >
           <IconSettings />
         </button>

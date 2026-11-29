@@ -8,7 +8,7 @@ import {
   askKnowledge, deleteKnowledgeBase, KNOWLEDGE_SKILL_LABELS, knowledgeError, knowledgeRefLabel, listKnowledgeBases, saveKnowledgeBase,
   searchKnowledge, type KnowledgeAnswer, type KnowledgeBase, type KnowledgeEvidence, type KnowledgeWritingSkill
 } from '../utils/knowledge'
-import { IconSearch, WorkspaceIcon } from './icons'
+import { IconChevronDown, IconSearch, IconSettings, WorkspaceIcon } from './icons'
 import KnowledgeSourceDialog from './KnowledgeSourceDialog'
 import './KnowledgeView.css'
 
@@ -54,7 +54,7 @@ export default function KnowledgeView({ hidden = false }: { hidden?: boolean }) 
   })
   const [result, setResult] = useState<RunResult>()
   const [source, setSource] = useState<KnowledgeEvidence>()
-  const [progress, setProgress] = useState<{ label: string; done?: number; total?: number }>()
+  const [progress, setProgress] = useState<{ label: string; done?: number; total?: number; isQuery?: boolean }>()
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const operation = useRef<AbortController | null>(null)
@@ -98,13 +98,13 @@ export default function KnowledgeView({ hidden = false }: { hidden?: boolean }) 
 
   useEffect(() => () => operation.current?.abort(), [])
 
-  async function run(label: string, work: (signal: AbortSignal) => Promise<void>) {
+  async function run(label: string, work: (signal: AbortSignal) => Promise<void>, isQuery = false) {
     if (operation.current) return
     const request = new AbortController()
     operation.current = request
     setError('')
     setNotice('')
-    setProgress({ label })
+    setProgress({ label, isQuery })
     try {
       await work(request.signal)
     } catch (reason) {
@@ -176,17 +176,18 @@ export default function KnowledgeView({ hidden = false }: { hidden?: boolean }) 
       const current = { ...found, question }
       setResult(current)
       if (!withAI || !found.evidence.length) return
-      setProgress({ label: '正在根据检索证据生成回答…' })
+      setProgress({ label: '正在根据检索证据生成回答…', isQuery: true })
       try {
         const answer = await askKnowledge(question, agent, writingSkill, found.evidence, signal)
         if (!signal.aborted) setResult({ ...current, answer })
       } catch (reason) {
         if (!signal.aborted) setResult({ ...current, aiError: knowledgeError(reason) })
       }
-    })
+    }, true)
   }
 
   const citedAnswer = result?.answer ? asCitations(result.answer) : undefined
+  const queryShortcut = window.timber?.platform === 'darwin' ? '⌘ + Enter' : 'Ctrl + Enter'
   return (
     <main className="kb" hidden={hidden} data-workspace="knowledge">
       <aside className="kb-rail" aria-label="知识库列表">
@@ -276,37 +277,60 @@ export default function KnowledgeView({ hidden = false }: { hidden?: boolean }) 
                   }
                 }} placeholder="例如 RTK 解算在哪个模块？也可以输入函数名、配置项或文件名。" />
               <div className="kb-search-footer">
-                <div className="kb-actions">
+                <div className="kb-actions kb-composer-options">
                   <label className="kb-option">
-                    <span>问答后端</span>
-                    <select className="kb-input" id="kb-agent" value={agent} disabled={busy}
-                      onChange={(event) => setAgentOverride(event.target.value as ArchAgentKind)}>
-                      {(Object.keys(AGENT_LABELS) as ArchAgentKind[]).map((key) => <option key={key} value={key}>{AGENT_LABELS[key]}</option>)}
-                    </select>
+                    <span className="kb-option-name">问答后端</span>
+                    <span className="kb-composer-select">
+                      <select className="kb-input" id="kb-agent" value={agent} disabled={busy}
+                        onChange={(event) => setAgentOverride(event.target.value as ArchAgentKind)}>
+                        {(Object.keys(AGENT_LABELS) as ArchAgentKind[]).map((key) => <option key={key} value={key}>{AGENT_LABELS[key]}</option>)}
+                      </select>
+                      <IconChevronDown size={12} />
+                    </span>
                   </label>
                   <label className="kb-option">
-                    <span>写作技能</span>
-                    <select className="kb-input" id="kb-writing-skill" value={writingSkill} disabled={busy}
-                      onChange={(event) => setWritingSkill(event.target.value as KnowledgeWritingSkill)} aria-describedby="kb-writing-note">
-                      {Object.entries(KNOWLEDGE_SKILL_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-                    </select>
+                    <span className="kb-option-name">写作技能</span>
+                    <span className="kb-composer-select">
+                      <select className="kb-input" id="kb-writing-skill" value={writingSkill} disabled={busy}
+                        onChange={(event) => setWritingSkill(event.target.value as KnowledgeWritingSkill)} aria-describedby="kb-writing-note">
+                        {Object.entries(KNOWLEDGE_SKILL_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                      </select>
+                      <IconChevronDown size={12} />
+                    </span>
                   </label>
-                  <button type="button" className="kb-link" onClick={() => openSettings('ai')}>AI 设置</button>
+                  <button type="button" className="kb-link kb-composer-settings" title="AI 设置" aria-label="AI 设置" onClick={() => openSettings('ai')}>
+                    <IconSettings size={15} />
+                  </button>
                 </div>
-                <div className="kb-actions">
+                <div className="kb-actions kb-composer-submit">
                   <button className="kb-button" type="button" disabled={busy || !query.trim()} onClick={() => void search(false)}><IconSearch /> 仅检索</button>
-                  <button className="kb-button kb-primary" type="submit" disabled={busy || !query.trim()}>问知识库</button>
+                  {progress?.isQuery ? (
+                    <button className="kb-button kb-primary kb-composer-send stop" type="button" onClick={cancel} title="停止当前请求" aria-label="停止当前请求">
+                      <span className="chat-composer-stop-mark" aria-hidden="true" /> 停止
+                    </button>
+                  ) : (
+                    <button className="kb-button kb-primary kb-composer-send" type="submit" disabled={busy || !query.trim()} title={`${queryShortcut} 发送`}>
+                      问知识库
+                      <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5m0 0-6 6m6-6 6 6" /></svg>
+                    </button>
+                  )}
                 </div>
               </div>
-              <small className="kb-note">仅检索不会调用 AI。问答会向所选后端发送问题和命中的证据片段。</small>
-              <small className="kb-note kb-writing-note" id="kb-writing-note">写作技能只润色回答，不修改项目原文或引用。</small>
             </form>
+            <div className="kb-composer-caption">
+              <div>
+                <small className="kb-note">仅检索不会调用 AI。问答会向所选后端发送问题和命中的证据片段。</small>
+                <small className="kb-note kb-writing-note" id="kb-writing-note">写作技能只润色回答，不修改项目原文或引用。</small>
+              </div>
+              <span className="ai-composer-shortcut" title={`${queryShortcut} 发送`}>{queryShortcut}</span>
+            </div>
           </>}
 
           {progress && <div className="kb-status" role="status">
+            {progress.isQuery && <span className="chat-composer-spinner" aria-hidden="true" />}
             <span>{progress.label}</span>
             {progress.total && <progress max={progress.total} value={progress.done} aria-label="知识库索引进度" />}
-            <button type="button" className="kb-button" onClick={cancel}>停止</button>
+            {(!progress.isQuery || !base || creating || !!load.error) && <button type="button" className="kb-button" onClick={cancel}>停止</button>}
           </div>}
           {notice && <div className="kb-status" role="status">{notice}</div>}
           {error && <div className="kb-status kb-warning" role="alert">{error}</div>}

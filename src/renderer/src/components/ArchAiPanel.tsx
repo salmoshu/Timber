@@ -556,15 +556,6 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
         }}><IconChevronDown /> 最新消息</button>}
       </div>
       <div className="ai-composer-wrap">
-        <div className="ai-composer-context">
-          <span className="ai-ref-chip" title={contextRef}>{contextRef}</span>
-          <label className="ai-chat-mode">
-            <select aria-label="会话模式" value={mode} onChange={(event) => editSession({ mode: event.target.value as ArchChatMode })}>
-              {Object.entries(CHAT_MODES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-            <IconChevronDown size={12} />
-          </label>
-        </div>
         <div className="av-ai-composer">
           <textarea
             ref={inputRef}
@@ -593,6 +584,12 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
               <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09ZM12 15l-3-3A18 18 0 0 1 22 2a18 18 0 0 1-10 13ZM9 12H4s.6-3 2-4c1.6-1 5 0 5 0m1 7v5s3-.6 4-2c1-1.6 0-5 0-5" /></svg>
               <span className="av-ai-action-label">优化</span>
             </button>
+            <label className="ai-chat-mode">
+              <select aria-label="会话模式" value={mode} onChange={(event) => editSession({ mode: event.target.value as ArchChatMode })}>
+                {Object.entries(CHAT_MODES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+              <IconChevronDown size={12} />
+            </label>
             <details className="av-ai-model-menu" ref={config}>
               <summary aria-label="Agent 与模型配置" title={`${AGENT_LABELS[backend]} · ${model || 'CLI 默认模型'}`}>
                 <span className={`ai-connection-dot ${connection?.authenticated || hasApi && backend === 'api' ? 'ready' : ''}`} aria-hidden="true" />
@@ -625,10 +622,15 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
               </button>
             ) : (
               <button type="button" className="av-ai-send" title={checkingAgent ? '正在检测 Agent' : sendHint} aria-label="发送" disabled={!session.draft.trim() || checkingAgent} onClick={() => void send()}>
-                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5m0 0-6 6m6-6 6 6" /></svg>
+                {checkingAgent ? <span className="chat-composer-spinner" aria-hidden="true" /> :
+                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5m0 0-6 6m6-6 6 6" /></svg>}
               </button>
             )}
           </div>
+        </div>
+        <div className="ai-composer-context">
+          <span className="ai-ref-chip" title={contextRef}>{contextRef}</span>
+          <span className="ai-composer-shortcut" title={sendHint}>{prefs.sendShortcut === 'enter' ? 'Enter' : shortcut}</span>
         </div>
         {busy && running.current?.sessionId !== session.id && <div className="ai-other-running">另一个会话正在运行</div>}
       </div>

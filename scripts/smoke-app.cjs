@@ -251,7 +251,13 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await win.webContents.insertText('# edited-native\n')
       await wait(() => evaluate("document.querySelector('.CodeMirror')?.textContent.includes('edited-native')"), 'Native source input did not reach the editor')
       const titlebarHeight = await evaluate("document.querySelector('.titlebar').getBoundingClientRect().height")
-      check(Math.abs(titlebarHeight - 44) < 1, 'Titlebar does not use the standard 44px height: ' + titlebarHeight)
+      check(Math.abs(titlebarHeight - 48) < 1, 'Titlebar does not use the 48px workspace chrome height: ' + titlebarHeight)
+      check(await evaluate(`(() => {
+        const rail = document.querySelector('.project-sidebar').getBoundingClientRect()
+        const heading = document.querySelector('.tb-leading').getBoundingClientRect()
+        return Math.abs(rail.right - heading.right) <= 1 &&
+          document.querySelector('.tb-sidebar-toggle').getAttribute('aria-pressed') === 'true'
+      })()`), 'Titlebar leading group is not aligned to the open project rail')
       check(await evaluate(`(() => {
         const preview = document.querySelector('.reader-preview-button').getBoundingClientRect()
         return [...document.querySelectorAll('.tabs-actions .rt-btn')].every(button => {
@@ -303,6 +309,16 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await evaluate("document.querySelector('.tb-set[title=\"设置\"]').click()")
       await wait(() => evaluate("!!document.querySelector('.theme-picker')"), 'Appearance settings did not open')
       check(await evaluate("document.querySelectorAll('.theme-option').length === 34"), 'Expected 33 palettes plus system theme')
+      const chooseStockPalette = async (label, theme, canvas) => {
+        await evaluate(`Array.from(document.querySelectorAll('.theme-option')).find(button => button.textContent.trim().endsWith(${JSON.stringify(label)})).click()`)
+        await wait(() => evaluate(`document.documentElement.dataset.palette === ${JSON.stringify(theme)} && document.documentElement.style.getPropertyValue('--Bg-Primary') === ${JSON.stringify(canvas)}`), 'Stock workspace palette did not apply: ' + theme)
+        await pause(220) // Let the controls finish interpolating from the previous palette before capture.
+      }
+      await chooseStockPalette('深色', 'dark', '#111113')
+      await screenshot('studio-settings-dark.png', true)
+      await chooseStockPalette('浅色', 'light', '#fcfcfc')
+      await screenshot('studio-settings-light.png', true)
+      checks.push('stock light and dark workspace palettes, while all imported themes remain available')
       await evaluate("[...document.querySelectorAll('.theme-option')].find(button => button.textContent.endsWith('Nord')).click()")
       await wait(() => evaluate("document.documentElement.dataset.palette === 'nord'"), 'Nord palette did not apply')
       await screenshot('settings-nord.png')
@@ -704,6 +720,13 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       check(await evaluate("document.querySelector('.av-load-progress-track span')?.style.width === '65%'"), 'Architecture progress bar is not rendering its stage percentage')
       check(await evaluate("document.querySelector('.av-ai-title')?.textContent === 'AI 对话' && !!document.querySelector('.av-ai-optimize') && !document.querySelector('.av-ai-footnote') && ![...document.querySelectorAll('.av-ai-mode button')].length"), 'AI panel did not merge into a unified conversation with one-click optimization')
       check(await evaluate("document.querySelector('.architecture-sidebar .av-ai-panel') && !document.querySelector('.arch-view .av-ai-panel') && !document.querySelector('.tb-set[title=\"AI 对话侧栏\"]').disabled"), 'AI conversation did not move to the reusable application right sidebar')
+      check(await evaluate(`(() => {
+        const composer = document.querySelector('.av-ai-composer')
+        const input = composer.querySelector('textarea')
+        const send = composer.querySelector('.av-ai-send')
+        return getComputedStyle(composer).borderRadius === '16px' && getComputedStyle(input).borderTopWidth === '0px' &&
+          send.getBoundingClientRect().width === send.getBoundingClientRect().height && !!composer.querySelector('.av-ai-actions select')
+      })()`), 'Architecture input and compact controls are not using the unified composer surface')
       check(await evaluate("document.querySelector('.av-ai-optimize path')?.getAttribute('d') !== 'M12 5v14M5 12h14' && !!document.querySelector('.av-ai-model-menu') && getComputedStyle(document.querySelector('.av-ai-input')).resize === 'none'"), 'Optimization icon or unified model menu was not updated')
       await evaluate(`(() => {
         const input = document.querySelector('.av-ai-input')
@@ -716,6 +739,21 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await wait(() => evaluate("getComputedStyle(document.querySelector('.av-ai-current-model')).display !== 'none' && getComputedStyle(document.querySelector('.av-ai-action-label')).display !== 'none'"), 'Wide AI sidebar did not reveal additional controls')
       await evaluate("document.querySelector('.architecture-sidebar').style.width = '280px'")
       await wait(() => evaluate("getComputedStyle(document.querySelector('.av-ai-current-model')).display === 'none'"), 'AI sidebar did not restore its compact layout')
+      await chooseView('knowledge')
+      await wait(() => evaluate("!!document.querySelector('.kb-new:not(:disabled)')"), 'Knowledge workspace did not load')
+      await evaluate("document.querySelector('.kb-new').click()")
+      await fill('#kb-name', '烟测知识库')
+      await evaluate("Array.from(document.querySelectorAll('.kb-project-choice')).find(label => label.textContent.includes('Project folder')).querySelector('input').click()")
+      await evaluate("document.querySelector('.kb-create button[type=submit]').click()")
+      await wait(() => evaluate("!!document.querySelector('.kb-search textarea')"), 'Knowledge composer is not available')
+      check(await evaluate(`(() => {
+        const composer = document.querySelector('.kb-search')
+        return getComputedStyle(composer).borderRadius === '16px' &&
+          getComputedStyle(composer.querySelector('textarea')).borderTopWidth === '0px' &&
+          !!composer.querySelector('.kb-composer-submit')
+      })()`), 'Knowledge input does not share the unified composer surface')
+      await screenshot('studio-knowledge-composer.png', true)
+      await chooseView('architecture')
       checks.push('application-level AI sidebar, rocket action, automatic input growth and responsive controls')
       await evaluate("document.querySelector('.av-ai-model-menu > summary').click()")
       await choose('[aria-label="架构 Agent"]', 'codex')
@@ -1036,10 +1074,10 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       const projectsLayout = await evaluate(`(() => {
         const list = document.querySelector('.sb-proj-list')
         list.scrollTop = list.scrollHeight
-        return { label: document.querySelector('.sb-proj-toggle').textContent.trim(), count: list.childElementCount,
+        return { shownTotal: Number(document.querySelector('.sb-proj-total').textContent), count: list.childElementCount,
           height: list.clientHeight, scroll: list.scrollTop, pending: list.lastElementChild?.textContent.includes('registration-pending') }
       })()`)
-      check(projectsLayout.label === `项目（${localCount + 10}）` && projectsLayout.count === localCount + 10 && projectsLayout.height <= 358 && projectsLayout.scroll > 0 && projectsLayout.pending,
+      check(projectsLayout.shownTotal === localCount + 10 && projectsLayout.count === localCount + 10 && projectsLayout.height <= 358 && projectsLayout.scroll > 0 && projectsLayout.pending,
         'The project list did not count offline projects once and scroll after ten rows: ' + JSON.stringify(projectsLayout))
       await evaluate("document.querySelector('.sb-proj-list').scrollTop = 0")
       checks.push('per-project workspace memory across switches and restart, named diagrams, and scrolling offline projects')

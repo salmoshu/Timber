@@ -7,6 +7,7 @@ import Chevron from './Chevron'
 import ContextMenu, { type MenuItem } from './ContextMenu'
 import GitPanel from './GitPanel'
 import { HistoryList } from './HistoryView'
+import { IconFolder, IconPagePreview, IconPlus, IconRemote } from './icons'
 import { markdownExportItems } from './markdownExportItems'
 import { filterDocsForProject, filterKeyForProject } from '../utils/settings'
 import { clearRecentFiles, recentFiles, removeRecentFile } from '../utils/local-store'
@@ -863,26 +864,27 @@ export default function Sidebar({ section = 'projects', projectExtra }: { sectio
     >
       <div className="sb-resizer" onMouseDown={startResize} title="拖拽调整宽度" />
       {section === 'projects' && <div className="sb-projects">
-        <button className="proj-import proj-create" onClick={openAddProject}>
-          ＋ 新建项目
+        <button className="proj-import proj-create" type="button" onClick={openAddProject}>
+          <IconPlus size={16} />
+          <span>新建项目</span>
         </button>
         <div className="sb-head-row">
-        <button className="sb-proj-toggle" onClick={() => setProjCollapsed(!projCollapsed)}>
-          <Chevron open={!projCollapsed} />
-          项目（{projectCount}）
+          <button className="sb-proj-toggle" type="button" aria-expanded={!projCollapsed} onClick={() => setProjCollapsed(!projCollapsed)}>
+            <Chevron open={!projCollapsed} />
+            <span>项目</span>
+            <span className="sb-proj-total">{projectCount}</span>
+          </button>
           {hiddenCount > 0 && (
-            <span
+            <button
+              type="button"
               className="sb-hidden-count"
               title="显示/隐藏被屏蔽的项目"
-              onClick={(e) => {
-                e.stopPropagation()
-                setShowHidden(!showHidden)
-              }}
+              aria-pressed={showHidden}
+              onClick={() => setShowHidden(!showHidden)}
             >
               屏蔽 {hiddenCount}
-            </span>
+            </button>
           )}
-        </button>
         </div>
         {!projCollapsed && (
           <div className="sb-proj-list">
@@ -892,11 +894,15 @@ export default function Sidebar({ section = 'projects', projectExtra }: { sectio
                 <button
                   key={p.id}
                   className={`proj-item ${p.id === activeProjectId ? 'active' : ''} ${hidden ? 'blocked' : ''}`}
+                  aria-current={p.id === activeProjectId ? 'true' : undefined}
                   onClick={() => void selectProject(p.id)}
                   onContextMenu={(e) => projectMenu(e, p)}
                   title={`${displayName(p)}\n${p.path}\n（右键：更名/屏蔽/复制路径/移除）`}
                 >
-                  <span className="proj-name">{p.remoteId ? '🌐 ' : '💻 '}{displayName(p)}</span>
+                  <span className="proj-row-label">
+                    {p.remoteId ? <IconRemote size={15} /> : p.kind === 'file' ? <IconPagePreview size={15} /> : <IconFolder size={15} />}
+                    <span className="proj-name">{displayName(p)}</span>
+                  </span>
                   <span className="proj-count">{p.docCount} 篇</span>
                 </button>
               )
@@ -911,7 +917,7 @@ export default function Sidebar({ section = 'projects', projectExtra }: { sectio
                     onContextMenu={(e) => remoteMenu(e, r)}
                     title={`${r.name}\n${r.host}:${r.port}\n未连接${r.lastError ? `\n上次失败：${r.lastError}` : ''}\n（右键：重连/从列表移除）`}
                   >
-                    <span className="proj-name">🌐 {r.name}</span>
+                    <span className="proj-row-label"><IconRemote size={15} /><span className="proj-name">{r.name}</span></span>
                     <button
                       className={`proj-reconnect ${connecting.has(r.id) ? 'spin' : ''}`}
                       title="重新连接"
@@ -937,7 +943,7 @@ export default function Sidebar({ section = 'projects', projectExtra }: { sectio
                     onContextMenu={(e) => offlineProjectMenu(e, r, proj)}
                     title={`${displayName(proj)}\n${sp.path}\n${r.connected ? '未接入' : '未连接'}${!r.connected && r.lastError ? `（上次失败：${r.lastError}）` : ''}\n（点击接入；右键：接入/移除）`}
                   >
-                    <span className="proj-name">🌐 {displayName(proj)}</span>
+                    <span className="proj-row-label"><IconRemote size={15} /><span className="proj-name">{displayName(proj)}</span></span>
                     <button
                       className={`proj-reconnect ${connecting.has(proj.id) ? 'spin' : ''}`}
                       title={r.connected ? '接入该项目' : '重新连接'}
@@ -953,7 +959,7 @@ export default function Sidebar({ section = 'projects', projectExtra }: { sectio
                 )]
               }), ...pending.map((path) => (
                 <div key={`${r.id}:path:${path}`} className="proj-item proj-remote-off" title={`${path}\n${r.name} · 尚未接入`}>
-                  <span className="proj-name">🌐 {path.replace(/\\/g, '/').split('/').filter(Boolean).at(-1) ?? path}</span>
+                  <span className="proj-row-label"><IconRemote size={15} /><span className="proj-name">{path.replace(/\\/g, '/').split('/').filter(Boolean).at(-1) ?? path}</span></span>
                   <button className={`proj-reconnect ${connecting.has(r.id) ? 'spin' : ''}`} title="重新连接"
                     disabled={connecting.has(r.id)} onClick={() => void onReconnect(r.id, undefined, path)}>⟳</button>
                 </div>
