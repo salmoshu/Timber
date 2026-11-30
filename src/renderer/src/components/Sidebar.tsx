@@ -8,7 +8,7 @@ import Chevron from './Chevron'
 import ContextMenu, { type MenuItem } from './ContextMenu'
 import GitPanel from './GitPanel'
 import { HistoryList } from './HistoryView'
-import { IconFolder, IconPagePreview, IconPlus, IconRemote } from './icons'
+import { IconFolder, IconPagePreview, IconPin, IconPlus, IconRemote } from './icons'
 import { markdownExportItems } from './markdownExportItems'
 import { filterDocsForProject, filterKeyForProject } from '../utils/settings'
 import { useResourceTree } from '../utils/useResourceTree'
@@ -24,6 +24,7 @@ import {
   unhideProject
 } from '../utils/local-store'
 import './SidebarResourceTree.css'
+import { sortProjectActivity } from '../utils/projectActivity'
 
 /** 目录展开状态按项目保留，路径同名时也不会串到另一个项目。 */
 const expandedDirectories = new Map<string, ReadonlySet<string>>()
@@ -67,7 +68,7 @@ type TreeTab = 'docs' | 'recent' | 'git'
 const remotePathKey = (path: string): string => path.replace(/\\/g, '/').replace(/\/+$/, '')
 
 const EXT_ICONS: Record<string, string> = {
-  '.md': 'MD', '.markdown': 'MD', '.mdown': 'MD', '.mkd': 'MD', '.mdx': 'MD',
+  '.md': 'MD', '.markdown': 'MD', '.mdown': 'MD', '.mkd': 'MD', '.mdx': 'MD', '.docx': 'W',
   '.html': '<>', '.htm': '<>', '.xml': '<>', '.vue': 'V', '.svelte': 'S', '.astro': 'A',
   '.js': 'JS', '.jsx': 'JS', '.mjs': 'JS', '.cjs': 'JS', '.ts': 'TS', '.tsx': 'TS',
   '.py': 'Py', '.pyi': 'Py', '.go': 'Go', '.rs': 'Rs', '.java': 'J', '.kt': 'Kt', '.kts': 'Kt',
@@ -455,6 +456,8 @@ function RecentFilesPanel({ projectId, onMenu }: { projectId: string; onMenu(e: 
 }
 
 function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' | 'files' | 'history'; projectExtra?: ReactNode }) {
+  const projectActivity = useStore((s) => s.projectActivity)
+  const toggleProjectPin = useStore((s) => s.toggleProjectPin)
   const {
     projects,
     activeProjectId,
@@ -721,6 +724,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
     const hidden = hiddenIds.includes(p.id)
     const items: MenuItem[] = [
       { key: 'open', label: '打开项目', onClick: () => void selectProject(p.id) },
+      { key: 'pin-project', label: projectActivity[p.id]?.pinnedAt ? '取消置顶' : '置顶项目', onClick: () => toggleProjectPin(p.id) },
       { key: 'rename', label: '重命名…', onClick: () => onRename(p) },
       {
         key: 'abs',
@@ -810,6 +814,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
       y: e.clientY,
       items: [
         { key: 'reconnect', label: r.connected ? '接入该项目' : '重新连接', onClick: () => void onReconnect(r.id, p.id.slice(r.id.length + 1)) },
+        { key: 'pin-project', label: projectActivity[p.id]?.pinnedAt ? '取消置顶' : '置顶项目', onClick: () => toggleProjectPin(p.id) },
         {
           key: 'remove',
           label: '从列表移除…',
@@ -995,7 +1000,6 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
     setMenu({ x: e.clientX, y: e.clientY, items })
   }
 
-  const visibleProjects = projects.filter((p) => showHidden || !hiddenIds.includes(p.id))
   const rootPage = resourceTree.directories['']
   const nameMatches = resourceTree.names.items.filter((item) => !isPathBlocked(projectBlocks, item.path))
   const treeCtx: TreeCtx = {
@@ -1046,6 +1050,14 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
     })
     return { remote, offline, pending, count: known.size }
   }), [projects, remotes])
+  const offlineRows = new Map<string, { project: Project; remote: RemoteConfig; remoteProjectId: string }>(
+    remoteRows.flatMap(({ remote, offline }) => offline.map((snapshot) => {
+      const id = `${remote.id}:${snapshot.id}`
+      return [id, { project: { ...snapshot, id, remoteId: remote.id, addedAt: '' }, remote, remoteProjectId: snapshot.id }] as const
+    }))
+  )
+  const visibleProjects = sortProjectActivity([...projects, ...[...offlineRows.values()].map(({ project }) => project)]
+    .filter((project) => showHidden || !hiddenIds.includes(project.id)), projectActivity)
   const projectCount = projects.filter((p) => !p.remoteId).length + remoteRows.reduce((sum, row) => sum + row.count, 0)
   const hiddenCount = [...projects.map((p) => p.id), ...remoteRows.flatMap(({ remote, offline }) => offline.map((p) => `${remote.id}:${p.id}`))]
     .filter((id) => hiddenIds.includes(id)).length
@@ -1087,6 +1099,24 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
           <div className="sb-proj-list">
             {visibleProjects.map((p) => {
               const hidden = hiddenIds.includes(p.id)
+              const pinned = Boolean(projectActivity[p.id]?.pinnedAt)
+              const offline = offlineRows.get(p.id)
+              const pin = pinned ? <span className="proj-pin" aria-label="已置顶" title="已置顶"><IconPin size={13} /></span> : null
+              if (offline) {
+                const { remote, remoteProjectId } = offline
+                return (
+                  <div key={p.id} className={`proj-item proj-remote-off${hidden ? ' blocked' : ''}`}
+                    onClick={() => void onReconnect(remote.id, remoteProjectId)}
+                    onContextMenu={(e) => offlineProjectMenu(e, remote, p)}
+                    title={`${displayName(p)}\n${p.path}\n${remote.connected ? '未接入' : '未连接'}（右键管理）`}>
+                    <span className="proj-row-label"><IconRemote size={15} /><span className="proj-name">{displayName(p)}</span></span>
+                    {pin}
+                    <button className={`proj-reconnect ${connecting.has(p.id) ? 'spin' : ''}`}
+                      title={remote.connected ? '接入该项目' : '重新连接'} disabled={connecting.has(p.id)}
+                      onClick={(e) => { e.stopPropagation(); void onReconnect(remote.id, remoteProjectId) }}>⟳</button>
+                  </div>
+                )
+              }
               return (
                 <button
                   key={p.id}
@@ -1094,17 +1124,17 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
                   aria-current={p.id === activeProjectId ? 'true' : undefined}
                   onClick={() => void selectProject(p.id)}
                   onContextMenu={(e) => projectMenu(e, p)}
-                  title={`${displayName(p)}\n${p.path}\n（右键：更名/屏蔽/复制路径/移除）`}
+                  title={`${displayName(p)}\n${p.path}\n（右键：置顶/更名/屏蔽/复制路径/移除）`}
                 >
                   <span className="proj-row-label">
                     {p.remoteId ? <IconRemote size={15} /> : p.kind === 'file' ? <IconPagePreview size={15} /> : <IconFolder size={15} />}
                     <span className="proj-name">{displayName(p)}</span>
                   </span>
-                  <span className="proj-count">{p.docCount} 篇</span>
+                  <span className="proj-meta">{pin}<span className="proj-count">{p.docCount} 篇</span></span>
                 </button>
               )
             })}
-            {remoteRows.flatMap(({ remote: r, offline, pending, count }) => {
+            {remoteRows.flatMap(({ remote: r, pending, count }) => {
               // 无项目快照：保留连接名占位（否则该连接无从重连/移除）
               if (!count && !r.connected) {
                 return [
@@ -1126,41 +1156,13 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
                   </div>
                 ]
               }
-              // 断开后按原项目名占位（而非连接名）；点击/⟳ 只接入该项目（分项目管理），
-              // 右键可移除单个项目；连接在线时接入是本地操作（秒回）
-              return [...offline.flatMap((sp) => {
-                const proj: Project = { ...sp, id: `${r.id}:${sp.id}`, remoteId: r.id, addedAt: '' }
-                const hidden = hiddenIds.includes(proj.id)
-                if (hidden && !showHidden) return []
-                return [(
-                  <div
-                    key={proj.id}
-                    className={`proj-item proj-remote-off${hidden ? ' blocked' : ''}`}
-                    onClick={() => void onReconnect(r.id, sp.id)}
-                    onContextMenu={(e) => offlineProjectMenu(e, r, proj)}
-                    title={`${displayName(proj)}\n${sp.path}\n${r.connected ? '未接入' : '未连接'}${!r.connected && r.lastError ? `（上次失败：${r.lastError}）` : ''}\n（点击接入；右键：接入/移除）`}
-                  >
-                    <span className="proj-row-label"><IconRemote size={15} /><span className="proj-name">{displayName(proj)}</span></span>
-                    <button
-                      className={`proj-reconnect ${connecting.has(proj.id) ? 'spin' : ''}`}
-                      title={r.connected ? '接入该项目' : '重新连接'}
-                      disabled={connecting.has(proj.id)}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void onReconnect(r.id, sp.id)
-                      }}
-                    >
-                      ⟳
-                    </button>
-                  </div>
-                )]
-              }), ...pending.map((path) => (
+              return pending.map((path) => (
                 <div key={`${r.id}:path:${path}`} className="proj-item proj-remote-off" title={`${path}\n${r.name} · 尚未接入`}>
                   <span className="proj-row-label"><IconRemote size={15} /><span className="proj-name">{path.replace(/\\/g, '/').split('/').filter(Boolean).at(-1) ?? path}</span></span>
                   <button className={`proj-reconnect ${connecting.has(r.id) ? 'spin' : ''}`} title="重新连接"
                     disabled={connecting.has(r.id)} onClick={() => void onReconnect(r.id, undefined, path)}>⟳</button>
                 </div>
-              ))]
+              ))
             })}
           </div>
         )}

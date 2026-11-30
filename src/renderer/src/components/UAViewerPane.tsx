@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { UAViewerDomainSource, UAViewerMode, UAViewerOpenOptions, UAViewerSession, UAViewerView } from '@shared/types'
-import { apiFor, useStore } from '../store'
+import type { UAViewerDomainSource, UAViewerOpenOptions, UAViewerSession, UAViewerView } from '@shared/types'
+import { apiFor, PROJECT_FILES_CHANGED, useStore } from '../store'
 import { remoteBase } from '../utils/remote'
 import { architectureAppearance } from '../utils/architectureAppearance'
 import { hasDialog } from '../utils/dialogs'
-import { fixedCommit, readGraphNode, type GraphNode, type KnowledgeLookup } from '../utils/exploreKnowledge'
+import { readGraphNode, type GraphNode, type KnowledgeLookup } from '../utils/exploreKnowledge'
 import type { ThemeId } from '../utils/settings'
 import { dismissUAWelcome, uaViewerURL } from '../utils/uaViewerPreferences'
-import { IconFocusLayout, IconSearch } from './icons'
+import { IconFocusLayout, IconRefresh, IconSearch } from './icons'
 import GraphPresentationBar from './GraphPresentationBar'
 import './UAViewerPane.css'
 
@@ -41,9 +41,9 @@ function closeSession(session: UAViewerSession) {
 }
 
 export default function UAViewerPane({
-  projectId, refName, mode, theme, refreshSeq = 0, domainRevision = 0, active, toolbarHost, statusHost, onPresentationChange, onDomainChat, onKnowledgeLookup
+  projectId, theme, refreshSeq = 0, domainRevision = 0, active, toolbarHost, statusHost, onPresentationChange, onDomainChat, onKnowledgeLookup
 }: {
-  projectId: string; refName: string; mode: UAViewerMode; theme: ThemeId; refreshSeq?: number
+  projectId: string; theme: ThemeId; refreshSeq?: number
   toolbarHost: HTMLDivElement | null; statusHost: HTMLDivElement | null
   active: boolean; onPresentationChange(presenting: boolean): void
   domainRevision?: number; onDomainChat?(): void
@@ -51,7 +51,6 @@ export default function UAViewerPane({
 }) {
   const unavailable = uaViewerUnavailableReason(projectId)
   const remote = useStore((state) => state.remotes.find((entry) => entry.connected && projectId.startsWith(entry.id + ':')))
-  const workspace = mode === 'workspace'
   const frame = useRef<HTMLIFrameElement>(null)
   const presentationButton = useRef<HTMLButtonElement>(null)
   const focusPresentationButton = useRef(false)
@@ -64,7 +63,7 @@ export default function UAViewerPane({
   const [freshness, setFreshness] = useState<{ sessionId: string; outdated: boolean }>()
   const operation = useRef<AbortController | null>(null)
   const session = useRef<UAViewerSession | null>(null)
-  const selected = useRef<UAViewerOpenOptions>(workspace && domainRevision ? generatedDomainView : {})
+  const selected = useRef<UAViewerOpenOptions>(domainRevision ? generatedDomainView : {})
   const seenDomainRevision = useRef(domainRevision)
   const seenRefresh = useRef(refreshSeq)
 
@@ -140,7 +139,7 @@ export default function UAViewerPane({
     const bridge = window.timber
     if (!bridge) throw new Error('图谱查看器尚未就绪')
     signal.throwIfAborted()
-    const current = await bridge.openUAViewer(projectId, refName, mode, options,
+    const current = await bridge.openUAViewer(projectId, 'HEAD', 'workspace', options,
       remote ? { id: remote.id, base: remoteBase(remote), token: remote.token } : undefined)
     if (signal.aborted || (requireGenerated && current.domainOrigin !== 'timber')) {
       closeSession(current)
@@ -154,7 +153,7 @@ export default function UAViewerPane({
     // the current iframe or lose the user's position in the graph.
     setState({ kind: 'ready', session: { ...current, url: uaViewerURL(current.url) } })
     if (previous && previous.sessionId !== current.sessionId) closeSession(previous)
-  }, [mode, projectId, refName, remote])
+  }, [projectId, remote])
 
   const load = useCallback((refreshStructure = false) => {
     if (unavailable) return
@@ -169,14 +168,14 @@ export default function UAViewerPane({
         signal.throwIfAborted()
         duringGeneration = false
       }
-      if (workspace && refreshStructure) {
+      if (refreshStructure) {
         await generate(true)
       } else {
         try {
           await openGraph(signal, selected.current)
           return
         } catch (error) {
-          if (!workspace || signal.aborted || !missingGraph(formatError(error))) throw error
+          if (signal.aborted || !missingGraph(formatError(error))) throw error
           // Retry just once. A generation or follow-up read failure is shown
           // with an explicit retry instead of starting another analysis loop.
           await generate(false)
@@ -185,12 +184,12 @@ export default function UAViewerPane({
       await openGraph(signal, refreshStructure && session.current?.origin === 'understand-anything'
         ? { ...selected.current, structureSource: 'timber' } : selected.current)
     }, (error) => {
-      const fallback = duringGeneration ? '无法生成工作区图谱。' : workspace ? '无法读取工作区图谱。' : '无法读取所选提交的图谱。'
+      const fallback = duringGeneration ? '无法生成工作区图谱。' : '无法读取工作区图谱。'
       const message = formatError(error) || fallback
       if (preserve) setError(message)
       else setState({ kind: 'error', message, duringGeneration })
     })
-  }, [openGraph, projectId, run, unavailable, workspace])
+  }, [openGraph, projectId, run, unavailable])
 
   useEffect(() => {
     void load()
@@ -204,7 +203,7 @@ export default function UAViewerPane({
 
   useEffect(() => {
     if (operation.current) return
-    if (workspace && seenDomainRevision.current !== domainRevision) {
+    if (seenDomainRevision.current !== domainRevision) {
       seenDomainRevision.current = domainRevision
       seenRefresh.current = refreshSeq
       void run('view', (signal) => openGraph(signal, { ...selected.current, ...generatedDomainView }, true), (failure) => {
@@ -217,7 +216,7 @@ export default function UAViewerPane({
     if (seenRefresh.current === refreshSeq) return
     seenRefresh.current = refreshSeq
     void load()
-  }, [domainRevision, load, openGraph, pending, refreshSeq, run, state.kind, workspace])
+  }, [domainRevision, load, openGraph, pending, refreshSeq, run, state.kind])
 
   const ready = state.kind === 'ready' ? state.session : undefined
   const view = ready?.view ?? 'structural'
@@ -227,7 +226,7 @@ export default function UAViewerPane({
   const readyId = ready?.sessionId
 
   useEffect(() => {
-    if (!active || !workspace || !readyId || !workspaceAnalysis) return
+    if (!active || !readyId || !workspaceAnalysis) return
     const controller = new AbortController()
     const query = new URLSearchParams(workspaceAnalysis.fingerprint
       ? { fingerprint: workspaceAnalysis.fingerprint }
@@ -235,6 +234,7 @@ export default function UAViewerPane({
     const path = `/api/projects/${encodeURIComponent(projectId)}/ua/workspace/freshness?${query}`
     let inFlight = false
     let checkAgain = false
+    let saveTimer = 0
     const check = () => {
       if (controller.signal.aborted) return
       if (inFlight) { checkAgain = true; return }
@@ -246,28 +246,37 @@ export default function UAViewerPane({
         if (checkAgain) { checkAgain = false; check() }
       })
     }
+    const onSaved = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId: string; paths: string[] }>).detail
+      if (detail?.projectId !== projectId || !detail.paths.some((file) => !/\.(md|markdown|mdown|mkd|docx|pdf|xls|xlsx|png|jpe?g|svg|gif|webp)$/i.test(file))) return
+      window.clearTimeout(saveTimer)
+      saveTimer = window.setTimeout(check, 350)
+    }
     check()
     window.addEventListener('focus', check)
+    window.addEventListener(PROJECT_FILES_CHANGED, onSaved)
     return () => {
       window.removeEventListener('focus', check)
+      window.removeEventListener(PROJECT_FILES_CHANGED, onSaved)
+      window.clearTimeout(saveTimer)
       controller.abort()
     }
-  }, [active, projectId, readyId, workspace, workspaceAnalysis])
+  }, [active, projectId, readyId, workspaceAnalysis])
 
   function chooseView(next: UAViewerView, source = selected.current.domainSource) {
     void run('view', (signal) => openGraph(signal, { ...selected.current, view: next, domainSource: source }),
       (failure) => setError(formatError(failure) || '无法切换图谱视图。'))
   }
 
-  const configureButton = workspace && (
+  const configureButton = (
     <button type="button" data-ua-domain-action="configure" className={`ua-viewer-action${ready?.domainOrigin ? '' : ' ua-viewer-primary'}`}
       title="在右侧 AI 旁聊中生成或更新业务图" disabled={!onDomainChat} onClick={onDomainChat}>
       {hasGeneratedDomain ? '更新业务图' : '生成业务图'}
     </button>
   )
-  const feedback = (pending || error) && (
+  const feedback = (pending === 'view' || error) && (
     <div className="ua-domain-feedback">
-      {pending && <span role="status">{pending === 'structure' ? '正在重新分析结构图…' : '正在打开图谱…'}</span>}
+      {pending === 'view' && <span role="status">正在打开图谱…</span>}
       {error && <span role="alert" className="ua-domain-error">{error}</span>}
     </div>
   )
@@ -277,7 +286,7 @@ export default function UAViewerPane({
   }
 
   if (state.kind === 'loading') {
-    return <div className="ua-viewer-state" role="status">{workspace ? '正在读取工作区 UA 图谱…' : '正在读取已提交的 UA 图谱…'}</div>
+    return <div className="ua-viewer-state" role="status">正在读取工作区 UA 图谱…</div>
   }
 
   if (state.kind === 'generating') {
@@ -290,28 +299,24 @@ export default function UAViewerPane({
   }
 
   if (state.kind === 'error') {
-    const missing = !workspace && missingGraph(state.message)
     return (
-      <div className="ua-viewer-state" role={missing ? 'status' : 'alert'}>
-        <strong>{missing ? '所选提交没有 UA 图谱' : state.duringGeneration ? '无法生成工作区图谱' : '无法打开 UA 图谱'}</strong>
-        {missing ? (
-          <span>请选择已有 UA 图谱的提交，或切换到「工作区预览」查看图谱。</span>
-        ) : <span>{state.message}</span>}
-        {workspace && <div className="ua-viewer-actions">
+      <div className="ua-viewer-state" role="alert">
+        <strong>{state.duringGeneration ? '无法生成工作区图谱' : '无法打开 UA 图谱'}</strong>
+        <span>{state.message}</span>
+        <div className="ua-viewer-actions">
           <button type="button" className="ua-viewer-action" disabled={!!pending} onClick={() => void load()}>重试</button>
           {configureButton}
-        </div>}
+        </div>
         {feedback}
       </div>
     )
   }
 
-  const { url, artifactCommit, analysisCommit, graphPath, sourceAvailable, origin, changeSummary } = state.session
+  const { url, graphPath, changeSummary } = state.session
   const outdated = freshness?.sessionId === state.session.sessionId && freshness.outdated
+  const reanalyzing = pending === 'structure'
+  const showChange = outdated && !reanalyzing
   const selectedNode = selection?.sessionId === state.session.sessionId ? selection.node : null
-  const lookupCommit = !workspace && sourceAvailable ? fixedCommit(analysisCommit) : undefined
-  const lookupSource = workspace ? '当前工作区 UA 图谱'
-    : lookupCommit ? `UA 图谱 · 分析提交 ${lookupCommit.slice(0, 8)}` : 'UA 图谱 · 分析版本未确认'
   const presentationControl = (
     <button type="button" ref={presentationButton} className="ua-viewer-action ua-viewer-presentation"
       aria-label="全屏查看 UA 图谱" title="全屏查看 UA 图谱" onClick={() => setPresentationRequested(true)}>
@@ -329,7 +334,7 @@ export default function UAViewerPane({
             title={ready?.domainOrigin ? undefined : '当前版本没有业务图'}
             onClick={() => chooseView('domain')}>业务图</button>
         </div>
-        {workspace && domainSources.length > 1 && (
+        {domainSources.length > 1 && (
           <label className="ua-domain-source">
             来源
             <select aria-label="业务图来源" value={ready?.domainOrigin ?? ''} disabled={!!pending}
@@ -340,7 +345,7 @@ export default function UAViewerPane({
         )}
         {selectedNode && <button type="button" className="ua-viewer-action graph-knowledge-action" disabled={!!pending}
           title={`用「${selectedNode.label}」作为知识库检索线索`}
-          onClick={() => onKnowledgeLookup({ projectId, node: selectedNode, sourceLabel: lookupSource, commit: lookupCommit })}>
+          onClick={() => onKnowledgeLookup({ projectId, node: selectedNode, sourceLabel: '当前工作区 UA 图谱' })}>
           <IconSearch size={14} />查知识库
         </button>}
         {configureButton}
@@ -351,26 +356,16 @@ export default function UAViewerPane({
     <section className="ua-viewer-pane" aria-label="Understand-Anything 图谱" data-presenting={presenting || undefined}>
       {!presenting && toolbarHost && createPortal(toolbar, toolbarHost)}
       {!presenting && statusHost && createPortal(
-        <div className="ua-graph-status" title={[graphPath, changeSummary?.files ? `${changeSummary.files} 个文件有变更，${changeSummary.matchedNodes} 个图谱节点受影响` : ''].filter(Boolean).join(' · ') || undefined}>
-          {workspace ? <>
-            {outdated && <strong className="ua-stale-label" title="源码在图谱生成后有变更，重新分析可同步结构图" role="status">源码已变更</strong>}
-            {!outdated && <span className="ua-graph-versions">{origin === 'timber' ? (remote ? 'Timber 远端分析' : 'Timber 本地分析') : '导入的图谱'}</span>}
-            <button type="button" className={`ua-viewer-action ua-viewer-reanalyze${outdated ? ' ua-viewer-primary' : ''}`}
-              disabled={!!pending} onClick={() => void load(true)}>
-              {pending === 'structure' ? '正在分析…' : '重新分析结构图'}
-            </button>
-          </> : <span className="ua-graph-versions">
-            图谱提交 <code title={artifactCommit}>{artifactCommit.slice(0, 8)}</code> · 分析版本 {analysisCommit
-              ? <code title={analysisCommit}>{analysisCommit.slice(0, 8)}</code> : '未知'}
-          </span>}
+        <div className="ua-graph-status" data-state={showChange ? 'stale' : reanalyzing ? 'running' : 'idle'}
+          title={[graphPath, changeSummary?.files ? `${changeSummary.files} 个文件有变更，${changeSummary.matchedNodes} 个图谱节点受影响` : ''].filter(Boolean).join(' · ') || undefined}>
+          {showChange && <strong className="ua-stale-label" role="status">代码已更改</strong>}
+          <button type="button" className="ua-viewer-action ua-viewer-reanalyze" disabled={!!pending} onClick={() => void load(true)}>
+            <IconRefresh size={13} />
+            <span aria-live="polite">{reanalyzing ? '正在分析结构图…' : '重新分析结构图'}</span>
+          </button>
         </div>, statusHost
       )}
       {presenting && <GraphPresentationBar title={view === 'domain' ? 'UA 业务图' : 'UA 结构图'} onExit={exitPresentation} />}
-      {!feedback && !workspace && !sourceAvailable && (
-        <div className="ua-viewer-hint">
-          <span role="status">项目所在机器无法读取分析版本，暂不能预览源码。</span>
-        </div>
-      )}
       {feedback}
       <iframe className="ua-viewer-frame" ref={frame} src={url} onLoad={syncFrame} title="Understand-Anything 图谱查看器"
         sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer" />

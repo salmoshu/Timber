@@ -1,5 +1,6 @@
 import type { Muya } from '../../../muya';
 import type { ITableRowState, ITableState } from '../../../state/types';
+import { normalizeTableColor, type TableCellPaint } from '../../../state/tableCellPaint';
 import type { Nullable } from '../../../types';
 import type Content from '../../base/content';
 import type TableCellContent from '../../content/tableCell';
@@ -251,6 +252,22 @@ class Table extends Parent {
                 this.transactions.editOperation(path, diffToTextOp(diffs));
             }
         });
+    }
+
+    paintBand(scope: 'row' | 'column', offset: number, property: keyof TableCellPaint, color?: string): void {
+        if (!this.muya.canMutate)
+            return;
+        const value = normalizeTableColor(color);
+        const count = scope === 'row' ? this.columnCount : this.rowCount;
+        for (let index = 0; index < count; index++) {
+            const cell = scope === 'row' ? this.cellAt(offset, index) : this.cellAt(index, offset);
+            if (!cell)
+                continue;
+            const paint = { ...cell.meta.paint };
+            if (value) paint[property] = value;
+            else delete paint[property];
+            cell.setPaint(paint);
+        }
     }
 
     // Zero-based row/column lookup; return null outside the table.

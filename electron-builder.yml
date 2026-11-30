@@ -18,6 +18,8 @@ extraResources:
     to: licenses/Inter-OFL.txt
   - from: vendor/marktext-muya/LICENSE
     to: licenses/MarkText-LICENSE
+  - from: node_modules/docx-preview/LICENSE
+    to: licenses/docx-preview-LICENSE
   - from: sidecar/knowledge-skills
     to: licenses/knowledge-skills
     filter:

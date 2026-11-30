@@ -13,7 +13,6 @@
 .av-ua-toolbar .av-field select { max-width: 155px; text-overflow: ellipsis; }
 .av-ua-toolbar > .av-actions { min-width: 0; }
 .ua-toolbar-host, .ua-status-host { display: contents; }
-.ua-source-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .ua-domain-bar {
   min-width: 0;
   justify-content: flex-end;
@@ -21,16 +20,24 @@
   font-size: 12px;
 }
 .ua-graph-status {
+  --ua-change-ink: color-mix(in srgb, var(--Colors-Orange) 38%, var(--ink));
+  --ua-change-line: color-mix(in srgb, var(--Colors-Orange) 30%, var(--line));
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  min-height: 30px;
+  gap: 4px;
   min-width: 0;
   font-size: 12px;
 }
-.ua-graph-versions { color: var(--ink2); }
-.ua-graph-versions code { font-family: var(--font-mono); }
-.ua-stale-label { color: var(--danger); font-weight: 700; }
+.ua-graph-status[data-state="stale"] {
+  padding: 2px 3px;
+  border: 1px solid var(--ua-change-line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--Colors-Orange) 9%, var(--paper));
+}
+.ua-stale-label { display: inline-flex; align-items: center; gap: 5px; padding: 0 4px; color: var(--ua-change-ink); font-weight: 650; white-space: nowrap; }
+.ua-stale-label::before { content: ''; height: 6px; width: 6px; border-radius: 50%; background: var(--Colors-Orange); }
 
 .ua-viewer-action {
   padding: 4px 9px;
@@ -83,7 +90,18 @@
   border-bottom: 1px solid var(--line);
 }
 .ua-viewer-hint { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; }
-.ua-viewer-reanalyze.ua-viewer-action { padding: 3px 8px; }
+.ua-viewer-reanalyze.ua-viewer-action { display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; }
+.ua-graph-status[data-state="stale"] .ua-viewer-reanalyze {
+  color: var(--ua-change-ink); border-color: var(--ua-change-line);
+  background: color-mix(in srgb, var(--Colors-Orange) 21%, var(--paper));
+  font-weight: 640;
+}
+.ua-graph-status[data-state="stale"] .ua-viewer-reanalyze:not(:disabled):hover {
+  background: color-mix(in srgb, var(--Colors-Orange) 30%, var(--paper));
+}
+.ua-graph-status[data-state="running"] svg { animation: ua-analysis-spin .9s linear infinite; }
+@keyframes ua-analysis-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ua-graph-status[data-state="running"] svg { animation: none; } }
 
 .ua-viewer-presentation { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 4px 6px; }
 .ua-viewer-pane[data-presenting='true'] :is(.ua-viewer-hint, .ua-domain-feedback) {

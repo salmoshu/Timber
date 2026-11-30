@@ -8,7 +8,7 @@
 // 次枝抽出 → 枝端叶片逐片冒出（带回弹）→ 最高处蓝点最后点亮，随后以 2.6s 周期
 // 极轻微脉动（呼应 Kimi「icons pulse as you interact」）。prefers-reduced-motion 或
 // animated=false 直接呈现静态终帧。关键帧定义在 styles.css「Logo 动画（0.5.3）」段。
-import type { CSSProperties } from 'react'
+import { useId, type CSSProperties } from 'react'
 
 const BLUE = '#1783FF'
 
@@ -55,6 +55,7 @@ const LEAVES: Leaf[] = [
 ]
 
 export default function Logo({ size = 20, animated = true }: { size?: number; animated?: boolean }) {
+  const shell = useId()
   return (
     <svg
       width={size}
@@ -64,7 +65,7 @@ export default function Logo({ size = 20, animated = true }: { size?: number; an
       aria-label="Timber"
     >
       <defs>
-        <linearGradient id="timber-shell" x1="0" y1="0" x2="0.6" y2="1">
+        <linearGradient id={shell} x1="0" y1="0" x2="0.6" y2="1">
           <stop offset="0" stopColor="#1A1A1A" />
           <stop offset="1" stopColor="#0D0D0D" />
         </linearGradient>
@@ -74,7 +75,7 @@ export default function Logo({ size = 20, animated = true }: { size?: number; an
       <path
         className={animated ? 'timber-shell' : undefined}
         d="M256 8 C396 8 504 116 504 256 C504 396 396 504 256 504 C116 504 8 396 8 256 C8 116 116 8 256 8 Z"
-        fill="url(#timber-shell)"
+        fill={`url(#${shell})`}
         stroke="#FFFFFF"
         strokeOpacity="0.12"
         strokeWidth="2"

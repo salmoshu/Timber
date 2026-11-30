@@ -121,7 +121,7 @@ func (s *server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		ext := strings.ToLower(filepath.Ext(name))
-		if !d.Type().IsRegular() || !matchesFileType(name, exts) || ext == ".xlsx" || ext == ".xls" {
+		if !d.Type().IsRegular() || !matchesFileType(name, exts) || ext == ".xlsx" || ext == ".xls" || ext == ".docx" {
 			return nil
 		}
 		info, err := d.Info()

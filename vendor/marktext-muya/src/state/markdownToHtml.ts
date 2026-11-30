@@ -14,6 +14,7 @@ import { getHighlightHtml } from '../utils/marked';
 import { sanitizeExportHtml } from '../utils/sanitizeExportHtml';
 import { generateGithubSlug } from '../utils/slug';
 import { transformFootnotes } from './transformFootnotes';
+import { applyTableCellPaintToHtml } from './tableCellPaint';
 
 // Inline core styles so exported documents render offline.
 
@@ -223,7 +224,7 @@ export class MarkdownToHtml {
         if (footnote)
             html = transformFootnotes(html);
 
-        html = sanitizeExportHtml(html);
+        html = sanitizeExportHtml(applyTableCellPaintToHtml(html));
 
         const exportContainer = (this._exportContainer
             = document.createElement('div'));

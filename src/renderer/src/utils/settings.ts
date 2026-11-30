@@ -28,12 +28,12 @@ export interface AiSettings {
   apiKey: string
   model: string
   architecturePrompt: string
-  architectureOptimizeTimeoutMinutes: number
+  architectureTimeoutMinutes: number
 }
 
-export const DEFAULT_ARCHITECTURE_OPTIMIZE_TIMEOUT_MINUTES = 30
+export const DEFAULT_ARCHITECTURE_TIMEOUT_MINUTES = 30
 // Match the largest whole-minute value representable by Go's time.Duration (int64 nanoseconds).
-export const MAX_ARCHITECTURE_OPTIMIZE_TIMEOUT_MINUTES = Math.floor(2 ** 63 / 60_000_000_000)
+export const MAX_ARCHITECTURE_TIMEOUT_MINUTES = Math.floor(2 ** 63 / 60_000_000_000)
 
 const LEGACY_ARCHITECTURE_PROMPT = `完全基于当前项目的源码、配置和 Git 事实重新生成架构图，不要参考现有 AI 画布的命名、分组、布局或推测。
 
@@ -50,7 +50,7 @@ const PREVIOUS_ARCHITECTURE_PROMPT = `完全基于当前项目的源码、配置
 - 每个组件、边界和连接均须有源码、配置或静态分析证据。无法确认的关系不画，不用虚构的服务或协议补全。
 - 这是全量再生成，输出一份完整、可渲染的 archify architecture spec。不输出解释文字。`
 
-export const DEFAULT_ARCHITECTURE_PROMPT = `基于当前项目的源码和可验证的运行关系，重新生成一张「运行时核心架构图」。读者应能一眼看懂数据从哪里进、在哪里做解算决策、定位结果从哪里出。不要按目录、类名或依赖清单逐项画图。
+const PREVIOUS_RUNTIME_PROMPT = `基于当前项目的源码和可验证的运行关系，重新生成一张「运行时核心架构图」。读者应能一眼看懂数据从哪里进、在哪里做解算决策、定位结果从哪里出。不要按目录、类名或依赖清单逐项画图。
 
 StarRTK 和定位解算相关的术语仅用于源码证实适用的项目。其他项目按实际业务理解下文的解算决策和定位结果，使用自身的核心决策和输出。
 
@@ -63,6 +63,16 @@ StarRTK 和定位解算相关的术语仅用于源码证实适用的项目。其
 4. 让主线最醒目。主链横向贯穿画布，少数关键连线使用 variant: "emphasis"，支路排在相关节点旁边，普通依赖线不加粗。保持有效内容接近 16:9，优先并排放置独立分支，避免重新堆成竖长图。
 
 5. 输出前逐个检查节点。删掉它以后，读者是否会误解数据输入、解算过程、分支选择或结果输出？如果不会，就合并或省略。区分实际调用、数据传递和静态引用，不把 include 或链接关系画成运行流程。只输出完整、可渲染的 Archify architecture spec JSON。`
+
+export const DEFAULT_ARCHITECTURE_PROMPT = `为当前项目生成一张系统架构总览，用于新入手该项目的工程师或者开发人员回顾项目的组成。先确定本图要解释的一个主要场景，让读者能顺着图看懂入口、核心处理、执行和输出。
+
+1. 先定层级，再选节点。总览优先按服务、进程、子系统、设备或公开接口划分。一个子系统先画成一个节点，内部类、调度器和适配层写进副标题。配置、日志、监控和调试入口默认不单独占节点，除非它们就是本图主题。
+2. 控制主画布的信息量。默认不超过 14 个节点、18 条连线，带文字的连线不超过 8 条。小项目不用凑数。超出时先合并同职责节点、去掉重复连线，或把内部细节拆到子图。保留理解主线所必需的反馈、仲裁和安全关系。
+3. 先排主线，再摆支路。把主链放在同一横排的相邻列，支路贴近实际处理它的节点。同组节点占据连续的一片区域，组框不重叠。不要用一个「外部」大框同时包住左边的输入和右边的执行器。给回传和跨组连线留通道。
+4. 把文字留给关键区别。每个节点用短名称和一条职责说明。只高亮少数主链连线。协议、命令和反馈仅在有区分价值时标注，不在双向线上重复写同一个协议。标签拥挤时先挪节点、缩短文字或去掉重复标签。
+5. 以当前源码、运行配置和已确认的接口为准。参考图只借鉴分组、粒度和阅读顺序。输出前检查主线是否一眼可跟、分组是否交错、可选路径是否误画成必经路径。
+
+只输出一份完整、可渲染的 Timber Archify 网格架构 JSON。每个节点占唯一的 row/col。`
 
 export interface AppSettings {
   theme: ThemeId | 'system'
@@ -109,11 +119,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   tabSize: 2,
   hideQuickInsertHint: false,
   autoSaveDelayMs: 2000,
-  docFormats: ['md', 'html', 'txt'],
+  docFormats: ['md', 'html', 'txt', 'word'],
   resourceFilterDocsByProject: {},
   ai: {
     baseUrl: '', apiKey: '', model: '', architecturePrompt: DEFAULT_ARCHITECTURE_PROMPT,
-    architectureOptimizeTimeoutMinutes: DEFAULT_ARCHITECTURE_OPTIMIZE_TIMEOUT_MINUTES
+    architectureTimeoutMinutes: DEFAULT_ARCHITECTURE_TIMEOUT_MINUTES
   },
   aiAgent: DEFAULT_AGENT_PREFERENCES
 }
@@ -152,19 +162,19 @@ export function filterDocsForProject(
 
 /** 迁移旧默认提示词和时限，保留用户自己编辑的提示词。 */
 function normalizeAi(raw: unknown): AiSettings {
-  const a = (raw && typeof raw === 'object' ? raw : {}) as Partial<AiSettings>
+  const a = (raw && typeof raw === 'object' ? raw : {}) as Partial<AiSettings> & { architectureOptimizeTimeoutMinutes?: unknown }
   const str = (v: unknown): string => (typeof v === 'string' ? v : '')
   const prompt = str(a.architecturePrompt).trim()
   const comparablePrompt = prompt.replace(/\r\n/g, '\n')
-  const retiredDefault = comparablePrompt === LEGACY_ARCHITECTURE_PROMPT || comparablePrompt === PREVIOUS_ARCHITECTURE_PROMPT
-  const timeout = a.architectureOptimizeTimeoutMinutes
+  const retiredDefault = [LEGACY_ARCHITECTURE_PROMPT, PREVIOUS_ARCHITECTURE_PROMPT, PREVIOUS_RUNTIME_PROMPT].includes(comparablePrompt)
+  const timeout = a.architectureTimeoutMinutes ?? a.architectureOptimizeTimeoutMinutes
   return {
     baseUrl: str(a.baseUrl).trim(),
     apiKey: str(a.apiKey).trim(),
     model: str(a.model).trim(),
     architecturePrompt: !prompt || retiredDefault ? DEFAULT_ARCHITECTURE_PROMPT : prompt,
-    architectureOptimizeTimeoutMinutes: typeof timeout === 'number' && Number.isInteger(timeout) && timeout >= 1 &&
-      timeout <= MAX_ARCHITECTURE_OPTIMIZE_TIMEOUT_MINUTES ? timeout : DEFAULT_ARCHITECTURE_OPTIMIZE_TIMEOUT_MINUTES
+    architectureTimeoutMinutes: typeof timeout === 'number' && Number.isInteger(timeout) && timeout >= 1 &&
+      timeout <= MAX_ARCHITECTURE_TIMEOUT_MINUTES ? timeout : DEFAULT_ARCHITECTURE_TIMEOUT_MINUTES
   }
 }
 

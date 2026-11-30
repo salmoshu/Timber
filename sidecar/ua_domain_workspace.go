@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"time"
 	"unicode/utf8"
 )
 
@@ -21,11 +20,12 @@ const (
 )
 
 type uaDomainGenerateInput struct {
-	Agent   string                   `json:"agent"`
-	AI      aiConfig                 `json:"ai"`
-	Options aiCliOptions             `json:"options"`
-	Focus   string                   `json:"focus"`
-	History []aiConversationExchange `json:"history,omitempty"`
+	Agent          string                   `json:"agent"`
+	AI             aiConfig                 `json:"ai"`
+	Options        aiCliOptions             `json:"options"`
+	Focus          string                   `json:"focus"`
+	History        []aiConversationExchange `json:"history,omitempty"`
+	TimeoutMinutes int64                    `json:"timeoutMinutes,omitempty"`
 }
 
 type uaDomainModelError struct{ cause error }
@@ -141,7 +141,7 @@ func (s *server) handleUAWorkspaceDomainGenerate(w http.ResponseWriter, r *http.
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), architectureAITimeout(input.TimeoutMinutes))
 	defer cancel()
 	cachePath := s.uaDomainCachePath(p)
 	if _, busy := uaDomainInFlight.LoadOrStore(cachePath, struct{}{}); busy {

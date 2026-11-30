@@ -8,7 +8,8 @@ import { mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync, renameSync
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ArchSpec } from '../shared/types'
-import { createSafeArchitectureSpec, isLegacySingleColumnRepair } from './architecture-layout'
+import { architectureCompositionIssues } from './architecture-composition'
+import { createSafeArchitectureSpec, hasAuthoredArchitectureRoutes, isLegacyLandscapeRepair, isLegacySingleColumnRepair, withAutomaticArchitectureRoutes } from './architecture-layout'
 
 export interface ArchResult {
   ok: boolean
@@ -21,7 +22,8 @@ export interface ArchResult {
 // vendor/archify 根目录：dev 取仓库内，打包后取 extraResources 拷贝位置
 const vendorBase = join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'vendor', 'archify')
 // Invalidate cached snapshots and comparisons when their embedded viewer changes.
-const renderTemplateVersion = 'graph-presentation-v1'
+const renderTemplateVersion = 'graph-composition-v2'
+const isLayoutFailure = (error: unknown): boolean => /Architecture layout validation failed/i.test(String(error))
 
 /** 缓存目录：<userData>/arch */
 function cacheDir(): string {
@@ -61,18 +63,22 @@ async function renderArchHtmlIn(specJson: string, cacheKey: string, dir: string)
     // 目录 + origin 匹配），对本地项目过于苛刻；渲染前剥离证据字段（不影响图形内容）
     const spec = JSON.parse(specJson) as ArchSpec
     if (spec.meta) {
-      delete spec.meta.repository
       // 渲染器 schema 要求 meta.output；契约 spec 未含，补默认值（实际输出以 argv[3] 为准）
       spec.meta.output ??= 'architecture.html'
     }
-    for (const c of spec.components ?? []) delete c.sources
     const variants = new Set(['default', 'emphasis', 'security', 'dashed'])
     for (const connection of spec.connections ?? []) {
       if (connection.variant !== undefined && !variants.has(connection.variant)) delete connection.variant
     }
 
-    const render = async (candidate: ArchSpec, salt: string, profile: 'showcase' | 'standard'): Promise<string> => {
-      const json = JSON.stringify(candidate)
+    const render = async (candidate: ArchSpec, salt: string, profile: 'showcase' | 'standard', timeout = 60_000): Promise<string> => {
+      // Omit repository validation inputs only from the HTML renderer, not
+      // from the repaired spec that the caller may save for later lookup.
+      const json = JSON.stringify({
+        ...candidate,
+        meta: candidate.meta && { ...candidate.meta, repository: undefined },
+        components: candidate.components?.map((node) => ({ ...node, sources: undefined })),
+      })
       const hash = keyHash(cacheKey + salt, json)
       const outPath = join(dir, `${hash}.html`)
       if (!existsSync(outPath)) {
@@ -88,8 +94,8 @@ async function renderArchHtmlIn(specJson: string, cacheKey: string, dir: string)
           child.stderr?.on('data', (data) => { stderr += data.toString() })
           const timer = setTimeout(() => {
             child.kill()
-            reject(new Error('archify 渲染超时（60s）'))
-          }, 60_000)
+            reject(new Error(`archify 渲染超时（${timeout / 1000}s）`))
+          }, timeout)
           child.on('error', (error) => {
             clearTimeout(timer)
             reject(error)
@@ -104,18 +110,37 @@ async function renderArchHtmlIn(specJson: string, cacheKey: string, dir: string)
       return readFileSync(outPath, 'utf-8')
     }
 
-    // Older saves contain a validated one-column repair, so waiting for a
-    // validation error would never give them a chance to reflow.
-    if (!isLegacySingleColumnRepair(spec)) {
+    // The vendor validates orthogonal lines, but an old repair can pass while
+    // enclosing an unrelated region or forcing the main flow to double back.
+    const { overlap, fold } = architectureCompositionIssues(spec)
+    const recompose = overlap || isLegacySingleColumnRepair(spec) || (fold && isLegacyLandscapeRepair(spec))
+    const nodeCount = spec.components?.length ?? 0
+    const edgeCount = spec.connections?.length ?? 0
+    const canReroute = nodeCount <= 48 && edgeCount > 0 && edgeCount <= 3 * nodeCount
+    const tryAuto = async (candidate: ArchSpec, salt: string): Promise<ArchResult | undefined> => {
+      if (!canReroute) return
+      const automatic = withAutomaticArchitectureRoutes(candidate)
+      try {
+        return { ok: true, html: await render(automatic, salt, 'showcase', 6000), spec: automatic }
+      } catch (error) {
+        if (!isLayoutFailure(error) && !String(error).includes('archify 渲染超时')) throw error
+      }
+    }
+
+    if (!recompose) {
       try {
         return { ok: true, html: await render(spec, '', 'showcase') }
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        if (!/Architecture layout validation failed/i.test(message)) throw error
+        if (!isLayoutFailure(error)) throw error
+      }
+      if (hasAuthoredArchitectureRoutes(spec)) {
+        const routed = await tryAuto(spec, '\nreroute-authored')
+        if (routed) return routed
       }
     }
     const fallback = createSafeArchitectureSpec(spec)
-    return { ok: true, html: await render(fallback, '\nlandscape-layout', 'standard'), spec: fallback }
+    return await tryAuto(fallback, '\nrecompose-automatic') ??
+      { ok: true, html: await render(fallback, '\nrecompose-explicit', 'standard'), spec: fallback }
   } catch (err) {
     return { ok: false, error: String(err instanceof Error ? err.message : err) }
   }

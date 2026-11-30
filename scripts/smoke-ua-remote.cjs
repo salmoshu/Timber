@@ -112,17 +112,13 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       return { name: graph.project.name, content: allowed.content, forbidden: forbidden.status, bridge: typeof window.timber }
     })()`)
     const workspace = await frame()
-    const workspaceUrl = workspace.url
     const live = await read(workspace)
     assert.equal(live.content, worktree)
     assert.equal(live.forbidden, 404)
     assert.equal(live.bridge, 'undefined')
-    assert.match(await run(`document.querySelector('.ua-graph-versions')?.textContent`), /远端分析/)
-    await run(`(() => { const select = document.querySelector('select[aria-label="图谱来源"]'); select.value = 'git';
-      select.dispatchEvent(new Event('change', { bubbles:true })); })()`)
-    const pinned = await read(await frame(workspaceUrl))
-    assert.deepEqual(pinned, { name: 'Pinned Remote UA', content: planned, forbidden: 404, bridge: 'undefined' })
-    console.log('PASS: remote UA auto-generation, committed graph, current and pinned source, and isolated boundaries')
+    assert.equal(await run(`document.querySelector('.ua-graph-status')?.innerText.trim()`), '重新分析结构图')
+    assert.equal(await run('!!document.querySelector(\'select[aria-label="图谱来源"], select[aria-label="Git 版本"]\')'), false)
+    console.log('PASS: remote UA auto-generation, workspace source, no Git picker, and isolated boundaries')
   }
 
   Promise.all([app.whenReady(), portReady]).then(([, port]) => verify(port))

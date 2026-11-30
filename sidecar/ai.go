@@ -23,9 +23,8 @@ import (
 )
 
 const (
-	aiArchTimeout                = 10 * time.Minute
-	aiArchSourceTimeout          = 45 * time.Second
-	aiArchDefaultOptimizeTimeout = 30 * time.Minute
+	aiArchTimeout       = 30 * time.Minute
+	aiArchSourceTimeout = 45 * time.Second
 )
 
 // aiConfig 渲染端设置页下发的 OpenAI 兼容接口配置
@@ -65,19 +64,28 @@ type aiArchRequest struct {
 	Stream                 bool                     `json:"stream,omitempty"`
 	Markdown               bool                     `json:"markdown,omitempty"`
 	History                []aiConversationExchange `json:"history,omitempty"`
+	TimeoutMinutes         int64                    `json:"timeoutMinutes,omitempty"`
 	OptimizeTimeoutMinutes int64                    `json:"optimizeTimeoutMinutes,omitempty"`
 }
 
-func (r aiArchRequest) generationTimeout() (time.Duration, string) {
-	if r.Action != "optimize" {
-		return aiArchTimeout, fmt.Sprintf("AI 生成超时（%d 分钟）", aiArchTimeout/time.Minute)
-	}
-	timeout := aiArchDefaultOptimizeTimeout
+func architectureAITimeout(minutes int64) time.Duration {
 	const maxMinutes = int64((1<<63 - 1) / time.Minute)
-	if r.OptimizeTimeoutMinutes >= 1 && r.OptimizeTimeoutMinutes <= maxMinutes {
-		timeout = time.Duration(r.OptimizeTimeoutMinutes) * time.Minute
+	if minutes >= 1 && minutes <= maxMinutes {
+		return time.Duration(minutes) * time.Minute
 	}
-	return timeout, fmt.Sprintf("AI 深化超过 %d 分钟，源码图可继续查看", timeout/time.Minute)
+	return aiArchTimeout
+}
+
+func (r aiArchRequest) generationTimeout() (time.Duration, string) {
+	minutes := r.TimeoutMinutes
+	if minutes == 0 {
+		minutes = r.OptimizeTimeoutMinutes
+	}
+	timeout := architectureAITimeout(minutes)
+	if r.Action == "optimize" {
+		return timeout, fmt.Sprintf("AI 生成超过 %d 分钟，源码图可继续查看", timeout/time.Minute)
+	}
+	return timeout, fmt.Sprintf("架构 AI 请求超时（%d 分钟）", timeout/time.Minute)
 }
 
 // aiArchResponse 统一 200 返回（错误在 error 字段分层：no-cli/exec/timeout/parse/api），前端按类提示
@@ -288,8 +296,7 @@ func aiCliEnv(cli *aiCli) []string {
 }
 
 // aiArchSpecRules 给模型的 spec 契约硬性要求（CLI 与 API 模式共用）。
-// schema 摘要与 vendor/archify 的 architecture schema 对齐（additionalProperties=false）；
-// 布局固定 grid 模式（组件给 row/col，免坐标计算，渲染校验最稳）。
+// schema 摘要与 vendor/archify 的 architecture schema 对齐（additionalProperties=false）。
 const aiArchSpecRules = `硬性要求：
 1. 只输出 JSON 本体：不要用 markdown 代码围栏，不要输出任何解释或前后缀文字；第一个字符必须是 {，最后一个字符必须是 }。
 2. 结构示例（照此形态填写真实数据；所有对象不允许额外字段）：
@@ -297,20 +304,19 @@ const aiArchSpecRules = `硬性要求：
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": { "title": "示例系统架构", "output": "architecture.html" },
-  "layout": { "mode": "grid", "cols": 3, "cellW": 240, "cellH": 88, "gapX": 76, "gapY": 76 },
   "components": [
-    { "id": "web", "type": "frontend", "label": "Web 前端", "sublabel": "React", "row": 0, "col": 0 },
-    { "id": "api", "type": "backend", "label": "API 服务", "row": 0, "col": 1 },
-    { "id": "db", "type": "database", "label": "数据库", "row": 1, "col": 1 }
+    { "id": "web", "type": "frontend", "label": "Web 前端", "sublabel": "React", "pos": [48, 160], "size": [156, 64] },
+    { "id": "api", "type": "backend", "label": "API 服务", "pos": [332, 152], "size": [192, 80] },
+    { "id": "db", "type": "database", "label": "数据库", "pos": [652, 160], "size": [156, 64] }
   ],
   "boundaries": [ { "kind": "region", "label": "服务端", "wraps": ["api", "db"] } ],
-  "connections": [ { "from": "web", "to": "api", "label": "HTTP" }, { "from": "api", "to": "db" } ]
+  "connections": [ { "from": "web", "to": "api", "label": "HTTP", "variant": "emphasis" }, { "from": "api", "to": "db", "variant": "emphasis" } ]
 }
-3. 字段约束：schema_version 是数字 1；cols 是 1~12 的整数；row/col 是非负整数且 col < cols；id 必须匹配 ^[a-zA-Z][a-zA-Z0-9_-]*$；type 只能是 frontend|backend|database|cloud|security|messagebus|external 之一；boundaries 的 kind 只能是 "region"；connections 的 variant 可省略，取值限 default|emphasis|security|dashed。
-4. 每个组件必须占唯一的 (row, col) 格子；组件数量随项目规模调整，同一图要覆盖有证据的重要子系统、支撑模块和跨边界依赖，不能简化成单一路径的流程图；connections 的 from/to 与 boundaries 的 wraps 必须引用已声明的组件 id。
-5. boundaries/connections 可整个省略；存在时字段不得增减属性。
-6. 所有枚举值（type/kind/variant/mode）必须原样使用上述英文取值；中文说明文字只能出现在 label/sublabel/connections 的 label 中。
-7. label 写清模块名称；sublabel 用简短词语补充职责或技术。只有确有证据且必要的协议或关系才写简短的连接 label，避免重复文字。信息较多时加大 layout 的 cellW/cellH/gapX/gapY，用额外行和明确分组让依赖可读，不以删掉关键模块换取紧凑。`
+3. 字段约束：schema_version 是数字 1；id 必须匹配 ^[a-zA-Z][a-zA-Z0-9_-]*$；type 只能是 frontend|backend|database|cloud|security|messagebus|external；boundaries 的 kind 只能是 "region"；connections 的 variant 可省略，取值限 default|emphasis|security|dashed。connections 的 from/to 与 boundaries 的 wraps 必须引用已声明的组件 id，boundaries/connections 都可省略。
+4. 默认自由布局并省略 layout，每个组件用 pos: [x,y] 放置，用 size: [width,height] 给文字和层级留出空间，坐标非负，宽高为正。用户明确要求等格排列时才用 layout.mode="grid"，cols 是 1~12 的整数，row/col 是非负整数且 col < cols，同一格只放一个组件。
+5. 先确定读者首先要看的主线，优先用一条从左到右、少折返的路径表现，只对这些关键边使用 emphasis。把支撑、状态回报和旁路放到主线两侧；仅在语义确实对应时使用 dashed 或 security。用真实的进程、设备或部署边界分区，外部参与者放在区外。无成员关系的分区不套叠、不交叉，给标题和跨区走线留空。不要为了填满矩形而摆齐所有卡片。
+6. 组件数量和粒度随范围调整，保留有证据的主要系统、支撑模块和跨区依赖。总览可把同职责的内部步骤合并在所属组件，不把总览画成源码目录，也不简化成只有一条路径的流程图。label 写模块名，sublabel 用短语补充职责或技术，只有必要的协议或关系才加短连接标签。
+7. 默认不填连线坐标，让渲染器避让卡片和标签。只有需要指定进出方向时才加 fromSide/toSide（left|right|top|bottom）；确有可用走线空间时才用 via: [[x,y],...] 设置正交折点，或用 labelAt: [x,y] 固定标签位置。不要设置 quality_profile。`
 
 const aiArchOptimizeRules = "\n这是一次全量再生成：仅依据源码、配置、Git 事实（若有）与静态分析结果，按用户指定的范围完整呈现主要子系统、关键支撑关系和跨边界依赖。静态分析结果仅作为证据，不要求逐项入图。不要参考或沿用现有 AI 画布的命名、分组、布局或推测，也不要画成简化流程图。没有源码或配置证据的关系必须省略。"
 

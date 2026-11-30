@@ -1,5 +1,5 @@
 import AnnotationPanel, { DocumentOutline } from './AnnotationPanel'
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
 import MarkdownView, { selectionAnchor } from './MarkdownView'
 import EditorPane from './EditorPane'
@@ -16,6 +16,7 @@ import { useWritingExperience } from '../utils/useWritingExperience'
 import { getMarkdownEditor } from '../utils/markdownEditorRuntime'
 
 const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'ico']
+const WordView = lazy(() => import('./WordView'))
 
 /** 模块级滚动记忆（tabId → scrollTop）：切视图（文档/代码/架构/历史）会卸载 Reader，
  *  store 的 tab.scrollTop 只在切标签/项目时保存，覆盖不到卸载场景；这里持续记录、重挂载恢复 */
@@ -171,6 +172,7 @@ export default function Reader() {
 
   const isImage = activeDoc && IMAGE_EXTS.includes(activeDoc.ext)
   const isExcel = activeDoc && ['xlsx', 'xls'].includes(activeDoc.ext)
+  const isWord = activeDoc?.ext === 'docx'
   const isMd = activeDoc && ['md', 'markdown', 'mdown', 'mkd'].includes(activeDoc.ext)
   const isHtml = activeDoc && ['html', 'htm'].includes(activeDoc.ext)
   const writingClass = useWritingExperience(!!isMd, paged)
@@ -377,7 +379,7 @@ export default function Reader() {
               onToggleEdit={() => setPagedEdit(true)}
             />
           )
-        ) : mode === 'source' && !isImage && !isExcel ? (
+        ) : mode === 'source' && !isImage && !isExcel && !isWord ? (
           <EditorPane />
         ) : isMd ? (
           <MarkdownView
@@ -389,6 +391,10 @@ export default function Reader() {
           />
         ) : isExcel ? (
           <ExcelView url={rawUrl} title={activeDoc.path} />
+        ) : isWord ? (
+          <Suspense fallback={<div className="reader-empty"><div className="re-hint" role="status">正在加载 Word 预览…</div></div>}>
+            <WordView url={rawUrl} title={activeDoc.path} />
+          </Suspense>
         ) : isImage ? (
           <div className="img-view-wrap">
             <img className="img-view" src={rawUrl} alt={activeDoc.path} />

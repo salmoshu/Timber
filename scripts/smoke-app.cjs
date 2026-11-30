@@ -308,7 +308,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
 
       await evaluate("document.querySelector('.proj-import').click()")
       await wait(() => evaluate("!!document.querySelector('.remote-dialog .rd-choice')"), 'Add-project choices did not open')
-      await evaluate("document.querySelector('.remote-dialog .rd-choice').click()")
+      await evaluate("[...document.querySelectorAll('.remote-dialog .rd-choice')].find(button => button.querySelector('.rd-choice-name')?.textContent === '本地文件夹').click()")
       await wait(() => evaluate("!!document.querySelector('.local-path-picker .path-selection')"), 'Local project directory picker did not open')
       check(await evaluate("document.querySelector('.path-list-head')?.textContent.includes('子文件夹') && !!document.querySelector('.path-folder-icon svg') && !!document.querySelector('.path-selection-meta')"), 'Directory picker is missing its structured list, icons or selection metadata')
       await screenshot('project-directory-picker.png')
@@ -345,8 +345,8 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
         }
       })()`)
       await evaluate("document.querySelector('[data-section=\"ai\"]').click()")
-      await wait(() => evaluate("!!document.querySelector('[aria-label=\"一键优化提示词\"]')"), 'Architecture optimization prompt is missing from AI settings')
-      const timeoutField = '#architecture-optimize-timeout'
+      await wait(() => evaluate("!!document.querySelector('[aria-label=\"一键生成提示词\"]')"), 'Architecture generation prompt is missing from AI settings')
+      const timeoutField = '#architecture-timeout'
       check(await evaluate(`document.querySelector('${timeoutField}')?.valueAsNumber === 30`), 'Architecture deepening did not default to 30 minutes')
       const setTimeoutMinutes = async (value) => {
         await evaluate(`document.querySelector('${timeoutField}').focus()`)
@@ -354,21 +354,21 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
         await evaluate(`document.querySelector('${timeoutField}').blur()`)
       }
       await setTimeoutMinutes('47')
-      check(await evaluate("JSON.parse(localStorage.getItem('timber-settings')).ai.architectureOptimizeTimeoutMinutes === 47"), 'Custom timeout did not persist')
+      check(await evaluate("JSON.parse(localStorage.getItem('timber-settings')).ai.architectureTimeoutMinutes === 47"), 'Custom timeout did not persist')
       await setTimeoutMinutes('0')
       check(await evaluate(`document.querySelector('${timeoutField}').valueAsNumber === 47`), 'Invalid timeout replaced the saved value')
-      checks.push('30-minute architecture deepening default, editable minutes and invalid-value handling')
-      const defaultPrompt = await evaluate("document.querySelector('[aria-label=\"一键优化提示词\"]').value")
-      check(defaultPrompt.includes('运行时核心架构图') && defaultPrompt.includes('不画 CMake') &&
-        defaultPrompt.includes('variant: "emphasis"') && defaultPrompt.includes('接近 16:9'), 'Default optimization prompt lacks runtime focus or landscape emphasis')
+      checks.push('shared 30-minute architecture deadline, editable minutes and invalid-value handling')
+      const defaultPrompt = await evaluate("document.querySelector('[aria-label=\"一键生成提示词\"]').value")
+      check(defaultPrompt.includes('系统架构总览') && defaultPrompt.includes('14 个节点、18 条连线') &&
+        defaultPrompt.includes('每个节点占唯一的 row/col'), 'Default prompt did not use the requested grid overview')
       await evaluate(`(() => {
-        const input = document.querySelector('[aria-label="一键优化提示词"]')
+        const input = document.querySelector('[aria-label="一键生成提示词"]')
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '自定义架构提示词')
         input.dispatchEvent(new Event('input', {bubbles:true}))
       })()`)
       await evaluate("[...document.querySelectorAll('.ai-settings-heading button')].find(button => button.textContent === '恢复默认').click()")
-      check(await evaluate("document.querySelector('[aria-label=\"一键优化提示词\"]').value") === defaultPrompt, 'Optimization prompt reset did not restore the default')
-      checks.push('runtime-focused architecture prompt, editable in settings and restored by reset')
+      check(await evaluate("document.querySelector('[aria-label=\"一键生成提示词\"]').value") === defaultPrompt, 'Generation prompt reset did not restore the default')
+      checks.push('grid-based system overview prompt, editable in settings and restored by reset')
       await evaluate(`(() => {
         const originalFetch = window.fetch.bind(window)
         window.__agentLoginCalls = 0
@@ -1249,7 +1249,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
         await wait(() => evaluate("document.querySelector('.app-dialog h2')?.textContent === '新建架构图'"), 'New architecture dialog did not open')
         await fill('.app-dialog input', name)
         await evaluate("document.querySelector('.app-dialog button[type=submit]').click()")
-        await wait(() => evaluate(`document.querySelector('.sb-arch-row[aria-pressed=true] span')?.textContent === ${JSON.stringify(name)} && !!document.querySelector('.av-empty-draft') && !document.querySelector('.architecture-workspace:not([hidden]) .av-frame')`), 'A new named diagram was not blank: ' + name)
+        await wait(() => evaluate(`document.querySelector('.sb-arch-row[aria-pressed=true] span')?.textContent === ${JSON.stringify(name)} && !!document.querySelector('.av-empty-draft .timber-logo') && !document.querySelector('.sb-arch-row[aria-pressed=true] small') && !document.querySelector('.architecture-workspace:not([hidden]) .av-frame')`), 'A new named diagram did not show the animated blank state: ' + name)
       }
       const diagramMenu = async (name, action) => {
         await evaluate(`[...document.querySelectorAll('.sb-arch-row')].find(button => button.querySelector('span')?.textContent === ${JSON.stringify(name)}).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 200 }))`)
@@ -1316,8 +1316,8 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       })()`)
       await wait(() => evaluate("!!document.querySelector('.architecture-ai-host:not([hidden]) .av-ai-optimize:not(:disabled)')"), 'Named optimization did not become available')
       await evaluate("document.querySelector('.architecture-ai-host:not([hidden]) .av-ai-optimize').click()")
-      await wait(() => evaluate(`window.__namedRequest?.action === 'optimize' && window.__namedRequest.prompt === ${JSON.stringify(defaultPrompt)}`), 'One-click optimization did not send the runtime-focused default prompt')
-      check(await evaluate("window.__namedRequest.optimizeTimeoutMinutes === 47"), 'Optimization did not use the configured timeout after reload')
+      await wait(() => evaluate(`window.__namedRequest?.action === 'optimize' && window.__namedRequest.prompt === ${JSON.stringify(defaultPrompt)}`), 'One-click generation did not send the system overview prompt')
+      check(await evaluate("window.__namedRequest.timeoutMinutes === 47"), 'Generation did not use the configured timeout after reload')
       const openDiagram = (name) => evaluate(`[...document.querySelectorAll('.sb-arch-row')].find(button => button.querySelector('span')?.textContent === ${JSON.stringify(name)}).click()`)
       await openDiagram('部署拓扑')
       await wait(() => evaluate("document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.title === '部署拓扑'"), 'Could not switch diagrams while optimization ran')
@@ -1325,7 +1325,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await wait(() => evaluate(`(async () => {
         const library = await window.timber.readArchLibrary(${JSON.stringify(ordinaryDir)})
         const diagram = library.diagrams.find(item => item.name === '模块依赖')
-        return diagram.spec?.meta.title === 'AI 更新的规格' && diagram.spec.meta.quality_profile === 'standard' &&
+        return diagram.spec?.meta.title === 'AI 更新的规格' && ['showcase', 'standard'].includes(diagram.spec.meta.quality_profile) &&
           diagram.spec.layout === undefined && diagram.spec.components.every(component => component.size && component.pos) &&
           diagram.spec.connections.every(connection => connection.variant !== 'return')
       })()`), 'The optimization result was not saved with schema-safe connections to the diagram that started it')
@@ -1427,8 +1427,8 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await evaluate("document.querySelector('.tb-set[title=\"设置\"]').click()")
       await wait(() => evaluate("!!document.querySelector('[data-section=\"ai\"]')"), 'Settings did not open after restart')
       await evaluate("document.querySelector('[data-section=\"ai\"]').click()")
-      await wait(() => evaluate("!!document.querySelector('[aria-label=\"一键优化提示词\"]')"), 'Optimization prompt setting did not reopen')
-      check(await evaluate("document.querySelector('[aria-label=\"一键优化提示词\"]').value") === defaultPrompt, 'The previously installed default prompt was not migrated')
+      await wait(() => evaluate("!!document.querySelector('[aria-label=\"一键生成提示词\"]')"), 'Generation prompt setting did not reopen')
+      check(await evaluate("document.querySelector('[aria-label=\"一键生成提示词\"]').value") === defaultPrompt, 'The previously installed default prompt was not migrated')
       await evaluate("document.querySelector('.st-close').click()")
       await wait(() => evaluate("!!document.querySelector('.sb-proj-list')"), 'Project sidebar did not reopen after checking the migrated prompt')
       const projectsLayout = await evaluate(`(() => {

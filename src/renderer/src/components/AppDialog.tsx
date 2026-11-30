@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { finishDialog, useDialog } from '../utils/dialogs'
 import LocalPathPicker from './LocalPathPicker'
+import { IconClose, IconFolder, IconPagePreview } from './icons'
 
 export default function AppDialog() {
   const request = useDialog()
@@ -30,7 +31,11 @@ function Dialog({ request }: { request: NonNullable<ReturnType<typeof useDialog>
             elements[(index + (e.shiftKey ? -1 : 1) + elements.length) % elements.length]?.focus()
           }
         }}>
-        <h2 id="dialog-title">{request.title}</h2>
+        <header className="app-dialog-header">
+          <span className="project-dialog-symbol" aria-hidden="true">{request.pathKind === 'folder' ? <IconFolder /> : <IconPagePreview />}</span>
+          <h2 id="dialog-title">{request.title}</h2>
+          <button type="button" className="project-dialog-close" aria-label="关闭" onClick={() => finish(null)}><IconClose size={18} /></button>
+        </header>
         <p id="dialog-description">{request.message}</p>
         {request.pathKind ? <LocalPathPicker kind={request.pathKind} defaultName={request.value ?? ''} extension={request.pathExtension} onFinish={finish} /> : <form onSubmit={(e) => { e.preventDefault(); finish(request.value === undefined ? true : value) }}>
           {request.value !== undefined && <input aria-label={request.message} value={value} onChange={(e) => setValue(e.target.value)} onFocus={(e) => e.target.select()} />}

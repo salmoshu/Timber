@@ -1,4 +1,5 @@
 import type { ListItemToken, TBlockToken } from '../utils/marked/types';
+import { readTableCellPaint } from './tableCellPaint';
 import type {
     IAtxHeadingState,
     IBulletListState,
@@ -440,23 +441,19 @@ export class MarkdownToState {
         // `` `|` `` rather than the escaped `` `\|` `` inside inline code
         // (#4849). `escapeText` re-adds the `\|` escape on serialization,
         // keeping the markdown round-trip intact.
+        const cellState = (raw: string, column: number) => {
+            const { text, paint } = readTableCellPaint(raw);
+            return { name: 'table.cell' as const, meta: { align: align[column] || 'none', ...(paint ? { paint } : {}) }, text };
+        };
         tableState.children.push({
             name: 'table.row',
-            children: header.map((h, i) => ({
-                name: 'table.cell' as const,
-                meta: { align: align[i] || 'none' },
-                text: h.text,
-            })),
+            children: header.map((h, i) => cellState(h.text, i)),
         });
 
         tableState.children.push(
             ...rows.map(row => ({
                 name: 'table.row' as const,
-                children: row.map((c, i) => ({
-                    name: 'table.cell' as const,
-                    meta: { align: align[i] || 'none' },
-                    text: c.text,
-                })),
+                children: row.map((c, i) => cellState(c.text, i)),
             })),
         );
 

@@ -20,6 +20,7 @@ import { applyAppearance, filterDocsForProject, filterKeyForProject, loadSetting
 import { pruneRecentFiles, pushRecentFile, remapRecentFiles } from './utils/local-store'
 import { DOC_FORMAT_GROUPS } from '@shared/types'
 import { flushMarkdownEditor } from './utils/markdownEditorRuntime'
+import { readProjectActivity, sortProjectActivity, writeProjectActivity, type ProjectActivity } from './utils/projectActivity'
 
 /** 源码 + 文本内容搜索扩展名，也用于兼容不支持全部文件请求的旧远端。 */
 export const CODE_EXTS = [
@@ -30,10 +31,16 @@ export const CODE_EXTS = [
   '.md', '.markdown', '.mdown', '.mkd', '.mdx', '.rst', '.txt', '.json', '.jsonl', '.yaml', '.yml',
   '.toml', '.ini', '.cfg', '.conf', '.env', '.csv', '.tsv', '.log', '.sql', '.graphql', '.gql',
   '.proto', '.properties', ...BUILD_FILE_SELECTORS, '.gitignore', '.gitattributes', '.editorconfig',
-  '.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.bmp', '.ico', '.xlsx', '.xls'
+  '.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.bmp', '.ico', '.xlsx', '.xls', '.docx'
 ]
 
 export const RESOURCE_TREE_INVALIDATED = 'timber:resource-tree-invalidated'
+export const PROJECT_FILES_CHANGED = 'timber:project-files-changed'
+
+function projectFilesChanged(projectId: string, paths: string[]): void {
+  useStore.getState().markProjectActivity(projectId)
+  window.dispatchEvent(new CustomEvent(PROJECT_FILES_CHANGED, { detail: { projectId, paths } }))
+}
 
 export interface ResourceTreeInvalidation {
   projectId: string
@@ -51,7 +58,7 @@ function resourceParent(path: string): string {
 }
 
 /** 资源视图中走 Reader（可编辑/阅读渲染）的扩展名；其余源码文件走 Monaco 代码工作区 */
-const READER_EXTS = new Set(['md', 'markdown', 'mdown', 'mkd', 'txt', 'html', 'htm', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'ico', 'xlsx', 'xls'])
+const READER_EXTS = new Set(['md', 'markdown', 'mdown', 'mkd', 'txt', 'html', 'htm', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'ico', 'xlsx', 'xls', 'docx'])
 const MARKDOWN_EXTS = new Set(['md', 'markdown', 'mdown', 'mkd'])
 
 function autoSaveDocument(doc: DocContent | null): boolean {
@@ -206,7 +213,7 @@ function formatImpactSummary(receipt: ArchDeltaReceipt): string {
   return parts.join(' ')
 }
 
-const BINARY_EXT_SET = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'xlsx', 'xls'])
+const BINARY_EXT_SET = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'xlsx', 'xls', 'docx'])
 
 /** UTF-8 BOM（\uFEFF）是编码标记而非内容：所有加载入口统一剥离（v0.5.7 首载剥离，
  *  v0.6.3 补齐外部重载/手动刷新两条路径），否则 BOM 会让首行 `# 标题` 不解析，
@@ -258,6 +265,7 @@ async function syncActiveDocument(): Promise<void> {
       !cur.dirty && !cur.saving && !cur.docLoading &&
       (doc.mtime !== docSnapshot.mtime || doc.size !== docSnapshot.size)
     ) {
+      if (doc.content !== docSnapshot.content) projectFilesChanged(projectId, [doc.path])
       useStore.setState({
         activeDoc: doc, draft: doc.content, dirty: false,
         tabs: cur.tabs.map((tab) => tab.id === tabId ? { ...tab, doc, draft: doc.content, dirty: false } : tab)
@@ -410,6 +418,7 @@ interface State {
   /** 本地 + 已连接远程（合并视图，远程条目带 remoteId） */
   projects: Project[]
   localProjects: Project[]
+  projectActivity: ProjectActivity
   remotes: RemoteConfig[]
   addProjectOpen: boolean
   activeProjectId: string | null
@@ -516,7 +525,10 @@ interface State {
 
   init(): Promise<void>
   toast(kind: Toast['kind'], text: string): void
-  importProject(path: string): Promise<void>
+  importProject(path: string): Promise<boolean>
+  createBlankProject(parent: string, name: string): Promise<void>
+  markProjectActivity(projectId: string): void
+  toggleProjectPin(projectId: string): void
   openFiles(paths: string[]): Promise<void>
   removeProject(id: string): Promise<void>
   selectProject(id: string): Promise<void>
@@ -635,6 +647,7 @@ export const useStore = create<State>((set, get) => ({
   fatalError: null,
   projects: [],
   localProjects: [],
+  projectActivity: readProjectActivity(),
   remotes: loadRemotes(),
   addProjectOpen: false,
   activeProjectId: null,
@@ -724,6 +737,7 @@ export const useStore = create<State>((set, get) => ({
       const refs = await archRefs(id, apiCallFor(id), request.signal)
       if (request.signal.aborted || get().activeProjectId !== id) return
       if (refs.ok) {
+        if (s.gitRefs?.head && s.gitRefs.head !== refs.head) get().markProjectActivity(id)
         set({ gitRefs: refs })
       } else if (refs.error === 'not-a-repo') {
         historyRequest?.abort()
@@ -1040,7 +1054,7 @@ export const useStore = create<State>((set, get) => ({
     const projects = get().projects
     let lastProjectId: string | null = null
     try { lastProjectId = localStorage.getItem(ACTIVE_PROJECT_KEY) } catch { /* 忽略不可用存储 */ }
-    const first = projects.find((project) => project.id === lastProjectId) ?? projects[0]
+    const first = projects.find((project) => project.id === lastProjectId) ?? sortProjectActivity(projects, get().projectActivity)[0]
     if (first) await get().selectProject(first.id)
     set({ ready: true })
   },
@@ -1059,11 +1073,38 @@ export const useStore = create<State>((set, get) => ({
       // POST 响应即完整项目信息，本地合并，省去整表重拉
       const localProjects = [...get().localProjects.filter((x) => x.id !== p.id), p]
       set({ localProjects, projects: mergeProjects(localProjects, get().remotes, get().projects) })
+      get().markProjectActivity(p.id)
       get().toast('ok', `已导入 ${p.name}（${p.docCount} 篇文档）`)
       void get().selectProject(p.id)
+      return true
     } catch (err) {
       get().toast('err', `导入失败：${err}`)
+      return false
     }
+  },
+
+  async createBlankProject(parent, name) {
+    const project = await api<Project>('POST', '/api/projects', { path: parent, createName: name })
+    const localProjects = [...get().localProjects.filter(({ id }) => id !== project.id), project]
+    set({ localProjects, projects: mergeProjects(localProjects, get().remotes, get().projects) })
+    get().markProjectActivity(project.id)
+    void get().selectProject(project.id).then(() => {
+      if (get().activeProjectId === project.id) get().setView('resources')
+    })
+  },
+
+  markProjectActivity(projectId) {
+    const previous = get().projectActivity
+    const activity = { ...previous, [projectId]: { ...previous[projectId], changedAt: Date.now() } }
+    set({ projectActivity: activity })
+    writeProjectActivity(activity)
+  },
+
+  toggleProjectPin(projectId) {
+    const previous = get().projectActivity
+    const activity = { ...previous, [projectId]: { ...previous[projectId], pinnedAt: previous[projectId]?.pinnedAt ? undefined : Date.now() } }
+    set({ projectActivity: activity })
+    writeProjectActivity(activity)
   },
 
   async openFiles(paths) {
@@ -1112,6 +1153,7 @@ export const useStore = create<State>((set, get) => ({
         ])
       })
       get().toast('ok', `已导入 ${p.name}（${p.docCount} 篇文档）`)
+      get().markProjectActivity(composed.id)
       void get().selectProject(composed.id)
     } catch (err) {
       get().toast('err', `导入失败：${err}`)
@@ -1500,6 +1542,7 @@ export const useStore = create<State>((set, get) => ({
     try {
       const baseHash = s.tabs.find((tab) => tab.id === tabId)?.baseHash ?? baseDoc.hash
       const saved = await apiFor<{ hash?: string; size?: number }>(projectId)('PUT', `/api/projects/${projectId}/doc`, { path, content, baseHash })
+      projectFilesChanged(projectId, [path])
       const cur = get()
       const active = cur.activeProjectId === projectId && cur.activeTabId === tabId && cur.activeDoc?.path === path
       const savedDocument = { ...baseDoc, content, hash: saved.hash, size: saved.size ?? baseDoc.size }
@@ -1586,6 +1629,7 @@ export const useStore = create<State>((set, get) => ({
       return false
     }
     const changedPaths = op === 'move' ? [args.from, args.to] : [op === 'delete' ? args.from : args.to]
+    projectFilesChanged(projectId, changedPaths.filter((path): path is string => !!path))
     invalidateResourceTree(projectId, [...new Set(changedPaths.filter((p): p is string => !!p).map(resourceParent))])
     const s = get()
     if (s.activeProjectId !== projectId) return true

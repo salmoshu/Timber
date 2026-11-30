@@ -314,7 +314,7 @@ export async function archAiGenerate(
   call: ApiCall = api,
   options?: {
     action: 'edit' | 'ask' | 'optimize'
-    optimizeTimeoutMinutes?: number
+    timeoutMinutes?: number
     agent?: 'auto' | 'kimi' | 'codex' | 'api'
     options?: AiArchAgentOptions
     context: import('./components/ArchAiPanel').ArchAiContext
@@ -329,7 +329,8 @@ export async function archAiGenerate(
     `/api/projects/${id}/ai/arch`,
     {
       prompt, action: options?.action, agent: options?.agent, options: options?.options,
-      optimizeTimeoutMinutes: options?.optimizeTimeoutMinutes,
+      timeoutMinutes: options?.timeoutMinutes,
+      optimizeTimeoutMinutes: options?.action === 'optimize' ? options.timeoutMinutes : undefined,
       context: options?.context, ref: options?.context.ref, ai: options?.ai, stream: true, markdown: true, history: options?.history
     },
     {

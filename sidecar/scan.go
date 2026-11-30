@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Project 一个已导入的文档项目（本地目录）。
@@ -41,7 +42,7 @@ type DocNode struct {
 var docExts = map[string]bool{
 	".md": true, ".markdown": true, ".mdown": true, ".mkd": true,
 	".html": true, ".htm": true,
-	".txt": true,
+	".txt": true, ".docx": true,
 }
 
 var skipDirs = map[string]bool{
@@ -133,6 +134,36 @@ func (r *registry) get(id string) *Project {
 	return nil
 }
 
+// create makes only the explicitly named child of an existing directory. It
+// does not reuse existing folders or initialize Git or a template.
+func (r *registry) create(parent, name string) (*Project, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || name == "." || name == ".." || len(name) > 240 || strings.HasSuffix(name, ".") ||
+		strings.ContainsAny(name, "<>:\"/\\|?*") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return nil, fmt.Errorf("请输入有效的项目名称")
+	}
+	parent = filepath.Clean(parent)
+	if !filepath.IsAbs(parent) {
+		return nil, fmt.Errorf("请选择现有的绝对目录作为保存位置")
+	}
+	info, err := os.Stat(parent)
+	if err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("保存位置不是可访问的目录")
+	}
+	dir := filepath.Join(parent, name)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		if os.IsExist(err) {
+			return nil, fmt.Errorf("所选位置已经有名为「%s」的目录或文件", name)
+		}
+		return nil, fmt.Errorf("无法创建项目目录: %w", err)
+	}
+	p, err := r.add(dir)
+	if err != nil {
+		_ = os.Remove(dir) // Only removes the newly created directory if still empty.
+	}
+	return p, err
+}
+
 // add 注册项目目录并扫描文档数；同路径幂等复用。
 func (r *registry) add(path string) (*Project, error) {
 	abs := path
@@ -150,8 +181,8 @@ func (r *registry) add(path string) (*Project, error) {
 	abs = filepath.Clean(abs)
 	if !st.IsDir() {
 		ext := strings.ToLower(filepath.Ext(abs))
-		if !st.Mode().IsRegular() || (ext != ".md" && ext != ".markdown" && ext != ".mdown" && ext != ".mkd") {
-			return nil, fmt.Errorf("请选择项目文件夹或 Markdown 文件")
+		if !st.Mode().IsRegular() || (ext != ".md" && ext != ".markdown" && ext != ".mdown" && ext != ".mkd" && ext != ".docx") {
+			return nil, fmt.Errorf("请选择项目文件夹、Markdown 或 .docx 文件")
 		}
 	}
 
@@ -183,6 +214,7 @@ func (r *registry) add(path string) (*Project, error) {
 	}
 	r.Projects = append(r.Projects, p)
 	if err := r.saveLocked(); err != nil {
+		r.Projects = r.Projects[:len(r.Projects)-1]
 		return nil, err
 	}
 	return p, nil

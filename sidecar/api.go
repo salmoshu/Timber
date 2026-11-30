@@ -158,13 +158,20 @@ func (s *server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleAddProject(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Path string `json:"path"`
+		Path       string `json:"path"`
+		CreateName string `json:"createName,omitempty"`
 	}
 	if err := readJSON(r, &req); err != nil || req.Path == "" {
 		writeError(w, 400, "请求体需包含 path")
 		return
 	}
-	p, err := s.registry.add(req.Path)
+	var p *Project
+	var err error
+	if req.CreateName != "" {
+		p, err = s.registry.create(req.Path, req.CreateName)
+	} else {
+		p, err = s.registry.add(req.Path)
+	}
 	if err != nil {
 		writeError(w, 400, err.Error())
 		return

@@ -47,3 +47,53 @@
 .mu-table-bar-tools li.item:hover {
     background-color: var(--float-hover-color);
 }
+
+.mu-table-bar-tools li.mu-table-paint {
+    display: grid;
+    gap: 5px;
+    margin: 7px 8px 0;
+    padding: 7px 0 2px;
+    border-top: 1px solid var(--editor-color-04);
+}
+
+.mu-table-paint-label {
+    font-size: 11px;
+    color: var(--editor-color);
+    opacity: .74;
+}
+
+.mu-table-paint-palette { display: flex; align-items: center; gap: 5px; }
+.mu-table-bar-tools li.mu-table-paint-switch { display: flex; margin: 1px 8px 0; gap: 3px; }
+.mu-table-paint-switch button {
+    flex: 1;
+    padding: 4px 6px;
+    color: var(--editor-color);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    font-size: 12px;
+    cursor: pointer;
+}
+.mu-table-paint-switch button[aria-pressed='true'] {
+    border-color: var(--editor-color-04);
+    background: var(--float-hover-color);
+}
+.mu-table-paint-color {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    width: 20px;
+    height: 20px;
+    border: 1px solid var(--editor-color-04);
+    border-radius: 5px;
+    background: transparent;
+    color: var(--editor-color);
+    cursor: pointer;
+    font: 700 11px/1 system-ui, sans-serif;
+}
+.mu-table-paint-color.is-ink { background: #fafafa; }
+.mu-table-paint-color.is-reset { font-size: 15px; opacity: .65; }
+.mu-table-paint-color:hover, .mu-table-paint-color:focus-visible {
+    outline: 1px solid currentColor;
+    outline-offset: 2px;
+}

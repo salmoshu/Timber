@@ -23,7 +23,7 @@ declareUAViewerScheme()
 
 function queueFiles(paths: string[]): void {
   for (const path of paths) {
-    if (!isAbsolute(path) || !/\.(md|markdown|mdown|mkd)$/i.test(path)) continue
+    if (!isAbsolute(path) || !/\.(md|markdown|mdown|mkd|docx)$/i.test(path)) continue
     try {
       const absolute = resolve(path)
       if (statSync(absolute).isFile() && !pendingFiles.includes(absolute)) pendingFiles.push(absolute)

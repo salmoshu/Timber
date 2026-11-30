@@ -6,7 +6,8 @@ import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
-import { createSafeArchitectureSpec, isLegacySingleColumnRepair } from '../src/main/architecture-layout.ts'
+import { architectureCompositionIssues, architecturePrimaryFlow } from '../src/main/architecture-composition.ts'
+import { createSafeArchitectureSpec, isLegacyLandscapeRepair, isLegacySingleColumnRepair, withAutomaticArchitectureRoutes } from '../src/main/architecture-layout.ts'
 import { withArchitectureTheme } from '../src/renderer/src/utils/architectureThemeHtml.ts'
 import { fixedCommit, matchLookupPin, readGraphNode } from '../src/renderer/src/utils/exploreKnowledge.ts'
 
@@ -263,4 +264,71 @@ test('saved one-column repair recovers the authored landscape grid without dropp
   assert.ok(before.report.viewBox[0] / before.report.viewBox[1] < 0.4)
   const ratio = after.report.viewBox[0] / after.report.viewBox[1]
   assert.ok(ratio >= 1.5 && ratio <= 2.2, `Content geometry was not landscape: ${after.report.viewBox}`)
+})
+
+test('saved grid separates unrelated regions and gives the emphasized flow its own rail', (t) => {
+  const components = [
+    ['mode', 0, 0], ['runner', 3, 0], ['arbiter', 0, 1], ['bus', 1, 1],
+    ['controller', 3, 1], ['motor', 3, 2], ['sensor', 2, 2], ['camera', 0, 3],
+  ].map(([id, col, row]) => ({
+    id, row, col, type: 'backend', label: id, pos: [44 + 252 * col, 44 + 148 * row], size: [160, 80],
+    ...(id === 'bus' ? { sources: [{ path: 'src/bus.go' }] } : {}),
+  }))
+  const source = fixture({
+    meta: { title: 'Saved grid repair', output: 'architecture.html', quality_profile: 'standard' },
+    components,
+    boundaries: [
+      { kind: 'region', label: 'Host', wraps: ['mode', 'runner', 'arbiter', 'bus', 'sensor'] },
+      { kind: 'region', label: 'Chassis', wraps: ['controller', 'motor'] },
+    ],
+    connections: [
+      ['mode', 'runner'], ['runner', 'arbiter', 'emphasis'], ['arbiter', 'bus', 'emphasis'],
+      ['bus', 'controller', 'emphasis', 'command'], ['controller', 'motor'],
+      ['controller', 'bus', 'dashed', 'state'], ['camera', 'sensor'], ['sensor', 'runner'],
+    ].map(([from, to, variant, label]) => ({ from, to, variant, label, via: [[260, 180]] })),
+  })
+  assert.ok(isLegacyLandscapeRepair(source))
+  assert.deepEqual(architectureCompositionIssues(source), { overlap: true, fold: true })
+  const spine = architecturePrimaryFlow(source.components, source.connections)
+  assert.deepEqual(spine, ['runner', 'arbiter', 'bus', 'controller', 'motor'])
+
+  const repaired = createSafeArchitectureSpec(source)
+  assert.ok(!isLegacyLandscapeRepair(repaired))
+  assert.deepEqual(architectureCompositionIssues(repaired), { overlap: false, fold: false })
+  assert.deepEqual(repaired.boundaries, source.boundaries)
+  assert.deepEqual(repaired.components.map(({ id, sources }) => [id, sources]), components.map(({ id, sources }) => [id, sources]))
+  assert.ok(new Set(repaired.components.map(({ size }) => size.join('x'))).size > 1)
+  const byId = new Map(repaired.components.map((node) => [node.id, node]))
+  const rail = spine.map((id) => byId.get(id).pos)
+  assert.ok(rail.every(([x, y], i) => i === 0 || x > rail[i - 1][0] && y === rail[i - 1][1]))
+
+  const rerouted = withAutomaticArchitectureRoutes(repaired)
+  assert.deepEqual(rerouted.components, repaired.components)
+  assert.deepEqual(rerouted.connections, source.connections.map(({ via, ...edge }) => edge))
+  assert.ok(repaired.connections.some(({ labelAt }) => labelAt), 'The explicit safety net keeps its labels')
+  const { status, report, stdout } = validate(temporarySpec(t, {
+    ...rerouted, components: rerouted.components.map(({ sources, ...node }) => node),
+  }).input)
+  assert.equal(status, 0, stdout)
+  const [host, chassis] = report.boundaries
+  assert.ok(host.x + host.width < chassis.x, 'Rendered region frames must not overlap')
+  assert.equal(report.connections.length, source.connections.length)
+  assert.deepEqual(report.labels.map(({ text }) => text), ['command', 'state'])
+})
+
+test('intentional shared membership and slight frame contact are not layout failures', () => {
+  const source = fixture({
+    components: [
+      { id: 'a', pos: [60, 60], size: [140, 60] },
+      { id: 'b', pos: [252, 70], size: [160, 70] },
+      { id: 'c', pos: [590, 80], size: [120, 60] },
+    ],
+    boundaries: [
+      { wraps: ['a'] }, { wraps: ['b', 'c'] }, { wraps: ['a', 'b', 'c'] },
+    ],
+    connections: [{ from: 'a', to: 'b', variant: 'emphasis' }, { from: 'b', to: 'a', variant: 'emphasis' }],
+  })
+  assert.deepEqual(architectureCompositionIssues(source), { overlap: false, fold: false })
+  assert.deepEqual(architecturePrimaryFlow(source.components, source.connections), [])
+  assert.ok(!isLegacyLandscapeRepair(source))
 })

@@ -13,6 +13,36 @@ import (
 	"testing"
 )
 
+func TestArchitectureDrawingDefaultsToFreeComposition(t *testing.T) {
+	for _, action := range []string{"generate", "edit", "optimize"} {
+		req := aiArchRequest{Action: action, Prompt: "绘制主线和部署分区"}
+		for _, prompt := range []string{buildAiArchRequestPrompt(req, ""), buildAiArchApiPrompt(req, "")} {
+			for _, instruction := range []string{"默认自由布局并省略 layout", "从左到右、少折返", "无成员关系的分区不套叠、不交叉", "默认不填连线坐标"} {
+				if !strings.Contains(prompt, instruction) {
+					t.Errorf("%s prompt missing %q", action, instruction)
+				}
+			}
+		}
+	}
+	_, rest, _ := strings.Cut(aiArchSpecRules, "\n{\n")
+	example, _, _ := strings.Cut(rest, "\n}\n")
+	var spec struct {
+		Layout     json.RawMessage `json:"layout"`
+		Components []struct {
+			Pos  []int `json:"pos"`
+			Size []int `json:"size"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal([]byte("{\n"+example+"\n}"), &spec); err != nil || len(spec.Layout) > 0 || len(spec.Components) == 0 {
+		t.Fatalf("drawing example isn't a free-placement spec: %+v, %v", spec, err)
+	}
+	for _, component := range spec.Components {
+		if len(component.Pos) != 2 || len(component.Size) != 2 {
+			t.Fatalf("drawing example needs placement and dimensions: %+v", component)
+		}
+	}
+}
+
 func TestArchitectureQuestionUsesCurrentContextWithoutDrawingContract(t *testing.T) {
 	context := json.RawMessage(`{"mode":"delta","ref":"HEAD","baseRef":"v0.6.0","spec":{"components":[{"id":"current_api"}]}}`)
 	prompt := buildAiArchRequestPrompt(aiArchRequest{Action: "ask", Prompt: "为什么 API 依赖存储？", Context: context}, "")

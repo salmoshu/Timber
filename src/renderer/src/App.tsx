@@ -76,6 +76,7 @@ export default function App() {
       await updateArchitectureLibrary(architectureKey, (library) => ({ activeId: id, diagrams: [...library.diagrams, {
         id, name: availableDiagramName(library, requested), spec: null, updatedAt: new Date().toISOString()
       }] }))
+      useStore.getState().markProjectActivity(activeProjectId)
     } catch (error) {
       useStore.getState().toast('err', `新建架构图失败：${error instanceof Error ? error.message : String(error)}`)
     } finally {

@@ -3,7 +3,7 @@ import { aiCliLogin } from '../api'
 import { apiFor, useStore } from '../store'
 import { AGENT_LABELS, CLI_AGENTS, DEFAULT_AGENT_OPTIONS, modelChoices, validModelId,
   type AgentModelPreferences, type ArchAgentBackend, type ArchAgentKind, type ArchAgentPreferences, type CliAgent } from '../utils/archAgentOptions'
-import { DEFAULT_ARCHITECTURE_OPTIMIZE_TIMEOUT_MINUTES, DEFAULT_ARCHITECTURE_PROMPT, MAX_ARCHITECTURE_OPTIMIZE_TIMEOUT_MINUTES } from '../utils/settings'
+import { DEFAULT_ARCHITECTURE_TIMEOUT_MINUTES, DEFAULT_ARCHITECTURE_PROMPT, MAX_ARCHITECTURE_TIMEOUT_MINUTES } from '../utils/settings'
 import { connectionLabel, useAgentConnections } from '../utils/useAgentConnections'
 import { useModelCatalog } from '../utils/useModelCatalog'
 import AgentOptionFields from './AgentOptionFields'
@@ -98,8 +98,8 @@ export default function AgentSettings() {
   const commitTimeout = (input: HTMLInputElement): void => {
     const current = useStore.getState().settings.ai
     const minutes = input.valueAsNumber
-    if (input.validity.valid && Number.isInteger(minutes) && minutes !== current.architectureOptimizeTimeoutMinutes) {
-      setSetting('ai', { ...current, architectureOptimizeTimeoutMinutes: minutes })
+    if (input.validity.valid && Number.isInteger(minutes) && minutes !== current.architectureTimeoutMinutes) {
+      setSetting('ai', { ...current, architectureTimeoutMinutes: minutes })
     }
     setTimeoutDraft(null)
   }
@@ -229,26 +229,26 @@ export default function AgentSettings() {
 
       <section className="ai-settings-section">
         <div className="st-row">
-          <label className="st-label" htmlFor="architecture-optimize-timeout">AI 深化超时（分钟）</label>
-          <input id="architecture-optimize-timeout" className="st-input" style={{ width: '7rem' }}
-            type="number" min={1} max={MAX_ARCHITECTURE_OPTIMIZE_TIMEOUT_MINUTES} step={1}
-            aria-describedby="architecture-optimize-timeout-hint"
-            value={timeoutDraft ?? ai.architectureOptimizeTimeoutMinutes} onChange={(event) => setTimeoutDraft(event.target.value)}
+          <label className="st-label" htmlFor="architecture-timeout">架构 AI 时限（分钟）</label>
+          <input id="architecture-timeout" className="st-input" style={{ width: '7rem' }}
+            type="number" min={1} max={MAX_ARCHITECTURE_TIMEOUT_MINUTES} step={1}
+            aria-describedby="architecture-timeout-hint"
+            value={timeoutDraft ?? ai.architectureTimeoutMinutes} onChange={(event) => setTimeoutDraft(event.target.value)}
             onBlur={(event) => commitTimeout(event.currentTarget)} onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.blur() }
             }} />
-          <div className="st-hint" id="architecture-optimize-timeout-hint">
-            一键优化的 AI 阶段时限，源码图就绪后开始计时。默认 {DEFAULT_ARCHITECTURE_OPTIMIZE_TIMEOUT_MINUTES} 分钟。
+          <div className="st-hint" id="architecture-timeout-hint">
+            适用于架构生成、调整、问答和业务图生成。默认 {DEFAULT_ARCHITECTURE_TIMEOUT_MINUTES} 分钟。
           </div>
         </div>
       </section>
 
       <section className="ai-settings-section">
         <div className="ai-settings-heading">
-          <label htmlFor="architecture-prompt"><h2>一键优化提示词</h2></label>
+          <label htmlFor="architecture-prompt"><h2>一键生成提示词</h2></label>
           <button className="btn-ghost sm" onClick={() => setSetting('ai', { ...ai, architecturePrompt: DEFAULT_ARCHITECTURE_PROMPT })}>恢复默认</button>
         </div>
-        <textarea id="architecture-prompt" className="st-input st-prompt-input" aria-label="一键优化提示词" spellCheck={false}
+        <textarea id="architecture-prompt" className="st-input st-prompt-input" aria-label="一键生成提示词" spellCheck={false}
           value={ai.architecturePrompt} onChange={(event) => setSetting('ai', { ...ai, architecturePrompt: event.target.value })} />
       </section>
 

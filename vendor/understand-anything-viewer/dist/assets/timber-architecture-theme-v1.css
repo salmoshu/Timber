@@ -24,7 +24,7 @@
   --timber-line-strong: color-mix(in srgb, var(--timber-text) 21%, var(--timber-panel));
   --timber-text-secondary: color-mix(in srgb, var(--timber-text) 82%, var(--timber-panel));
   --timber-text-muted: color-mix(in srgb, var(--timber-text) 68%, var(--timber-panel));
-  --timber-edge: var(--timber-accent);
+  --timber-edge: color-mix(in srgb, var(--timber-text) 56%, var(--timber-panel));
 
   /* UA writes its own preset variables inline. Timber owns the embedded
      palette, but keeps UA's semantic tokens and state-specific behavior. */

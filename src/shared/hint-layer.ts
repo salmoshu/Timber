@@ -105,9 +105,29 @@ function attachHints(doc: Document, css: string, graph: boolean): void {
         const bottom = pointer?.clientY ?? rect.bottom
         const w = tip.offsetWidth
         const h = tip.offsetHeight
-        const y = top - h - 9 >= 8 || bottom + h + 9 > view.innerHeight - 8 ? top - h - 9 : bottom + 9
-        tip.style.left = Math.max(8, Math.min(x - w / 2, view.innerWidth - w - 8)) + 'px'
-        tip.style.top = Math.max(8, Math.min(y, view.innerHeight - h - 8)) + 'px'
+        const leftBound = (value: number) => Math.max(8, Math.min(value, view.innerWidth - w - 8))
+        const topBound = (value: number) => Math.max(8, Math.min(value, view.innerHeight - h - 8))
+        const center = leftBound(x - w / 2)
+        if (graph) {
+          const middle = topBound((pointer?.clientY ?? rect.top + rect.height / 2) - h / 2)
+          const placements = [
+            [center, rect.top - h - 9],
+            [center, rect.bottom + 9],
+            [rect.right + 9, middle],
+            [rect.left - w - 9, middle]
+          ]
+          const place = placements.find(([left, y]) => left >= 8 && y >= 8 &&
+            left + w <= view.innerWidth - 8 && y + h <= view.innerHeight - 8)
+          // Clamping against a screen edge can put the hint back over its
+          // target. Keep the graph readable when none of the sides has room.
+          if (!place) { tip.hidden = true; return }
+          tip.style.left = place[0] + 'px'
+          tip.style.top = place[1] + 'px'
+        } else {
+          const y = top - h - 9 >= 8 || bottom + h + 9 > view.innerHeight - 8 ? top - h - 9 : bottom + 9
+          tip.style.left = center + 'px'
+          tip.style.top = topBound(y) + 'px'
+        }
         target.setAttribute('aria-describedby', [target.getAttribute('aria-describedby'), tip.id].filter(Boolean).join(' '))
       }, delay)
     }

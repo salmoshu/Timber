@@ -4,15 +4,15 @@ import type { RemoteConfig, RemoteKind } from '@shared/types'
 import { useStore } from '../store'
 import { api } from '../api'
 import { fsList, type FsEntry, type LogLine } from '../utils/remote'
-import { IconFolder, IconRemote } from './icons'
+import { IconChevronRight, IconClose, IconFolder, IconFolderPlus, IconRemote, IconSource } from './icons'
 
-type Mode = 'choose' | 'kind' | 'config' | 'connecting' | 'browse'
+type Mode = 'choose' | 'blank' | 'kind' | 'config' | 'connecting' | 'browse'
 
-const KIND_CARDS: Record<RemoteKind, { icon: string; name: string; desc: string }> = {
-  wsl: { icon: '🐧', name: 'WSL', desc: '选择已安装的发行版，自动部署 timberd 并接入' },
-  ssh: { icon: '🔐', name: 'SSH', desc: '填写主机与凭据，自动部署 timberd 并建立端口转发' },
-  docker: { icon: '🐳', name: 'Docker', desc: '连接容器内已运行的 timberd（docker run -p <端口>:37123）' },
-  custom: { icon: '🌐', name: '自定义', desc: '连接任意可达的 timberd 地址（host:port + 令牌）' }
+const KIND_CARDS: Record<RemoteKind, { name: string; desc: string }> = {
+  wsl: { name: 'WSL', desc: '在已安装的 Linux 发行版中打开项目' },
+  ssh: { name: 'SSH', desc: '连接 Linux 主机并自动部署服务' },
+  docker: { name: 'Docker', desc: '连接容器内已运行的 Timber 服务' },
+  custom: { name: '自定义地址', desc: '连接已运行的 Timber 服务' }
 }
 
 /** 添加项目：本地文件夹，或 zcode 式远程连接向导（选方式 → 配置 → 连接日志 → 选远程目录） */
@@ -28,12 +28,18 @@ export default function AddProjectDialog() {
     disconnectRemote,
     removeRemote,
     importProject,
+    createBlankProject,
     importRemoteProject,
     toast
   } = store
 
   const [mode, setMode] = useState<Mode>('choose')
   const [kind, setKind] = useState<RemoteKind>('wsl')
+  const [projectName, setProjectName] = useState('')
+  const [projectParent, setProjectParent] = useState('')
+  const [createError, setCreateError] = useState('')
+  const [creating, setCreating] = useState(false)
+  const dialogRef = useRef<HTMLDivElement>(null)
 
   // 通用表单
   const [name, setName] = useState('')
@@ -74,6 +80,21 @@ export default function AddProjectDialog() {
       setConnErr(null)
       setBrowseRemote(null)
       setShowHidden(false)
+      setProjectName('')
+      setProjectParent('')
+      setCreateError('')
+    }
+  }, [addProjectOpen])
+
+  useEffect(() => {
+    if (!addProjectOpen) return
+    const previous = document.activeElement as HTMLElement | null
+    const background = [...document.querySelectorAll<HTMLElement>('.app-surface > .titlebar, .app-surface > .app-body')]
+    background.forEach((element) => { element.inert = true })
+    dialogRef.current?.querySelector<HTMLElement>('.rd-choice')?.focus()
+    return () => {
+      background.forEach((element) => { element.inert = false })
+      previous?.focus()
     }
   }, [addProjectOpen])
 
@@ -176,19 +197,27 @@ export default function AddProjectDialog() {
   }
 
   const onPickLocal = async (): Promise<void> => {
-    if (window.timber) {
-      const path = await askPath('folder')
-      if (path) {
-        await importProject(path)
-        closeAddProject()
-      }
-    } else {
-      const path = await askInput('纯 Web 预览模式：请输入项目目录的绝对路径')
-      if (path) {
-        await importProject(path)
-        closeAddProject()
-      }
-    }
+    const path = window.timber ? await askPath('folder') : await askInput('请输入项目目录的绝对路径')
+    if (path && await importProject(path)) closeAddProject()
+  }
+
+  const pickParent = async (): Promise<void> => {
+    const path = window.timber
+      ? await askPath('folder', '', undefined, { title: '选择保存位置', message: '新项目会建在此目录下。' })
+      : await askInput('请输入保存位置的绝对路径', projectParent, '选择保存位置')
+    if (path) { setProjectParent(path); setCreateError('') }
+  }
+  const trimmedName = projectName.trim()
+  const validName = trimmedName.length > 0 && !/[\\/:*?"<>|]/.test(trimmedName) && !trimmedName.endsWith('.')
+  const doCreate = async (): Promise<void> => {
+    if (!validName || !projectParent || creating) return
+    setCreateError('')
+    setCreating(true)
+    try {
+      await createBlankProject(projectParent, trimmedName)
+      closeAddProject()
+    } catch (error) { setCreateError(error instanceof Error ? error.message : String(error)) }
+    finally { setCreating(false) }
   }
 
   const configValid =
@@ -199,24 +228,69 @@ export default function AddProjectDialog() {
         : !!host.trim()
 
   return (
-    <div className="settings-mask" onClick={closeAddProject}>
-      <div className={`remote-dialog ${mode === 'browse' ? 'wide' : ''}`} onClick={(e) => e.stopPropagation()}>
-        <div className="rd-title">添加项目</div>
+    <div className="settings-mask project-dialog-mask" onMouseDown={(event) => {
+      if (event.target === event.currentTarget && !creating) closeAddProject()
+    }}>
+      <div className={`remote-dialog project-dialog ${mode === 'browse' ? 'wide' : ''}`} ref={dialogRef}
+        role="dialog" aria-modal="true" aria-labelledby="project-dialog-title" onKeyDown={(event) => {
+          if (event.key === 'Escape' && !creating) { event.stopPropagation(); closeAddProject() }
+          if (event.key !== 'Tab') return
+          const controls = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled)')]
+          if (!controls.length) return
+          const index = controls.indexOf(document.activeElement as HTMLElement)
+          if (index === -1 || index === (event.shiftKey ? 0 : controls.length - 1)) {
+            event.preventDefault()
+            controls[event.shiftKey ? controls.length - 1 : 0].focus()
+          }
+        }}>
+        <header className="project-dialog-header">
+          <div className="project-dialog-symbol"><IconFolderPlus size={19} /></div>
+          <div><h2 id="project-dialog-title" className="rd-title">{mode === 'blank' ? '新建空白项目' : '添加项目'}</h2>
+            <p>{mode === 'blank' ? '选择保存位置，创建一个新的空目录。' : '从本机或远程打开已有项目，也可以从空白开始。'}</p></div>
+          <button type="button" className="project-dialog-close" aria-label="关闭" disabled={creating} onClick={closeAddProject}><IconClose size={18} /></button>
+        </header>
 
         {mode === 'choose' && (
           <div className="rd-choose">
+            <button className="rd-choice" type="button" onClick={() => setMode('blank')}>
+              <span className="rd-choice-icon"><IconFolderPlus size={19} /></span>
+              <span className="rd-choice-name">新建空白项目</span>
+              <span className="rd-choice-desc">在指定位置创建一个空目录</span>
+              <span className="rd-choice-arrow"><IconChevronRight /></span>
+            </button>
             <button className="rd-choice" onClick={() => void onPickLocal()}>
               <span className="rd-choice-icon"><IconFolder size={19} /></span>
               <span className="rd-choice-name">本地文件夹</span>
               <span className="rd-choice-desc">{supportsWsl ? '导入本机目录或粘贴 WSL / 网络路径' : '导入本机目录'}</span>
+              <span className="rd-choice-arrow"><IconChevronRight /></span>
             </button>
             <button className="rd-choice" onClick={() => setMode('kind')}>
               <span className="rd-choice-icon"><IconRemote size={19} /></span>
               <span className="rd-choice-name">远程连接</span>
               <span className="rd-choice-desc">{supportsWsl ? 'WSL / SSH 自动接入，Docker / 自定义 timberd 直连' : 'SSH 自动接入，Docker / 自定义 timberd 直连'}</span>
+              <span className="rd-choice-arrow"><IconChevronRight /></span>
             </button>
           </div>
         )}
+
+        {mode === 'blank' && <form className="new-project-form" onSubmit={(event) => { event.preventDefault(); void doCreate() }}>
+          <label>项目名称<input autoFocus required value={projectName} disabled={creating} placeholder="例如：我的项目"
+            onChange={(event) => { setProjectName(event.target.value); setCreateError('') }} /></label>
+          {projectName.trim() && !validName && <p className="new-project-error">名称不能包含路径分隔符、保留字符或以点结尾。</p>}
+          <div className="new-project-location">
+            <span className="new-project-label">保存位置</span>
+            <button type="button" className="new-project-picker" onClick={() => void pickParent()} disabled={creating}>
+              <IconFolder size={16} /><span title={projectParent}>{projectParent || '选择文件夹'}</span><IconChevronRight />
+            </button>
+          </div>
+          {createError && <p role="alert" className="new-project-error">{createError}</p>}
+          <div className="project-dialog-actions">
+            <button type="button" className="btn-ghost" onClick={() => setMode('choose')} disabled={creating}>返回</button>
+            <button type="submit" className="btn-primary" disabled={!validName || !projectParent || creating}>
+              <IconFolderPlus size={15} />{creating ? '正在创建…' : '创建项目'}
+            </button>
+          </div>
+        </form>}
 
         {mode === 'kind' && (
           <>
@@ -230,9 +304,10 @@ export default function AddProjectDialog() {
                     setMode('config')
                   }}
                 >
-                  <span className="rd-choice-icon">{KIND_CARDS[k].icon}</span>
+                  <span className="rd-choice-icon">{k === 'wsl' || k === 'ssh' ? <IconSource size={18} /> : <IconRemote size={18} />}</span>
                   <span className="rd-choice-name">{KIND_CARDS[k].name}</span>
                   <span className="rd-choice-desc">{KIND_CARDS[k].desc}</span>
+                  <span className="rd-choice-arrow"><IconChevronRight /></span>
                 </button>
               ))}
             </div>
@@ -281,7 +356,7 @@ export default function AddProjectDialog() {
         {mode === 'config' && (
           <>
             <div className="rd-sub">
-              {KIND_CARDS[kind].icon} {KIND_CARDS[kind].name} —— {KIND_CARDS[kind].desc}
+              {KIND_CARDS[kind].name} · {KIND_CARDS[kind].desc}
             </div>
             <form
               className="rd-form"

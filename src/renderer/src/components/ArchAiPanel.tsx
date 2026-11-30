@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { ArchSpec, UAViewerMode } from '@shared/types'
+import type { ArchSpec } from '@shared/types'
 import { archAiGenerate, type AiArchProgress, type AiArchResult } from '../api'
 import { apiCallFor, useStore } from '../store'
 import { DEFAULT_ARCHITECTURE_PROMPT } from '../utils/settings'
@@ -142,7 +142,7 @@ export interface ArchAiContext {
 }
 
 const CHAT_MODES: Record<ArchChatMode, string> = { auto: '自动', ask: '问答', edit: '调整' }
-const ACTION_LABELS = { ask: '问答', edit: '调整架构', optimize: '一键优化', 'ua-domain': '生成业务图' }
+const ACTION_LABELS = { ask: '问答', edit: '调整架构', optimize: '一键生成', 'ua-domain': '生成业务图' }
 const UA_DOMAIN_DEFAULT_PROMPT = '根据当前工作区生成业务图'
 const UA_DOMAIN_FOCUS_LIMIT = 300
 
@@ -235,7 +235,7 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
   getContext: (optimize?: boolean) => Promise<ArchAiContext>
   onSource: (spec: ArchSpec) => void
   onRendered: (spec: ArchSpec, prompt: string) => Promise<void>
-  ua?: { mode: UAViewerMode; request: number; onGenerated: () => void; unavailable?: boolean }
+  ua?: { request: number; onGenerated: () => void; unavailable?: boolean }
 }) {
   const ai = useStore((s) => s.settings.ai)
   const prefs = useStore((s) => s.settings.aiAgent)
@@ -269,7 +269,7 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
   const effort = agentEffortChoices(backend).find((item) => item.value === options.effort)?.label
   const connection = backend === 'api' ? null : connections[backend]
   const checkingAgent = agent === 'auto' && !(hasApi && hasApiModel) && !ready && CLI_AGENTS.some((item) => connections[item].loading)
-  const canGenerateDomain = ua?.mode === 'workspace' && !ua.unavailable
+  const canGenerateDomain = !!ua && !ua.unavailable
   const domainArmed = canGenerateDomain && domainSession === session.id
   const domainFocusTooLong = domainArmed && Array.from(session.draft.trim()).length > UA_DOMAIN_FOCUS_LIMIT
   const domainRequest = ua?.request ?? 0
@@ -415,7 +415,7 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
     change((value) => updateSession(value, session.id, (current) => ({
       ...current,
       title: current.title === '新会话' && !current.turns.length
-        ? action === 'optimize' ? '一键优化架构' : Array.from(prompt.replace(/\s+/g, ' ')).slice(0, 34).join('')
+        ? action === 'optimize' ? '一键生成架构' : Array.from(prompt.replace(/\s+/g, ' ')).slice(0, 34).join('')
         : current.title,
       draft: request ? current.draft : '',
       turns: [...current.turns, turn]
@@ -440,6 +440,7 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
           options: archRuntimeOptionsForAgent(options, backend),
           ai: backend === 'api' && hasApi ? { baseUrl: ai.baseUrl, apiKey: ai.apiKey, model } : undefined,
           focus: focus || undefined,
+          timeoutMinutes: ai.architectureTimeoutMinutes,
           history
         }, { signal })
         if (signal.aborted) return
@@ -459,7 +460,7 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
       let sourceReady = false
       const result = await archAiGenerate(projectId, prompt, signal, apiCallFor(projectId), {
         action, agent: backend, options: archRuntimeOptionsForAgent(options, backend), context,
-        optimizeTimeoutMinutes: action === 'optimize' ? ai.architectureOptimizeTimeoutMinutes : undefined,
+        timeoutMinutes: ai.architectureTimeoutMinutes,
         ai: backend === 'api' && hasApi ? { ...ai, model } : undefined, history, onProgress: progress,
         onSource: (spec) => {
           if (signal.aborted || running.current !== run) return
@@ -649,7 +650,7 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
                 setDomainSession(session.id)
                 inputRef.current?.focus()
               }}><IconFlow size={14} />业务图</button>}
-            {!ua && <button type="button" className="ai-icon av-ai-optimize" disabled={busy || checkingAgent} title="一键优化 · 按源码重新生成架构" aria-label="一键优化"
+            {!ua && <button type="button" className="ai-icon av-ai-optimize" disabled={busy || checkingAgent} title="一键生成 · 按源码生成系统架构总览" aria-label="一键生成"
               onClick={() => void send({ prompt: ai.architecturePrompt.trim() || DEFAULT_ARCHITECTURE_PROMPT, action: 'optimize' })}>
               <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09ZM12 15l-3-3A18 18 0 0 1 22 2a18 18 0 0 1-10 13ZM9 12H4s.6-3 2-4c1.6-1 5 0 5 0m1 7v5s3-.6 4-2c1-1.6 0-5 0-5" /></svg>
               <span className="av-ai-action-label">优化</span>

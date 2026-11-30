@@ -143,9 +143,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   commit('Record graph')
   put(sourceFile, 'void inputobs(void) { /* later-commit */ }\n')
   const artifactCommit = commit('Newer source, same graph')
-  put(sourceFile, dirty)
-  put(untrackedFile, 'int local_only(void) { return 1; }\n')
-  put(graphFile, graph('UA Workspace Graph'))
+  put(sourceFile, original)
   fs.mkdirSync(path.join(profile, 'sidecar-data'), { recursive: true })
   fs.writeFileSync(path.join(profile, 'sidecar-data/projects.json'), JSON.stringify({ projects: [
     { id: 'ua-smoke', name: 'UA fixture', path: folder, docCount: 0, addedAt: new Date().toISOString() }
@@ -190,11 +188,6 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     }
     await run(`localStorage.setItem('timber-settings', ${JSON.stringify(JSON.stringify(modelSettings))}); undefined`)
     const uaButton = '[...document.querySelectorAll(".av-mode button")].find(b => b.textContent.trim() === "UA 图谱")'
-    const changeMode = value => run(`(() => {
-      const select = document.querySelector('select[aria-label="图谱来源"]')
-      select.value = ${JSON.stringify(value)}
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-    })()`)
     const openUA = async () => {
       await wait(() => run('!!document.querySelector(".tb-view-trigger")'), 'No workspace trigger after reloading preferences')
       await click('.tb-view-trigger')
@@ -202,9 +195,8 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await click('.tb-view-menu [data-view=architecture]')
       await wait(() => run('!!(' + uaButton + ')'), 'No UA toolbar mode')
       await run(uaButton + '.click(); undefined')
-      await wait(() => run('document.querySelector(\'select[aria-label="图谱来源"]\')?.value === "workspace"'),
-        'UA should open the workspace preview by default')
-      await changeMode('git')
+      await wait(() => run('!!document.querySelector(".ua-viewer-frame")'), 'UA did not open the workspace graph')
+      assert.equal(await run('!!document.querySelector(\'select[aria-label="图谱来源"], select[aria-label="Git 版本"]\')'), false)
     }
     await reload()
     await openUA()
@@ -396,13 +388,11 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await assertViewportRestored(frame, structuralStage.originalViewport)
     assert.equal(frame.url, pinnedViewerUrl, 'Entering fullscreen replaced the structural session')
     assert.equal(await frame.executeJavaScript('window.__timberUaSmokeDocument'), themeSentinel, 'Fullscreen reloaded the structural graph')
-    assert.equal(await run(`!document.querySelector('[data-ua-domain-action="configure"]')`), true,
-      'Git snapshots should not offer live business graph generation')
-    assert.equal(await run(`!document.querySelector('[data-ua-ai-action="configure"]')`), true,
-      'Git snapshots should not offer business graph generation in chat')
+    assert.equal(await run(`!!document.querySelector('[data-ua-domain-action="configure"]')`), true,
+      'The workspace should offer business graph generation')
     assert.equal(await frame.executeJavaScript(
-      `fetch('/staleness.json?token=' + location.hostname).then(r => r.json()).then(s => s.graphs.knowledge.status)`
-    ), 'fresh', 'The fixed analysis snapshot lost its freshness status')
+      `fetch('/staleness.json?token=' + location.hostname).then(r => r.json()).then(s => s.comparison)`
+    ), 'workspace', 'UA should check the working tree rather than the Git artifact')
     const pinnedContext = {
       graph: 'UA Smoke Graph', analysisCommit, source: original,
       outside: 404, noToken: 403, locale: 'zh', timber: 'undefined', path: sourceFile
@@ -413,11 +403,10 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     assert.equal(pinnedExtras.flow.content, flowSource)
     assert.equal(pinnedExtras.noToken, 403)
     assertDiff(pinnedExtras.diff, [sourceFile])
-    assert.deepEqual(pinnedExtras.lesson.sections.map(({ title, lineRange }) => ({ title, lineRange })),
-      [{ title: sectionTitle, lineRange: [1, 1] }])
+    assert.deepEqual(pinnedExtras.lesson.sections, [], 'A workspace lesson should not claim an immutable line anchor')
+    assert.ok(pinnedExtras.lesson.overview.includes(sectionText), 'A workspace lesson lost its explanation')
     const labels = await run(`document.querySelector('${graphInfo}')?.innerText`)
-    assert.match(labels, new RegExp(artifactCommit.slice(0, 7)))
-    assert.match(labels, new RegExp(analysisCommit.slice(0, 7)))
+    assert.equal(labels.trim(), '重新分析结构图')
     const frameText = await frame.executeJavaScript('document.body.innerText')
     assert.match(frameText, /观测输入/)
     assert.match(frameText, /学习/)
@@ -513,21 +502,18 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       !!(${showLesson}) || document.body.innerText.includes(${JSON.stringify(sectionTitle)})
     `), 'UA file viewer did not offer its lesson')
     await frame.executeJavaScript(`(${showLesson})?.click(); undefined`)
-    const lessonSection = `[...document.querySelectorAll('button[aria-pressed="false"]')].find(
-      b => b.textContent.includes(${JSON.stringify(sectionTitle)}))`
-    await wait(() => frame.executeJavaScript(`!!(${lessonSection})`), 'UA pinned lesson has no clickable section')
-    await frame.executeJavaScript(`(${lessonSection}).click(); undefined`)
-    await wait(() => frame.executeJavaScript(`
-      [...document.querySelectorAll('button[aria-pressed="true"]')].some(b => b.textContent.includes(${JSON.stringify(sectionTitle)}))
-        && document.body.innerText.includes(${JSON.stringify(sectionText)})
-    `), 'UA pinned lesson did not jump to its source range')
+    await wait(() => frame.executeJavaScript(`document.body.innerText.includes(${JSON.stringify(sectionText)})`),
+      'UA workspace lesson did not show the explanation')
 
     await wait(() => run("!!document.querySelector('.av-ua-toolbar .graph-knowledge-action')"), 'Opening UA source did not offer a knowledge lookup')
     await click('.av-ua-toolbar .graph-knowledge-action')
     await wait(() => run(`document.querySelector('.kb:not([hidden]) .kb-graph-title strong')?.title === ${JSON.stringify(sourceFile)} &&
-      document.querySelector('.kb-graph-context')?.textContent.includes('分析提交')`), 'UA lookup did not carry the selected path and pinned analysis version')
+      document.querySelector('.kb-graph-context')?.textContent.includes('当前工作区')`), 'UA lookup did not carry the selected workspace path')
 
-    await changeMode('workspace')
+    put(sourceFile, dirty)
+    put(untrackedFile, 'int local_only(void) { return 1; }\n')
+    put(graphFile, graph('UA Workspace Graph'))
+    await click('.av-toolbar .av-refresh')
     const workspace = await readFrame('UA Workspace Graph')
     await assertNoWelcome(workspace)
     assert.deepEqual(await readContext(workspace), { ...pinnedContext, graph: 'UA Workspace Graph', source: dirty })
@@ -538,17 +524,17 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     assert.deepEqual(liveExtras.lesson.sections, [], 'Dirty source kept an unverified lesson jump')
     const toolbarLayout = await run(`(() => {
       const toolbar = document.querySelector('.av-ua-toolbar')
-      const source = toolbar?.querySelector('[aria-label="图谱来源"]')
+      const action = toolbar?.querySelector('.ua-viewer-reanalyze')
       const graph = toolbar?.querySelector('[data-ua-view="structural"]')
       const center = element => { const bounds = element.getBoundingClientRect(); return bounds.top + bounds.height / 2 }
       return {
-        rowDelta: source && graph ? Math.abs(center(source) - center(graph)) : null,
+        rowDelta: action && graph ? Math.abs(center(action) - center(graph)) : null,
         width: toolbar?.clientWidth,
         extraRow: !!document.querySelector('.ua-viewer-meta, .ua-viewer-hint')
       }
     })()`)
     assert.ok(toolbarLayout.rowDelta !== null && toolbarLayout.rowDelta < 3 && !toolbarLayout.extraRow,
-      'Workspace source and graph controls must share a row, without a persistent note: ' + JSON.stringify(toolbarLayout))
+      'Reanalysis and graph controls must share a row, without a persistent note: ' + JSON.stringify(toolbarLayout))
     const workspaceDetails = await run(`document.querySelector('${graphInfo}')?.title`)
     assert.match(workspaceDetails, /knowledge-graph\.json/)
     assert.match(workspaceDetails, /2 个文件有变更/)
@@ -586,24 +572,13 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     assert.equal(git('diff', '--'), editsBeforeRefresh, 'Preview changed workspace files')
     assert.equal(git('rev-parse', 'HEAD'), artifactCommit, 'Preview changed Git HEAD')
 
-    await changeMode('git')
-    assert.deepEqual(await readContext(await readFrame('UA Smoke Graph')), pinnedContext)
-    await run(`(() => {
-      const select = [...document.querySelectorAll('.av-toolbar select')].find(
-        s => [...s.options].some(o => o.value === 'refs/tags/without-graph'))
-      if (!select) throw new Error('Missing no-graph tag in version selection')
-      select.value = 'refs/tags/without-graph'
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-    })()`)
-    await wait(() => run('document.body.innerText.includes("所选提交没有 UA 图谱")'), 'No empty state when ref has no graph')
     const iframeMissing = '![...document.querySelectorAll("iframe")].some(frame => frame.src.startsWith("timber-ua:"))'
-    assert.equal(await run(iframeMissing), true, 'Old graph remained visible on the wrong ref')
 
     fs.unlinkSync(path.join(folder, graphFile))
     fs.unlinkSync(path.join(folder, domainFile))
     fs.unlinkSync(path.join(folder, lessonFile))
     const noGraphDiff = git('diff', '--')
-    await changeMode('workspace')
+    await click('.av-toolbar .av-refresh')
     const automatic = await readFrame('UA fixture')
     const generatedContext = await readContext(automatic)
     assert.equal(generatedContext.source, dirty, 'Generated graph did not open live workspace source')
@@ -612,7 +587,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     assert.equal(generatedExtras.lesson, 404)
     assert.ok(generatedExtras.diff.changedFiles.includes(sourceFile), 'Native graph has no change overlay')
     assert.equal(await run('!!document.querySelector(".ua-stale-label")'), false, 'Newly analyzed dirty source should not be marked outdated')
-    assert.match(await run(`document.querySelector('${graphInfo}')?.innerText`), /Timber 本地分析/)
+    assert.equal(await run(`document.querySelector('${graphInfo}')?.innerText.trim()`), '重新分析结构图')
     assert.equal(await run('document.querySelector(".ua-graph-status .ua-viewer-reanalyze")?.textContent.includes("重新分析结构图")'),
       true, 'Manual reanalysis should remain available when the graph is current')
     assert.equal(fs.existsSync(path.join(folder, graphFile)), false, 'Automatic preview wrote an external UA artifact')
@@ -625,8 +600,8 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await run("window.dispatchEvent(new Event('focus')); undefined")
     const hintAction = '.ua-graph-status .ua-viewer-reanalyze'
     await wait(() => run(`!!document.querySelector('.ua-status-host .ua-stale-label')`), 'Source changes did not show the reanalysis hint')
-    assert.equal(await run(`document.querySelector('.ua-status-host').previousElementSibling?.querySelector('select')?.value === 'workspace'`), true,
-      'The hint belongs beside the workspace preview picker')
+    assert.equal(await run(`document.querySelector('.ua-status-host .ua-stale-label')?.textContent`), '代码已更改')
+    assert.equal(await run(`document.querySelector('.ua-status-host .ua-graph-status')?.dataset.state`), 'stale')
     await click(hintAction)
     const rebuilt = await readFrame('UA fixture', previousOrigin)
     assert.equal(await rebuilt.executeJavaScript(`

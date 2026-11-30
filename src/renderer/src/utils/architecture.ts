@@ -97,10 +97,19 @@ export function updateArchitectureLibrary(
 }
 
 export function selectArchitecture(key: string, id: string | null): Promise<void> {
-  return updateArchitectureLibrary(key, (library) => {
-    if (id && !library.diagrams.some((item) => item.id === id)) return library
-    return library.activeId === id ? library : { ...library, activeId: id }
-  }, true)
+  return enqueue(key, async () => {
+    const prior = await loadLibrary(key)
+    if (id && !prior.diagrams.some((item) => item.id === id)) return
+    const revision = (entries.get(key)?.revision ?? 0) + 1
+    const library = prior.activeId === id ? prior : { ...prior, activeId: id }
+    publish(key, { library, revision })
+    if (library === prior) return
+    try { await writeLibrary(key, library) }
+    catch (error) {
+      publish(key, { library: prior, revision: revision + 1 })
+      throw error
+    }
+  })
 }
 
 export function availableDiagramName(library: ArchitectureLibrary, requested: string, exceptId?: string): string {

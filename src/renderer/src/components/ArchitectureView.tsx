@@ -3,7 +3,7 @@
 // 架构分析为 React 原生渲染，仅走 sidecar HTTP（dev:web 亦可用）。
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { ArchSpec, SavedArchitecture, UAViewerMode } from '@shared/types'
+import type { ArchSpec, SavedArchitecture } from '@shared/types'
 import { timberHintsScript } from '@shared/hint-layer'
 import { useStore, type ArchCanvas } from '../store'
 import ArchInsightsView from './ArchInsights'
@@ -17,6 +17,7 @@ import { withArchitectureTheme } from '../utils/architectureThemeHtml'
 import { useResolvedTheme } from '../utils/useResolvedTheme'
 import { fixedCommit, type GraphNode, type KnowledgeLookup } from '../utils/exploreKnowledge'
 import { IconSearch } from './icons'
+import Logo from './Logo'
 
 type Mode = 'snapshot' | 'delta' | 'insights' | 'ua'
 
@@ -26,6 +27,28 @@ const ARCH_LOAD_STAGES = [
   { label: '正在渲染架构图…', percent: 90 }
 ]
 const architectureHints = timberHintsScript(true)
+
+// Reuse recent saved renders on repeat switches. In-flight work is shared,
+// but a failed render is never cached so the diagram can be retried.
+type SavedRender = { ok: boolean; html?: string; error?: string }
+const savedRenders = new Map<string, Promise<SavedRender>>()
+const MAX_SAVED_RENDERS = 10
+
+function renderSaved(key: string, projectId: string, diagram: SavedArchitecture): Promise<SavedRender> {
+  const prior = savedRenders.get(key)
+  if (prior) {
+    savedRenders.delete(key)
+    savedRenders.set(key, prior)
+    return prior
+  }
+  const spec = { ...diagram.spec, meta: { ...diagram.spec?.meta, title: diagram.name } }
+  const task = window.timber!.archRender(JSON.stringify(spec), `current:${projectId}:${diagram.id}`)
+  while (savedRenders.size >= MAX_SAVED_RENDERS) savedRenders.delete(savedRenders.keys().next().value!)
+  savedRenders.set(key, task)
+  const clear = () => { if (savedRenders.get(key) === task) savedRenders.delete(key) }
+  void task.then((result) => { if (!result.ok || !result.html) clear() }, clear)
+  return task
+}
 
 /** 架构图皮肤（archify HTML 的 data-theme）；矩阵和架构分析为 React 渲染，随应用主题，不受此影响 */
 /** arch/spec/insights 错误码 → 空态文案（矩阵和架构分析组件共用） */
@@ -53,7 +76,8 @@ export function applyArchTheme(html: string, theme: ThemeId): string {
     'text-faint': `color-mix(in srgb, ${palette.text} 58%, transparent)`,
     panel: palette.panel, 'panel-border': line,
     'lane-fill': palette.sidebar, 'lane-stroke': palette.accent,
-    arrow: palette.accent, 'arrow-emphasis': palette.accent, mask: palette.background,
+    arrow: `color-mix(in srgb, ${palette.text} 56%, ${palette.panel})`,
+    'arrow-emphasis': palette.accent, mask: palette.background,
     'toolbar-bg': palette.panel, 'toolbar-border': line,
     'toolbar-text': palette.text, 'toolbar-hover': palette.sidebar, 'toolbar-menu-bg': palette.panel
   }
@@ -100,19 +124,15 @@ export default function ArchitectureView({
   if (active) projectRefs.current = liveRefs
   const refs = projectRefs.current
   const archDeltaRequest = useStore((s) => active && s.activeProjectId === projectId ? s.archDeltaRequest : null)
-  const selectedCommit = useStore((s) => active && s.activeProjectId === projectId ? s.selectedSha : null)
 
   const [selectedMode, setMode] = useState<Mode>('snapshot')
   const [selectedRef, setSnapRef] = useState('HEAD')
-  const [uaRef, setUARef] = useState('HEAD')
-  const [uaSource, setUASource] = useState<UAViewerMode>('workspace')
   const [uaToolbarHost, setUAToolbarHost] = useState<HTMLDivElement | null>(null)
   const [uaStatusHost, setUAStatusHost] = useState<HTMLDivElement | null>(null)
   const canCompare = Boolean(refs?.head)
   const mode = selectedMode === 'delta' && !canCompare ? 'snapshot' : selectedMode
   const snapRef = canCompare ? selectedRef : 'HEAD'
   const uaMode = mode === 'ua'
-  const uaRequestRef = uaSource === 'git' ? uaRef : 'HEAD'
   const uaUnavailable = uaMode && uaViewerUnavailableReason(projectId)
   const changePresentation = useCallback((presenting: boolean) => onPresentationChange(projectId, presenting), [onPresentationChange, projectId])
   // 对比模式默认「选中提交 → HEAD」
@@ -140,6 +160,7 @@ export default function ArchitectureView({
   const emptyDraft = displayingCurrent && current?.spec === null
   const [savedPreview, setSavedPreview] = useState<{ diagram: SavedArchitecture; seq: number; html?: string; error?: string } | null>(null)
   const [savedRefresh, setSavedRefresh] = useState(0)
+  const savedKey = current?.spec ? JSON.stringify([projectId, current.id, current.name, current.updatedAt]) : null
   const preview = savedPreview?.diagram === current && savedPreview?.seq === savedRefresh ? savedPreview : null
   const [aiSource, setAiSource] = useState<ArchSpec | null>(null)
   const [renderedSource, setRenderedSource] = useState<{ source: ArchSpec; spec: ArchSpec; html: string } | null>(null)
@@ -147,7 +168,7 @@ export default function ArchitectureView({
   const sourcePreview = renderedSource?.source === sourceForPreview ? renderedSource : null
 
   const previousRevision = useRef(revision)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (previousRevision.current === revision) return
     previousRevision.current = revision
     setMode('snapshot')
@@ -187,24 +208,23 @@ export default function ArchitectureView({
   }, [active, projectId, sourceForPreview, sourcePreview])
 
   useEffect(() => {
-    if (!displayingCurrent || !current?.spec) return
+    if (!active || !displayingCurrent || !current?.spec || !savedKey) return
     const bridge = window.timber
     if (!bridge) {
       setSavedPreview({ diagram: current, seq: savedRefresh, error: '架构渲染需要 Timber 桌面应用' })
       return
     }
-    const spec = { ...current.spec, meta: { ...current.spec.meta, title: current.name } }
     let stale = false
-    bridge.archRender(JSON.stringify(spec), `current:${projectId}:${current.id}`).then((result) => {
+    renderSaved(savedKey, projectId, current).then((result) => {
       if (stale) return
       setSavedPreview(result.ok && result.html ? { diagram: current, seq: savedRefresh, html: result.html } :
         { diagram: current, seq: savedRefresh, error: result.error ?? '渲染器没有返回架构图' })
     }).catch((error) => { if (!stale) setSavedPreview({ diagram: current, seq: savedRefresh, error: String(error) }) })
     return () => { stale = true }
-  }, [current, displayingCurrent, projectId, savedRefresh])
+  }, [active, current, displayingCurrent, projectId, savedKey, savedRefresh])
 
   const getAiContext = async (optimize = false): Promise<ArchAiContext> => {
-    if (uaMode) return { ref: uaSource === 'git' ? uaRequestRef : '', mode: uaSource === 'git' ? 'ua-git' : 'ua-workspace' }
+    if (uaMode) return { ref: '', mode: 'ua-workspace' }
     if (optimize) return { ref: canCompare ? 'HEAD' : '', mode: 'current' }
     const ref = mode === 'delta' ? headRef : snapRef
     // 无版本引用时，AI 直接依据当前目录，不向它传入一个不存在的 HEAD。
@@ -238,6 +258,7 @@ export default function ArchitectureView({
       const open = state.activeId === fromId && latestLocation.current === location
       return { activeId: open ? id : state.activeId, diagrams: [...state.diagrams, { id, name, spec, prompt, updatedAt }] }
     })
+    useStore.getState().markProjectActivity(projectId)
   }
 
   const reportSaveError = (error: unknown): void => useStore.getState().toast('err', `架构图保存失败：${error instanceof Error ? error.message : String(error)}`)
@@ -257,15 +278,6 @@ export default function ArchitectureView({
     for (const t of refs?.tags ?? []) opts.push({ value: t.name, label: `标签 ${t.name}` })
     return opts
   }, [refs])
-  const uaRefOptions = useMemo(() => {
-    const opts = [{ value: 'HEAD', label: 'HEAD' }]
-    // UA 用完整 Git 引用，避免同名分支和标签被解析成另一个提交。
-    for (const b of refs?.branches ?? []) opts.push({ value: b.ref ?? `refs/heads/${b.name}`, label: `分支 ${b.name}` })
-    for (const t of refs?.tags ?? []) opts.push({ value: t.ref ?? `refs/tags/${t.name}`, label: `标签 ${t.name}` })
-    if (selectedCommit) opts.push({ value: selectedCommit, label: `提交 ${selectedCommit.slice(0, 8)}` })
-    if (!opts.some((item) => item.value === uaRef)) opts.push({ value: uaRef, label: uaRef })
-    return opts
-  }, [refs, selectedCommit, uaRef])
 
   // 加载代际：跳入 delta 等场景会先发起来旧参数的快照加载，后到者不得覆盖新结果
   const loadSeq = useRef(0)
@@ -363,13 +375,15 @@ export default function ArchitectureView({
   const refresh = (): void => {
     if (!projectId) return
     if (uaMode) {
-      if (uaSource === 'git') void useStore.getState().refreshGitRefs()
       setRefreshSeq((s) => s + 1)
       return
     }
     void useStore.getState().refreshGitRefs()
     if (displayingCurrent) {
-      if (current?.spec) setSavedRefresh((n) => n + 1)
+      if (savedKey) {
+        savedRenders.delete(savedKey)
+        setSavedRefresh((n) => n + 1)
+      }
       return
     }
     setAiSource(null)
@@ -392,6 +406,7 @@ export default function ArchitectureView({
   const canvasHtml = sourceForPreview ? sourceThemedHtml : displayingCurrent
     ? savedThemedHtml : waitingForLibrary || loading ? null : themedHtml
   const canvasTitle = mode === 'delta' ? '架构对比' : sourceForPreview ? '源码预览' : displayingCurrent && current ? current.name : '架构图'
+  const canvasSelection = displayingCurrent && current ? `saved:${current.id}` : canvasKey
   const lookupCommit = mode === 'snapshot' && !displayingCurrent && canvas?.key === canvasKey ? canvas.commit : undefined
   const lookupSource = mode === 'delta'
     ? `架构对比 · ${baseRef === 'HEAD' ? '工作区' : baseRef} → ${headRef === 'HEAD' ? '工作区' : headRef}`
@@ -425,28 +440,7 @@ export default function ArchitectureView({
               UA 图谱
             </button>
           </div>
-          {uaMode ? (
-            <>
-              <div className="ua-source-controls">
-                <label className="av-field" title="图谱来源">
-                  <select aria-label="图谱来源" value={uaSource} onChange={(e) => setUASource(e.target.value === 'workspace' ? 'workspace' : 'git')}>
-                    <option value="git">Git 版本</option>
-                    <option value="workspace">工作区预览</option>
-                  </select>
-                </label>
-                {uaSource === 'workspace' && <div className="ua-status-host" ref={setUAStatusHost} />}
-              </div>
-              {uaSource === 'git' && <>{canCompare ? (
-                <label className="av-field" title="Git 版本">
-                  <select aria-label="Git 版本" value={uaRef} onChange={(e) => setUARef(e.target.value)}>
-                    {uaRefOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                  </select>
-                </label>
-              ) : <span className="av-current-label">已提交的图谱</span>}
-                <div className="ua-status-host" ref={setUAStatusHost} />
-              </>}
-            </>
-          ) : mode === 'delta' ? (
+          {uaMode ? <div className="ua-status-host" ref={setUAStatusHost} /> : mode === 'delta' ? (
             <>
               <label className="av-field">
                 基准
@@ -511,13 +505,13 @@ export default function ArchitectureView({
           </div>
         </div>
         <div className="av-body av-ai-main">
-          {uaMode ? ((active || retainUA) && <UAViewerPane key={JSON.stringify([projectId, uaSource, uaRequestRef])}
-            projectId={projectId} mode={uaSource} refName={uaRequestRef} theme={theme} refreshSeq={refreshSeq} toolbarHost={uaToolbarHost} statusHost={uaStatusHost}
+          {uaMode ? ((active || retainUA) && <UAViewerPane key={projectId}
+            projectId={projectId} theme={theme} refreshSeq={refreshSeq} toolbarHost={uaToolbarHost} statusHost={uaStatusHost}
             domainRevision={uaDomainRevision} onDomainChat={aiPanelHost ? openUADomainChat : undefined}
             active={active} onPresentationChange={changePresentation} onKnowledgeLookup={onKnowledgeLookup} />) : mode === 'insights' ? <ArchInsightsView projectId={projectId} hasHistory={canCompare} refName={snapRef} refreshSeq={refreshSeq} /> : emptyDraft ? (
-            <div className="av-empty-draft" role="region" aria-label="空白架构图" />
+            <div className="av-empty-draft" key={canvasSelection} role="region" aria-label="待生成的架构图"><Logo size={72} /></div>
           ) : (
-            canvasError ? <div className="hv-empty">{canvasError}</div> : <ArchitectureFrame html={canvasHtml} title={canvasTitle}
+            canvasError ? <div className="hv-empty">{canvasError}</div> : <ArchitectureFrame key={canvasSelection} html={canvasHtml} title={canvasTitle}
               active={active}
               name={`architecture:${projectId}`} placeholder={canvasPlaceholder} onPresentationChange={changePresentation}
               onNodeSelection={setSelectedNode} />
@@ -525,11 +519,11 @@ export default function ArchitectureView({
         </div>
       </div>
       {aiPanelHost && createPortal(
-        <ArchAiPanel projectId={projectId} projectKey={projectKey} contextRef={uaMode ? uaSource === 'workspace' ? '当前工作区' : uaRequestRef
+        <ArchAiPanel projectId={projectId} projectKey={projectKey} contextRef={uaMode ? '当前工作区'
           : displayingCurrent && current ? current.name : mode === 'delta' ? `${baseRef} → ${headRef}`
             : !canCompare ? '当前目录' : snapRef === 'HEAD' ? 'HEAD · 工作区' : snapRef}
           getContext={getAiContext} onSource={setAiSource} onRendered={saveAiDiagram}
-          ua={uaMode ? { mode: uaSource, request: uaAiRequest, unavailable: Boolean(uaUnavailable), onGenerated: () => setUADomainRevision((value) => value + 1) } : undefined} />,
+          ua={uaMode ? { request: uaAiRequest, unavailable: Boolean(uaUnavailable), onGenerated: () => setUADomainRevision((value) => value + 1) } : undefined} />,
         aiPanelHost
       )}
     </>

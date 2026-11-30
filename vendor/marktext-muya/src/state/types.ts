@@ -115,6 +115,7 @@ export interface ITableRowState {
 
 export interface ITableCellMeta {
     align: string; // 'none' | 'left' | 'center' | 'right';
+    paint?: import('./tableCellPaint').TableCellPaint;
 }
 
 export interface ITableCellState {

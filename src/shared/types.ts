@@ -162,6 +162,7 @@ export const DOC_FORMAT_GROUPS: DocFormatGroup[] = [
   { key: 'html', label: 'HTML', exts: ['.html', '.htm'] },
   { key: 'txt', label: '纯文本', exts: ['.txt'] },
   { key: 'excel', label: 'Excel', exts: ['.xlsx', '.xls'] },
+  { key: 'word', label: 'Word', exts: ['.docx'] },
   { key: 'csv', label: 'CSV', exts: ['.csv'] },
   { key: 'log', label: '日志', exts: ['.log'] }
 ]

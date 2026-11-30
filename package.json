@@ -1,6 +1,6 @@
 {
   "name": "timber",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Timber —— 项目理解工具：Git 历史 × 架构图 × 代码阅读 × 文档渲染，看清每一次提交如何塑造你的项目",
   "author": "Winchell.Hu <winchell.hu@outlook.com>",
   "license": "MIT",
@@ -32,6 +32,7 @@
     "test:code": "node scripts/build-code-tools.mjs && node scripts/test-code-intelligence.mjs && node scripts/test-code-navigation.mjs && node scripts/test-local-code-index.mjs",
     "test:code:ui": "node scripts/smoke-code.cjs",
     "test:resources:ui": "node scripts/smoke-resource-tree.cjs",
+    "test:editor-features:ui": "node scripts/smoke-editor-features.cjs",
     "test:markdown": "node scripts/test-markdown.mjs",
     "test:fonts": "node scripts/test-fonts.mjs",
     "test:markdown:ui": "node scripts/smoke-markdown.cjs",
@@ -45,6 +46,7 @@
     "@muyajs/core": "file:./vendor/marktext-muya",
     "codemirror": "^5.65.20",
     "docx": "^9.15.0",
+    "docx-preview": "0.4.1",
     "electron-updater": "^6.8.9",
     "font-list": "2.1.0",
     "highlight.js": "^11.10.0",

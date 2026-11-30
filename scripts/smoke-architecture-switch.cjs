@@ -70,12 +70,16 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   })
 
   let releaseRender
+  let shortRenders = 0
   const register = ipcMain.handle.bind(ipcMain)
   const pauseLayout = '<script>const originalLayout = Archify.layoutStability.whenStable; ' +
     'Archify.layoutStability.whenStable = () => new Promise((resolve, reject) => {' +
     'window.releaseTestLayout = () => originalLayout().then(resolve, reject); });</script>'
   ipcMain.handle = (channel, handler) => register(channel, channel === 'arch:render' ? async (event, ...args) => {
-    if (!args[1].endsWith(':long')) return handler(event, ...args)
+    if (!args[1].endsWith(':long')) {
+      if (args[1].endsWith(':short')) shortRenders++
+      return handler(event, ...args)
+    }
     await new Promise(resolve => { releaseRender = resolve })
     const rendered = await handler(event, ...args)
     return rendered.html ? { ...rendered, html: rendered.html.replace('</body>', pauseLayout + '</body>') } : rendered
@@ -111,7 +115,8 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
 
     await openDiagram(long)
     await wait(() => !!releaseRender, 'Next diagram did not request rendering')
-    assert.deepEqual(await snapshot(), first, 'The old canvas disappeared or moved during rendering')
+    assert.deepEqual(await snapshot(), { rect: first.rect, title: null }, 'Selection should immediately hide the previous diagram')
+    assert.equal(await evaluate('document.querySelector(".av-canvas")?.getAttribute("aria-busy")'), 'true')
     releaseRender()
     await until('!!document.querySelector(".av-frame-preload")', 'The next diagram was not preloaded')
     const pendingName = await evaluate('window.savedTestPreview = document.querySelector(".av-frame-preload"); window.savedTestPreview.name')
@@ -120,7 +125,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       pending = win.webContents.mainFrame.frames.find(frame => frame.name === pendingName)
       return pending?.executeJavaScript('typeof window.releaseTestLayout === "function"')
     }, 'The inner layout did not begin')
-    assert.deepEqual(await snapshot(), first, 'The next canvas became visible before its layout settled')
+    assert.deepEqual(await snapshot(), { rect: first.rect, title: null }, 'An unsettled diagram should not be shown early')
     assert.equal(await evaluate('getComputedStyle(window.savedTestPreview).opacity'), '0')
     await pending.executeJavaScript('window.releaseTestLayout(); undefined')
     await until('document.querySelector(".av-frame")?.title === ' + JSON.stringify(long), 'The new diagram was not revealed')
@@ -130,6 +135,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await openDiagram(short)
     await until('document.querySelector(".av-frame")?.title === ' + JSON.stringify(short), 'Switching back did not reopen the first diagram')
     assert.deepEqual(await snapshot(), first, 'The canvas moved when switching back')
+    assert.equal(shortRenders, 1, 'Returning to a recent saved diagram reran Archify')
 
     const setAppearance = async (name) => {
       await click('.tb-set[title="设置"]')
@@ -249,6 +255,6 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       return false
     }, 'The visible Before graph did not fill the presentation')
     await waitStage(false)
-    console.log('PASS: continuous architecture canvas switches, shared themes, fullscreen controls and scaled architecture/Delta graphs')
+    console.log('PASS: immediate architecture selection, cached repeat renders, shared themes, fullscreen and scaled architecture/Delta graphs')
   }).then(() => app.quit(), error => { console.error(error.stack); process.exitCode = 1; app.quit() })
 }

@@ -1,4 +1,5 @@
 import type { TBlockSeparation } from './blockBoundary';
+import { writeTableCellPaint } from './tableCellPaint';
 import type {
     IAtxHeadingState,
     IBlockQuoteState,
@@ -546,7 +547,7 @@ export default class ExportMarkdown {
 
         for (const rowState of state.children) {
             tableData.push(
-                rowState.children.map(cell => escapeText(cell.text.trim())),
+                rowState.children.map(cell => writeTableCellPaint(escapeText(cell.text.trim()), cell.meta.paint)),
             );
         }
 

@@ -1,4 +1,5 @@
 import type { ArchSpec } from '../shared/types'
+import { architecturePrimaryFlow, semanticArchitectureCells } from './architecture-composition.ts'
 
 type Point = [number, number]
 type Cell = { row: number; col: number }
@@ -6,6 +7,25 @@ type Side = 'left' | 'right' | 'top' | 'bottom'
 type Component = NonNullable<ArchSpec['components']>[number]
 type Connection = NonNullable<ArchSpec['connections']>[number]
 type Box = { x: number; y: number; width: number; height: number }
+
+const routeFields = ['fromSide', 'toSide', 'via', 'route', 'channelX', 'channelY', 'labelAt', 'labelDx', 'labelDy', 'labelSegment'] as const
+
+export function hasAuthoredArchitectureRoutes(spec: ArchSpec): boolean {
+  return (spec.connections ?? []).some((edge) => routeFields.some((field) => edge[field] !== undefined))
+}
+
+/** Retry routing without throwing out a usable authored composition. */
+export function withAutomaticArchitectureRoutes(spec: ArchSpec): ArchSpec {
+  return {
+    ...spec,
+    meta: { ...spec.meta, quality_profile: 'showcase' },
+    connections: (spec.connections ?? []).map((edge) => {
+      const automatic = { ...edge }
+      for (const field of routeFields) delete automatic[field]
+      return automatic
+    }),
+  }
+}
 
 const ORIGIN = 44
 const CARD_HEIGHT = 80
@@ -20,6 +40,10 @@ function labelWidth(label: string): number {
   return Math.max(30, textUnits(label) * 4.8 + 10)
 }
 
+function layoutGap(links: Connection[]): number {
+  return links.reduce((max, edge) => Math.max(max, edge.label ? Math.ceil(labelWidth(edge.label) + 24) : 0), 92)
+}
+
 /** The old repair overwrote positions but left the AI's row/col hints intact. */
 export function isLegacySingleColumnRepair(spec: ArchSpec): boolean {
   const nodes = spec.components ?? []
@@ -30,6 +54,19 @@ export function isLegacySingleColumnRepair(spec: ArchSpec): boolean {
       node.size?.[0] === width && node.size?.[1] === 80) &&
     (spec.connections ?? []).every((edge, i) => edge.fromSide === 'right' &&
       edge.via?.[0]?.[0] === 88 + width + 20 * i)
+}
+
+/** Identify the previous rectangular repair without treating freehand saves as generated grids. */
+export function isLegacyLandscapeRepair(spec: ArchSpec): boolean {
+  const nodes = spec.components ?? []
+  const links = spec.connections ?? []
+  const width = nodes[0]?.size?.[0]
+  if (nodes.length < 2 || typeof width !== 'number' || !Number.isFinite(width) || spec.layout ||
+    spec.meta?.quality_profile !== 'standard' || !links.every((edge) => edge.via?.length)) return false
+  const gap = layoutGap(links)
+  return nodes.every((node) => Number.isInteger(node.row) && Number.isInteger(node.col) &&
+    node.size?.[0] === width && node.size[1] === CARD_HEIGHT &&
+    node.pos?.[0] === ORIGIN + node.col! * (width + gap) && node.pos[1] === ORIGIN + node.row! * (CARD_HEIGHT + ROW_GAP))
 }
 
 function authoredCells(nodes: Component[]): Cell[] | null {
@@ -133,34 +170,62 @@ function placeLabel(label: string, points: Point[], boxes: Box[], placed: Box[],
   return result
 }
 
-/** Compact, deterministic fallback. All routes stay in the gutters between cards. */
+/** Allocate a reading rail and whole region blocks before drawing any routes. */
 export function createSafeArchitectureSpec(source: ArchSpec): ArchSpec {
   const nodes = source.components ?? []
   const ids = new Set(nodes.map((node) => node.id))
   const links = (source.connections ?? []).filter((edge) => ids.has(edge.from) && ids.has(edge.to))
-  const width = nodes.reduce((max, node) => Math.max(max, Math.ceil(Math.max(
+  const boundaries = (source.boundaries ?? []).map((boundary) => ({
+    ...boundary, wraps: boundary.wraps?.filter((id) => ids.has(id)) ?? []
+  })).filter((boundary) => boundary.wraps.length)
+  const spine = architecturePrimaryFlow(nodes, links)
+  const semantic = semanticArchitectureCells(nodes, boundaries, links, spine)
+  const main = new Set(spine)
+  const measure = (node: Component) => Math.ceil(Math.max(
     textUnits(node.label) * 6.6 - 8, textUnits(node.sublabel) * 3.6 + 8, textUnits(node.tag) * 3.6 + 8
-  ) + 16)), 160)
-  const gap = links.reduce((max, edge) => Math.max(max, edge.label ? Math.ceil(labelWidth(edge.label) + 24) : 0), 92)
-  const { cells, cols, rows } = chooseGrid(nodes, width, gap)
-  const cardX = (col: number) => ORIGIN + col * (width + gap)
-  const cardY = (row: number) => ORIGIN + row * (CARD_HEIGHT + ROW_GAP)
-  const columnStart = (aisle: number) => cardX(aisle) - gap
-  const rowStart = (aisle: number) => cardY(aisle) - ROW_GAP
+  ) + 16)
+  const uniform = nodes.reduce((max, node) => Math.max(max, measure(node)), 160)
+  const pad = boundaries.reduce((max, boundary) => Math.max(max, boundary.pad ?? 30), 0)
+  const gap = Math.max(layoutGap(links), semantic && pad ? 2 * pad + 32 : 0)
+  const origin = semantic ? Math.max(ORIGIN, pad + 40) : ORIGIN
+  const { cells, cols, rows } = semantic ? {
+    cells: semantic,
+    cols: Math.max(...semantic.map(({ col }) => col)) + 1,
+    rows: Math.max(...semantic.map(({ row }) => row)) + 1,
+  } : chooseGrid(nodes, uniform, gap)
+  const sizes: Point[] = nodes.map((node) => semantic ? [Math.max(main.has(node.id) ? 174 : 144, measure(node)),
+    main.has(node.id) ? CARD_HEIGHT : 68] : [uniform, CARD_HEIGHT])
+  const widths = Array<number>(cols).fill(0)
+  const heights = Array<number>(rows).fill(0)
+  cells.forEach(({ row, col }, i) => {
+    widths[col] = Math.max(widths[col], sizes[i][0])
+    heights[row] = Math.max(heights[row], sizes[i][1])
+  })
+  const offsets = (tracks: number[], gutter: number) => tracks.reduce((positions, size) => {
+    positions.push(positions[positions.length - 1] + size + gutter)
+    return positions
+  }, [origin])
+  const x = offsets(widths, gap)
+  const y = offsets(heights, ROW_GAP)
+  const columnStart = (aisle: number) => x[aisle] - gap
+  const rowStart = (aisle: number) => y[aisle] - ROW_GAP
   const components = nodes.map((node, i) => {
     const { row, col } = cells[i]
-    return { ...node, row, col, pos: [cardX(col), cardY(row)] as Point, size: [width, CARD_HEIGHT] as Point }
+    const [width, height] = sizes[i]
+    const pos: Point = [x[col] + (widths[col] - width) / 2, y[row] + (heights[row] - height) / 2]
+    return { ...node, row, col, pos, size: sizes[i] }
   })
   const byId = new Map(components.map((node) => [node.id, node]))
-  const boxes = components.map(({ pos: [x, y] }) => ({ x, y, width, height: CARD_HEIGHT }))
+  const boxes = components.map(({ pos: [x, y], size: [width, height] }) => ({ x, y, width, height }))
   const usedLabels: Box[] = []
   const verticalLane = lanes()
   const horizontalLane = lanes()
   const directed = new Set(links.map((edge) => JSON.stringify([edge.from, edge.to])))
   const anchor = (node: typeof components[number], side: Side): Point => {
     const [x, y] = node.pos
-    if (side === 'top' || side === 'bottom') return [x + width / 2, y + (side === 'bottom' ? CARD_HEIGHT : 0)]
-    return [x + (side === 'right' ? width : 0), y + CARD_HEIGHT / 2]
+    const [width, height] = node.size
+    if (side === 'top' || side === 'bottom') return [x + width / 2, y + (side === 'bottom' ? height : 0)]
+    return [x + (side === 'right' ? width : 0), y + height / 2]
   }
   const connections = links.map((edge): Connection => {
     const from = byId.get(edge.from)!
@@ -204,16 +269,13 @@ export function createSafeArchitectureSpec(source: ArchSpec): ArchSpec {
       const endX = columnStart(endAisle) + gap * verticalLane(endAisle, end[1], y)
       via = [[startX, start[1]], [startX, y], [endX, y], [endX, end[1]]]
     }
-    const next = { ...edge, fromSide, toSide, via }
-    for (const field of ['route', 'channelX', 'channelY', 'labelAt', 'labelDx', 'labelDy', 'labelSegment'] as const) delete next[field]
+    const next = { ...edge }
+    for (const field of routeFields) delete next[field]
+    Object.assign(next, { fromSide, toSide, via })
     if (edge.label) next.labelAt = placeLabel(edge.label, [start, ...via, end], boxes, usedLabels, safe)
     return next
   })
   const meta = { ...source.meta, title: source.meta?.title || '项目架构', output: 'architecture.html', quality_profile: 'standard' }
-  delete meta.repository
   delete meta.viewBox
-  const boundaries = (source.boundaries ?? []).map((boundary) => ({
-    ...boundary, wraps: boundary.wraps?.filter((id) => ids.has(id)) ?? []
-  })).filter((boundary) => boundary.wraps.length)
   return { ...source, meta, components, boundaries, connections, layout: undefined }
 }

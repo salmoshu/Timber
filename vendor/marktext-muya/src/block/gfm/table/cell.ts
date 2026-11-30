@@ -5,6 +5,7 @@ import type TableCellContent from '../../content/tableCell';
 import type Row from './row';
 import type TableInner from './table';
 import { mixins } from '../../../utils';
+import { applyTableCellPaint } from '../../../state/tableCellPaint';
 import { LinkedList } from '../../base/linkedList/linkedList';
 import Parent from '../../base/parent';
 import LeafQueryBlock from '../../mixins/leafQueryBlock';
@@ -71,6 +72,22 @@ class TableBodyCell extends Parent {
         };
         this.classList = ['mu-table-cell'];
         this.createDomNode();
+        applyTableCellPaint(this.domNode!, meta.paint);
+    }
+
+    setPaint(paint: ITableCellMeta['paint']): void {
+        if (!this.muya.canMutate || !this.domNode)
+            return;
+        const previous = { ...this.meta };
+        const next = { ...previous };
+        if (paint && (paint.background || paint.foreground))
+            next.paint = paint;
+        else delete next.paint;
+        if (previous.paint?.background === next.paint?.background && previous.paint?.foreground === next.paint?.foreground)
+            return;
+        this.meta = next;
+        applyTableCellPaint(this.domNode, next.paint);
+        this.transactions.replaceOperation([...this.path, 'meta'], previous, next);
     }
 
     override getState(): ITableCellState {
