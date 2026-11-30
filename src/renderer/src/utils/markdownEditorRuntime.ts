@@ -56,7 +56,7 @@ export function getMarkdownEditor(): MarkdownEditorRuntime | null {
   return activeEditor
 }
 
-/** Persist pending Muya transactions before draft snapshots and mode changes. */
+/** Capture the live editor state before draft snapshots and mode changes. */
 export function flushMarkdownEditor(): void {
   activeEditor?.flush()
 }

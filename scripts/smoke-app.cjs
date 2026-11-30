@@ -725,10 +725,19 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
         const cm = document.querySelector('.virtual-source .CodeMirror').CodeMirror
         return cm.getCursor().line > cm.lineCount() - 10 && cm.getScrollInfo().top > 1000
       })()`), 'Outline jump did not reach the late source heading')
-      await selectTab('second.markdown')
+      const sourceTop = await evaluate(`(() => {
+        const cm = document.querySelector('.virtual-source .CodeMirror').CodeMirror
+        cm.scrollTo(0, 5000)
+        const top = cm.getScrollInfo().top
+        // Switch in the same task, before the browser can send the scroll event.
+        const next = [...document.querySelectorAll('.doc-tab')].find(tab => tab.querySelector('.tab-name').textContent === 'second.markdown')
+        next.click()
+        return top
+      })()`)
+      check(sourceTop > 1000, 'The virtual source did not reach the requested viewport')
       await wait(() => evaluate("document.querySelector('.prose')?.textContent.includes('second-open')"), 'The source tab did not release the workspace')
       await selectTab(longDoc)
-      await wait(() => evaluate("document.querySelector('.virtual-source .CodeMirror')?.CodeMirror.getScrollInfo().top > 1000"), 'Virtual source lost its scroll position after a tab switch')
+      await wait(() => evaluate(`Math.abs((document.querySelector('.virtual-source .CodeMirror')?.CodeMirror.getScrollInfo().top ?? 0) - ${sourceTop}) < 120`), 'Virtual source lost its scroll position after a tab switch')
       await selectTab('second.markdown')
       await evaluate("document.querySelector('[aria-label=分页预览]').click()")
       await wait(() => evaluate("document.querySelector('.paged-preview[data-ready=true]') && document.querySelector('.focus-outline-item')?.textContent === 'second-open'"), 'The focus outline did not work in paged preview')

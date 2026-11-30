@@ -62,7 +62,7 @@ export default function EditorPane() {
     })
     if (saved) {
       cm.setHistory(saved.history)
-      cm.setSelections(saved.selections)
+      cm.setSelections(saved.selections, undefined, { scroll: false })
       if (saved.value !== initialValue) cm.replaceRange(initialValue, { line: 0, ch: 0 }, cm.posFromIndex(saved.value.length), 'mode-change')
     }
     cmRef.current = cm
@@ -73,7 +73,8 @@ export default function EditorPane() {
     const rememberScroll = (): void => {
       // Passive effect cleanup can run after React detached the scroller, when scrollTop reads as zero.
       if (!cm.getWrapperElement().isConnected) return
-      const { left, top } = cm.getScrollInfo()
+      const { left, top, clientHeight } = cm.getScrollInfo()
+      if (!clientHeight) return
       scroll = { left, top }
     }
     if (large) {
@@ -81,7 +82,9 @@ export default function EditorPane() {
       cm.scrollTo(scroll.left, scroll.top)
       cm.on('scroll', rememberScroll)
     }
-    const runtime = createSourceRuntime(cm)
+    // The DOM scroll event may still be queued when a tab switch unmounts us.
+    // Sample the live viewport synchronously in the same flush as the draft.
+    const runtime = createSourceRuntime(cm, large ? rememberScroll : undefined)
     registerMarkdownEditor(runtime)
 
     const onChange = (): void => {

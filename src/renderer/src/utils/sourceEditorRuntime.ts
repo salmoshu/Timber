@@ -21,7 +21,7 @@ export function applyCodeMirrorCommand(cm: CodeMirror.Editor, request: MarkdownC
   applyCodeMirrorEdit(cm, change)
 }
 
-export function createSourceRuntime(cm: CodeMirror.Editor): MarkdownEditorRuntime {
+export function createSourceRuntime(cm: CodeMirror.Editor, flush?: () => void): MarkdownEditorRuntime {
   let matches: TextMatch[] = []
   let current = -1
   let query = ''
@@ -37,7 +37,7 @@ export function createSourceRuntime(cm: CodeMirror.Editor): MarkdownEditorRuntim
     kind: 'source',
     root: cm.getWrapperElement(),
     getValue: () => cm.getValue(),
-    flush: () => undefined,
+    flush: flush ?? (() => undefined),
     focus: () => cm.focus(),
     execute: (request) => applyCodeMirrorCommand(cm, request),
     getSelectionOffsets: () => ({ start: cm.indexFromPos(cm.getCursor('from')), end: cm.indexFromPos(cm.getCursor('to')) }),
