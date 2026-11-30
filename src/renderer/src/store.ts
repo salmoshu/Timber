@@ -9,13 +9,14 @@ import {
   loadRemotes,
   reestablishRemote,
   remoteBase,
+  remoteProjectRoute,
   saveRemotes,
   syncRemoteProjects,
   teardownRemote,
   type ConnectParams,
   type LogLine
 } from './utils/remote'
-import { applyAppearance, loadSettings, saveSettings, type AppSettings } from './utils/settings'
+import { applyAppearance, filterDocsForProject, filterKeyForProject, loadSettings, saveSettings, type AppSettings } from './utils/settings'
 import { pruneRecentFiles, pushRecentFile, remapRecentFiles } from './utils/local-store'
 import { DOC_FORMAT_GROUPS } from '@shared/types'
 import { flushMarkdownEditor } from './utils/markdownEditorRuntime'
@@ -415,6 +416,7 @@ interface State {
   filter: string
   /** 文件树中选中的目录（「＋」新建的目标；null/'' = 项目根，文档树与源码树共享） */
   selectedDir: string | null
+  resourceReveal: { projectId: string; path: string } | null
   tabs: DocTab[]
   activeTabId: string | null
   activeDoc: DocContent | null
@@ -539,6 +541,7 @@ interface State {
   patchActiveTab(patch: Partial<DocTab>): void
 
   setFilter(f: string): void
+  revealResourceFile(projectId: string, path: string): void
   setSelectedDir(p: string | null): void
   setMode(m: ViewMode): void
   setDraft(d: string): void
@@ -584,7 +587,7 @@ export function apiFor<T = unknown>(
     const base = remoteBase(remote)
     const token = remote.token
     return (method: string, path: string, body?: unknown, opts?: ApiOpts) =>
-      apiWith<T>(base, token, method, path.split(remote.id + ':').join(''), body, opts)
+      apiWith<T>(base, token, method, remoteProjectRoute(path, remote.id), body, opts)
   }
   return (method: string, path: string, body?: unknown, opts?: ApiOpts) =>
     api<T>(method, path, body, opts)
@@ -648,6 +651,7 @@ export const useStore = create<State>((set, get) => ({
   saving: false,
   annotations: [],
   annPanelOpen: true,
+  resourceReveal: null,
   composeQuote: null,
   toasts: [],
   settings: loadSettings(),
@@ -1212,6 +1216,7 @@ export const useStore = create<State>((set, get) => ({
       draft: '',
       dirty: false,
       resourceFocused: false,
+      resourceReveal: null,
       annotations: [],
       composeQuote: null,
       selectedDir: null,
@@ -1263,7 +1268,7 @@ export const useStore = create<State>((set, get) => ({
     if (!projectId) return
     const pinned = opts?.pinned === true
     const ext = (path.split('.').pop() ?? '').toLowerCase()
-    const mode = MARKDOWN_EXTS.has(ext) ? s.settings.defaultMode : BINARY_EXT_SET.has(ext) ? 'read' : 'source'
+    const mode = MARKDOWN_EXTS.has(ext) || BINARY_EXT_SET.has(ext) ? 'read' : 'source'
 
     // 已开同路径标签：激活（双击则顺带固定）
     const existing = s.tabs.find((t) => t.path === path)
@@ -1429,6 +1434,21 @@ export const useStore = create<State>((set, get) => ({
 
   setFilter(f) {
     set({ filter: f })
+  },
+
+  revealResourceFile(projectId, input) {
+    const s = get()
+    const project = s.projects.find(({ id }) => id === projectId)
+    const path = input.replace(/\\/g, '/')
+    if (!project || projectId !== s.activeProjectId || workspaceView(s) !== 'resources' ||
+        path.length > 4096 || path.split('/').some((part) => !part || part === '.' || part === '..')) return
+    if (filterDocsForProject(s.settings, project) && !isDocumentTabPath(path, s.settings)) {
+      s.setSetting('resourceFilterDocsByProject', {
+        ...s.settings.resourceFilterDocsByProject, [filterKeyForProject(project)]: false
+      })
+    }
+    if (!s.annPanelOpen) s.toggleAnnPanel()
+    set({ resourceFocused: false, filter: '', resourceReveal: { projectId, path } })
   },
 
   setSelectedDir(p) {

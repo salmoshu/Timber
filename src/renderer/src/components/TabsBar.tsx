@@ -87,6 +87,10 @@ export default function TabsBar({ children, afterFocus }: { children?: ReactNode
       { key: 'close-others', label: '关闭其他标签', onClick: () => closeOtherTabs(t.id) },
       { key: 'close-right', label: '关闭右侧标签', onClick: () => closeTabsToRight(t.id) },
       { key: 'close-all', label: '关闭所有标签', onClick: () => void closeAllTabs() },
+      ...(project ? [{
+        key: 'reveal-in-tree', label: '在文件树中显示', separatorBefore: true,
+        onClick: () => useStore.getState().revealResourceFile(project.id, t.path)
+      }] : []),
       {
         key: 'copy-path',
         label: '复制路径',

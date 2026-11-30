@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { UAViewerDomainSource, UAViewerMode, UAViewerOpenOptions, UAViewerSession, UAViewerView } from '@shared/types'
-import { api } from '../api'
+import { apiFor, useStore } from '../store'
+import { remoteBase } from '../utils/remote'
 import { architectureAppearance } from '../utils/architectureAppearance'
 import { hasDialog } from '../utils/dialogs'
 import { fixedCommit, readGraphNode, type GraphNode, type KnowledgeLookup } from '../utils/exploreKnowledge'
@@ -18,8 +19,10 @@ type ViewerState =
   | { kind: 'error'; message: string; duringGeneration: boolean }
 
 export function uaViewerUnavailableReason(projectId: string): string | null {
-  if (projectId.includes(':')) return 'UA 图谱暂只支持本地项目。'
   if (!window.timber?.openUAViewer || !window.timber.closeUAViewer) return 'UA 图谱需要 Timber 桌面应用。'
+  if (projectId.includes(':') && !useStore.getState().remotes.some((remote) => remote.connected && projectId.startsWith(remote.id + ':'))) {
+    return '请先连接此远程项目。'
+  }
   return null
 }
 
@@ -47,6 +50,7 @@ export default function UAViewerPane({
   onKnowledgeLookup(lookup: KnowledgeLookup): void
 }) {
   const unavailable = uaViewerUnavailableReason(projectId)
+  const remote = useStore((state) => state.remotes.find((entry) => entry.connected && projectId.startsWith(entry.id + ':')))
   const workspace = mode === 'workspace'
   const frame = useRef<HTMLIFrameElement>(null)
   const presentationButton = useRef<HTMLButtonElement>(null)
@@ -136,7 +140,8 @@ export default function UAViewerPane({
     const bridge = window.timber
     if (!bridge) throw new Error('图谱查看器尚未就绪')
     signal.throwIfAborted()
-    const current = await bridge.openUAViewer(projectId, refName, mode, options)
+    const current = await bridge.openUAViewer(projectId, refName, mode, options,
+      remote ? { id: remote.id, base: remoteBase(remote), token: remote.token } : undefined)
     if (signal.aborted || (requireGenerated && current.domainOrigin !== 'timber')) {
       closeSession(current)
       signal.throwIfAborted()
@@ -149,7 +154,7 @@ export default function UAViewerPane({
     // the current iframe or lose the user's position in the graph.
     setState({ kind: 'ready', session: { ...current, url: uaViewerURL(current.url) } })
     if (previous && previous.sessionId !== current.sessionId) closeSession(previous)
-  }, [mode, projectId, refName])
+  }, [mode, projectId, refName, remote])
 
   const load = useCallback((refreshStructure = false) => {
     if (unavailable) return
@@ -160,7 +165,7 @@ export default function UAViewerPane({
       const generate = async (refresh: boolean) => {
         duringGeneration = true
         if (!preserve) setState({ kind: 'generating' })
-        await api('POST', `/api/projects/${encodeURIComponent(projectId)}/ua/workspace/generate${refresh ? '?refresh=1' : ''}`, undefined, { signal })
+        await apiFor(projectId)('POST', `/api/projects/${encodeURIComponent(projectId)}/ua/workspace/generate${refresh ? '?refresh=1' : ''}`, undefined, { signal })
         signal.throwIfAborted()
         duringGeneration = false
       }
@@ -234,7 +239,7 @@ export default function UAViewerPane({
       if (controller.signal.aborted) return
       if (inFlight) { checkAgain = true; return }
       inFlight = true
-      void api<{ outdated: boolean }>('GET', path, undefined, { signal: controller.signal }).then(({ outdated }) => {
+      void apiFor<{ outdated: boolean }>(projectId)('GET', path, undefined, { signal: controller.signal }).then(({ outdated }) => {
         if (!controller.signal.aborted) setFreshness({ sessionId: readyId, outdated })
       }).catch(() => undefined).finally(() => {
         inFlight = false
@@ -279,7 +284,7 @@ export default function UAViewerPane({
     return (
       <div className="ua-viewer-state" role="status">
         <strong>正在分析当前项目并生成图谱…</strong>
-        <span>仅在本地运行，完成后会自动打开。图谱写入 .timber，不修改源码。</span>
+        <span>{remote ? '在远端运行' : '在本机运行'}，完成后会自动打开。图谱写入项目的 .timber，不修改源码。</span>
       </div>
     )
   }
@@ -349,7 +354,7 @@ export default function UAViewerPane({
         <div className="ua-graph-status" title={[graphPath, changeSummary?.files ? `${changeSummary.files} 个文件有变更，${changeSummary.matchedNodes} 个图谱节点受影响` : ''].filter(Boolean).join(' · ') || undefined}>
           {workspace ? <>
             {outdated && <strong className="ua-stale-label" title="源码在图谱生成后有变更，重新分析可同步结构图" role="status">源码已变更</strong>}
-            {!outdated && <span className="ua-graph-versions">{origin === 'timber' ? 'Timber 本地分析' : '导入的图谱'}</span>}
+            {!outdated && <span className="ua-graph-versions">{origin === 'timber' ? (remote ? 'Timber 远端分析' : 'Timber 本地分析') : '导入的图谱'}</span>}
             <button type="button" className={`ua-viewer-action ua-viewer-reanalyze${outdated ? ' ua-viewer-primary' : ''}`}
               disabled={!!pending} onClick={() => void load(true)}>
               {pending === 'structure' ? '正在分析…' : '重新分析结构图'}
@@ -363,7 +368,7 @@ export default function UAViewerPane({
       {presenting && <GraphPresentationBar title={view === 'domain' ? 'UA 业务图' : 'UA 结构图'} onExit={exitPresentation} />}
       {!feedback && !workspace && !sourceAvailable && (
         <div className="ua-viewer-hint">
-          <span role="status">分析版本在本地不可用，无法预览源码。</span>
+          <span role="status">项目所在机器无法读取分析版本，暂不能预览源码。</span>
         </div>
       )}
       {feedback}

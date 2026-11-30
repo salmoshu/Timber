@@ -2,7 +2,9 @@ import { app, protocol } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { access, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { ApiInfo, UAViewerMode, UAViewerOpenOptions, UAViewerSession, UAViewerView } from '@shared/types'
+import type { ApiInfo, UAViewerMode, UAViewerOpenOptions, UAViewerRemote, UAViewerSession, UAViewerView } from '@shared/types'
+import { timberHintsScript } from '@shared/hint-layer'
+import { uaViewerTarget } from './ua-viewer-target.js'
 import { adaptUAFreshnessLoader, uaDashboardAsset, uaFreshnessPayload } from './ua-viewer-freshness.js'
 import { adaptUAOnboarding } from './ua-viewer-onboarding.js'
 import { adaptUAViewport } from './ua-viewer-viewport.js'
@@ -34,6 +36,7 @@ interface GraphSnapshot {
 
 interface ViewerState {
   projectId: string
+  remoteInfo?: ApiInfo
   mode: UAViewerMode
   snapshot: GraphSnapshot
   filePaths: Set<string>
@@ -79,12 +82,9 @@ function projectAPI(info: ApiInfo, projectId: string, route: string, params: URL
 }
 
 export async function openUAViewer(
-  info: ApiInfo | null, projectId: string, ref: string, mode: UAViewerMode = 'git', options?: UAViewerOpenOptions
+  local: ApiInfo | null, projectKey: string, ref: string, mode: UAViewerMode = 'git', options?: UAViewerOpenOptions, remote?: UAViewerRemote
 ): Promise<UAViewerSession> {
-  if (typeof projectId !== 'string' || !/^[\w-]{1,128}$/.test(projectId)) {
-    throw new Error('UA 图谱目前仅支持本地项目')
-  }
-  if (!info) throw new Error('本地项目服务尚未就绪')
+  const { projectId, info, remoteInfo } = uaViewerTarget(local, projectKey, remote)
   if (mode !== 'git' && mode !== 'workspace') throw new Error('无效的图谱来源')
   const requestedView = options?.view
   const requestedSource = options?.domainSource
@@ -124,7 +124,7 @@ export async function openUAViewer(
   }
   const sessionId = randomBytes(24).toString('hex')
   if (viewers.size >= sessionLimit) closeUAViewer(viewers.keys().next().value!)
-  viewers.set(sessionId, { projectId, mode, snapshot, filePaths, lifetime: new AbortController() })
+  viewers.set(sessionId, { projectId, remoteInfo, mode, snapshot, filePaths, lifetime: new AbortController() })
   const overlay = snapshot.diffOverlay
   const domainOrigin = snapshot.domainGraph ? snapshot.domainOrigin ?? 'understand-anything' : undefined
   const structureAvailable = !/(?:^|\/)domain-graph\.json$/.test(snapshot.graphPath)
@@ -174,6 +174,9 @@ async function staticResponse(pathname: string): Promise<Response> {
   if (!type || !/^(?:index\.html|favicon\.(?:svg|ico)|assets\/[\w.-]+-[\w-]+\.(?:js|css|wasm|woff2?))$/.test(asset)) {
     return errorResponse(404, '没有此 Viewer 资源')
   }
+  if (asset === 'assets/timber-hints-v1.js') {
+    return new Response(timberHintsScript(false), { headers: { ...responseHeaders, 'Content-Type': type } })
+  }
   try {
     const data = await readFile(join(vendorRoot(), asset))
     const body = asset === uaDashboardAsset
@@ -220,7 +223,7 @@ export function registerUAViewer(getApiInfo: () => ApiInfo | null): void {
         const path = url.searchParams.get('path') ?? ''
         if (!path || !viewer.filePaths.has(path)) return errorResponse(404, '文件不在此图谱中')
         if (!snapshot.sourceAvailable) return errorResponse(409, workspace ? '工作区源码不可读取' : '图谱的分析提交不可读取')
-        const info = getApiInfo()
+        const info = viewer.remoteInfo ?? getApiInfo()
         if (!info) return errorResponse(503, '本地项目服务尚未就绪')
         try {
           const source = await projectAPI(info, viewer.projectId, workspace ? 'workspace/source' : 'source',

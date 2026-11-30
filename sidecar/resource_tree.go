@@ -317,9 +317,11 @@ func resourceTreePageNumber(query url.Values, key string, fallback, minimum int)
 
 func (s *server) handleResourceTreePage(w http.ResponseWriter, r *http.Request, p *Project, query url.Values) {
 	path := query.Get("dir")
+	focus := query.Get("focus")
 	offset, offsetOK := resourceTreePageNumber(query, "offset", 0, 0)
 	limit, limitOK := resourceTreePageNumber(query, "limit", resourceTreePageSize, 1)
-	if !offsetOK || !limitOK || len(query.Get("revision")) > 200 || len(query.Get("exts")) > resourceTreePathLimit {
+	if !offsetOK || !limitOK || len(query.Get("revision")) > 200 || len(query.Get("exts")) > resourceTreePathLimit ||
+		len(focus) > resourceTreePathLimit || focus == "." || focus == ".." || strings.ContainsAny(focus, "/\\\x00") {
 		writeError(w, http.StatusBadRequest, "目录分页参数无效")
 		return
 	}
@@ -347,6 +349,10 @@ func (s *server) handleResourceTreePage(w http.ResponseWriter, r *http.Request, 
 				page.Children = append(page.Children, node)
 			}
 		}
+		if focus != "" && (page.Total == 0 || focus != node.Name) {
+			writeError(w, http.StatusNotFound, "此文件不在当前资源列表中")
+			return
+		}
 		writeJSON(w, http.StatusOK, page)
 		return
 	}
@@ -357,6 +363,19 @@ func (s *server) handleResourceTreePage(w http.ResponseWriter, r *http.Request, 
 	}
 	if known := query.Get("revision"); known != "" && known != revision {
 		offset = 0
+	}
+	if focus != "" {
+		found := false
+		for index, entry := range entries {
+			if entry.name == focus {
+				offset, found = index/limit*limit, true
+				break
+			}
+		}
+		if !found {
+			writeError(w, http.StatusNotFound, "此文件或目录不在当前资源列表中")
+			return
+		}
 	}
 	page.Revision, page.Total = revision, len(entries)
 	page.Offset = min(offset, page.Total)

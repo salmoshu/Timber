@@ -1,10 +1,14 @@
 import { agentEffortChoices, type ArchAgentBackend, type ArchAgentOptions } from '../utils/archAgentOptions'
+import ModelPicker from './ModelPicker'
 
-export default function AgentOptionFields({ agent, options, apiModel, modelLabel = '模型', onChange }:
+export default function AgentOptionFields({ agent, options, configuredModel, inheritedModel, projectId, enabled, modelLabel = '模型', onChange }:
   {
     agent: ArchAgentBackend
     options: ArchAgentOptions
-    apiModel?: string
+    configuredModel?: string
+    inheritedModel?: string
+    projectId?: string | null
+    enabled?: boolean
     modelLabel?: string
     onChange: (patch: Partial<ArchAgentOptions>) => void
   }) {
@@ -12,11 +16,8 @@ export default function AgentOptionFields({ agent, options, apiModel, modelLabel
     <div className="ai-option-fields">
       <label className="ai-option-model">
         <span>{modelLabel}</span>
-        <input
-          aria-label={modelLabel} value={options.model} maxLength={200} spellCheck={false} autoComplete="off"
-          placeholder={agent === 'api' ? apiModel || '输入服务商模型名称' : '模型名称（留空跟随 CLI）'}
-          onChange={(event) => onChange({ model: event.target.value })}
-        />
+        <ModelPicker agent={agent} projectId={projectId} enabled={enabled} configured={configuredModel} inherited={inheritedModel}
+          label={modelLabel} value={options.model} onChange={(model) => onChange({ model })} />
       </label>
       {agent !== 'api' && (
         <label>

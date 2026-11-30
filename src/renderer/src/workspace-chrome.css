@@ -140,6 +140,10 @@
 .st-view .tp-layout { gap: 14px; }
 .st-view .tp-section h3 { margin-bottom: 15px; }
 
+:is(.st-hint, .tp-hint, .font-family-hint, .sb-arch-hint, .rd-hint, .paged-preview-hint, .ai-model-hint, .ua-viewer-hint) {
+  font-size: 11.5px;
+  line-height: 1.55;
+}
 /* Inputs retain the OS selector affordance and the existing keyboard handlers. */
 .st-view :is(.font-family-select, .editor-tab-size, .st-input, .ai-settings select, .ai-option-fields input, .tp-number),
 .remote-dialog .rd-row :is(input, select),

@@ -1,6 +1,8 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
+import { installTimberHints } from '@shared/hint-layer'
 import App from './App'
+import UpdateCard from './components/UpdateCard'
 import './brand-tokens.css'
 import './styles.css'
 import './prose.css'
@@ -12,8 +14,11 @@ import './chat-chrome.css'
 document.documentElement.dataset.appVersion =
   typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev'
 
+installTimberHints()
+
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <App />
+    <UpdateCard />
   </React.StrictMode>
 )

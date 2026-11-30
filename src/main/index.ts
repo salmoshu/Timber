@@ -10,7 +10,7 @@ import { UpdateService, extractReleaseNotesSection } from './updater.js'
 import { listFontFamilies } from './fonts.js'
 import { CodeLanguageService, type ServerLaunch } from './code-lsp.js'
 import { closeUAViewer, closeUAViewers, declareUAViewerScheme, openUAViewer, registerUAViewer, uaViewerScheme } from './ua-viewer.js'
-import type { ApiInfo, UAViewerMode, UAViewerOpenOptions } from '@shared/types'
+import type { ApiInfo, UAViewerMode, UAViewerOpenOptions, UAViewerRemote } from '@shared/types'
 import type { CodeDocumentInput, CodeDocumentRef, CodeLanguageId, CodePosition } from '@shared/code'
 
 let mainWindow: BrowserWindow | null = null
@@ -202,9 +202,9 @@ ipcMain.handle('api:info', () => {
   if (startupError && !apiInfo) throw new Error(startupError)
   return apiInfo
 })
-ipcMain.handle('ua-viewer:open', (event, projectId: string, ref: string, mode?: UAViewerMode, options?: UAViewerOpenOptions) => {
+ipcMain.handle('ua-viewer:open', (event, projectId: string, ref: string, mode?: UAViewerMode, options?: UAViewerOpenOptions, remote?: UAViewerRemote) => {
   if (!mainWindow || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('无法打开 UA 图谱')
-  return openUAViewer(apiInfo, projectId, ref, mode, options)
+  return openUAViewer(apiInfo, projectId, ref, mode, options, remote)
 })
 ipcMain.handle('ua-viewer:close', (event, sessionId: string) => {
   if (mainWindow && event.senderFrame === mainWindow.webContents.mainFrame) closeUAViewer(sessionId)

@@ -11,7 +11,6 @@ import ArchitectureLibraryPane from './components/ArchitectureLibraryPane'
 import { availableDiagramName, updateArchitectureLibrary } from './utils/architecture'
 import { filterKeyForProject } from './utils/settings'
 import Toasts from './components/Toasts'
-import UpdateCard from './components/UpdateCard'
 import SettingsView from './components/SettingsView'
 import ExploreSidebar, { type ExplorePane } from './components/ExploreSidebar'
 import type { KnowledgeLookup } from './utils/exploreKnowledge'
@@ -73,11 +72,9 @@ export default function App() {
     try {
       const requested = await askInput('可按用途命名。留空时自动编号。', '', '新建架构图')
       if (requested === null) return
-      const store = useStore.getState()
-      const result = store.activeProjectId === activeProjectId ? await store.ensureArchSpec('HEAD') : null
       const id = crypto.randomUUID()
       await updateArchitectureLibrary(architectureKey, (library) => ({ activeId: id, diagrams: [...library.diagrams, {
-        id, name: availableDiagramName(library, requested), spec: result?.ok ? result.spec : null, updatedAt: new Date().toISOString()
+        id, name: availableDiagramName(library, requested), spec: null, updatedAt: new Date().toISOString()
       }] }))
     } catch (error) {
       useStore.getState().toast('err', `新建架构图失败：${error instanceof Error ? error.message : String(error)}`)
@@ -230,7 +227,6 @@ export default function App() {
       </div>
       <AppDialog />
       <Toasts />
-      <UpdateCard />
     </div>
   )
 }

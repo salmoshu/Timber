@@ -1669,8 +1669,7 @@ body.col-resizing iframe, body.col-resizing webview { pointer-events: none; }
 .av-new-diagram { color: var(--arch-accent); background: var(--accent-soft); border-color: transparent; font-weight: 600; }
 .av-source:hover, .av-new-diagram:hover { border-color: var(--arch-accent); }
 .av-new-diagram:disabled, .sb-arch-new:disabled { opacity: .5; cursor: default; }
-.av-empty-draft { flex-direction: column; gap: 10px; text-align: center; padding: 30px; }
-.av-empty-draft .av-new-diagram { align-self: center; }
+.av-empty-draft { width: 100%; height: 100%; }
 .av-body { flex: 1; min-height: 0; position: relative; }
 .av-canvas { position: absolute; inset: 0; overflow: hidden; }
 .av-frame, .av-frame-preload { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }

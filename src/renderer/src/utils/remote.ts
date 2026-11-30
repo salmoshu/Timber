@@ -44,7 +44,19 @@ export function saveRemotes(list: RemoteConfig[]): void {
 }
 
 export function remoteBase(r: RemoteConfig): string {
-  return `http://${r.host}:${r.port}`
+  const host = r.host.includes(':') && !r.host.startsWith('[') ? `[${r.host}]` : r.host
+  return `http://${host}:${r.port}`
+}
+
+/** Replace only the project segment, including callers that URL-encode it. */
+export function remoteProjectRoute(path: string, remoteId: string): string {
+  return path.replace(/^\/api\/projects\/([^/?#]+)/, (match, segment: string) => {
+    try {
+      const projectId = decodeURIComponent(segment)
+      const prefix = remoteId + ':'
+      return projectId.startsWith(prefix) ? '/api/projects/' + encodeURIComponent(projectId.slice(prefix.length)) : match
+    } catch { return match }
+  })
 }
 
 function newId(): string {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { archRuntimeOptionsForAgent, loadArchAgentPreferences } from '../src/renderer/src/utils/archAgentOptions.ts'
+import { archRuntimeOptionsForAgent, loadArchAgentPreferences, modelChoices } from '../src/renderer/src/utils/archAgentOptions.ts'
 
 const options = {
   agent: 'auto',
@@ -44,4 +44,15 @@ test('Legacy Kimi selection preserves its model and migrates separate Codex runt
   assert.equal(prefs.providers.codex.effort, '')
   assert.equal(prefs.providers.codex.speed, 'priority')
   assert.equal(prefs.providers.codex.permission, 'workspace-write')
+})
+
+test('Model preferences migrate and merge independently per provider', () => {
+  const { models } = loadArchAgentPreferences({ models: {
+    codex: { hidden: ['model-a', 'model-a', ''], custom: [' local-model ', 'model-b', 'bad\nname'] }
+  } })
+  assert.deepEqual(models.kimi, { hidden: [], custom: [] })
+  assert.deepEqual(models.codex, { hidden: ['model-a'], custom: ['local-model', 'model-b'] })
+  assert.deepEqual(modelChoices([{ id: 'model-b', label: 'Model B', default: true }], models.codex, 'legacy-name'), [
+    { id: 'model-b', label: 'Model B', default: true }, { id: 'local-model', label: 'local-model' }, { id: 'legacy-name', label: 'legacy-name' }
+  ])
 })

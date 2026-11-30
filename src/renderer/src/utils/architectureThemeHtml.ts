@@ -17,9 +17,10 @@ function stampTheme(markup: string, scheme: Scheme, style: string, escaped = fal
     .replace(head, (close) => (escaped ? escapeAttribute(style) : style) + close)
 }
 
-export function withArchitectureTheme(html: string, scheme: Scheme, variables: Record<string, string>): string {
+export function withArchitectureTheme(html: string, scheme: Scheme, variables: Record<string, string>, hints = ''): string {
   const declarations = Object.entries(variables).map(([key, value]) => `--${key}:${value};`).join('')
-  const style = `<style id="timber-arch-palette">html[data-theme] {color-scheme:${scheme};${declarations}}</style>`
+  const style = `<style id="timber-arch-palette">html[data-theme] {color-scheme:${scheme};${declarations}}</style>` +
+    (hints ? `<script>${hints.replace(/<\/script/gi, '<\\/script')}</script>` : '')
   return stampTheme(html, scheme, style).replace(/(<iframe class="snapshot-frame"[^>]*?\ssrcdoc=")([^"]*)(")/g,
     (_match, prefix: string, nested: string, suffix: string) => prefix + stampTheme(nested, scheme, style, true) + suffix)
 }

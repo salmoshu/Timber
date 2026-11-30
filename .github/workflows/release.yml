@@ -70,6 +70,8 @@ jobs:
           pnpm test:agent-options
           pnpm test:conversation
           pnpm test:ua-viewer:chrome
+          pnpm test:ua-viewer:target
+          pnpm test:update
           pnpm test:code
       - name: 测试本地服务
         working-directory: sidecar
@@ -88,6 +90,8 @@ jobs:
           pnpm test:markdown:ui
           pnpm test:code:ui
           pnpm test:app:ui
+          pnpm test:resources:ui
+          pnpm test:ua-viewer:remote
       - name: 验证 macOS 安装包与二进制
         if: runner.os == 'macOS'
         shell: bash
@@ -143,6 +147,8 @@ jobs:
         run: |
           tag="$GITHUB_REF_NAME"
           version="${tag#v}"
+          versions="$(tr -d '\r' < release-notes.md | grep -E '^## v[0-9]')"
+          [[ "$versions" == "## $tag" ]]
           assets=(
             "release-assets/Timber-Setup-$version.exe"
             "release-assets/Timber-Setup-$version.exe.blockmap"
@@ -153,6 +159,7 @@ jobs:
           for asset in "${assets[@]}"; do test -s "$asset"; done
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "${assets[@]}" --clobber
+            gh release edit "$tag" --notes-file release-notes.md
           else
             gh release create "$tag" "${assets[@]}" --verify-tag \
               --title "Timber $tag" --notes-file release-notes.md --latest

@@ -6,6 +6,7 @@ import { app } from 'electron'
 // electron-updater 是 CJS 包，ESM 主进程产物下需走默认导入再解构
 import updaterPkg from 'electron-updater'
 import type { UpdateStatusEvent, UpdaterPrefs } from '@shared/types'
+import { checkLatestMacRelease } from './latest-release.js'
 
 const { autoUpdater } = updaterPkg
 
@@ -55,6 +56,7 @@ export class UpdateService {
   private wired = false
   private prefsReceived = false
   private autoCheckDone = false
+  private manualCheck: Promise<void> | null = null
   /** electron-updater 可能在同一更新会话中重复发出较小的 percent；
    *  保留单调进度，避免 UI 到 100% 后又回到 0%。 */
   private downloadVersion: string | undefined
@@ -91,7 +93,25 @@ export class UpdateService {
     if (!app.isPackaged) {
       throw new Error('当前为开发环境，检查更新需在打包版本中运行')
     }
-    await autoUpdater.checkForUpdates()
+    if (process.platform === 'win32') {
+      await autoUpdater.checkForUpdates()
+      return
+    }
+    if (process.platform !== 'darwin') throw new Error('当前平台不支持检查更新')
+    if (!this.manualCheck) {
+      this.send({ type: 'checking' })
+      this.manualCheck = checkLatestMacRelease(app.getVersion(), process.arch)
+        .then((info) => {
+          if (info) this.send({ ...info, type: 'update-available',
+            releaseNotes: info.releaseNotes ? extractReleaseNotesSection(info.releaseNotes, info.version) ?? info.releaseNotes : undefined })
+          else this.send({ type: 'update-not-available' })
+        })
+        .catch((error) => {
+          this.send({ type: 'error', message: error instanceof Error ? error.message : String(error) })
+        })
+        .finally(() => { this.manualCheck = null })
+    }
+    await this.manualCheck
   }
 
   async downloadUpdate(): Promise<void> {
@@ -170,10 +190,10 @@ export class UpdateService {
   }
 
   private maybeAutoCheck(): void {
-    if (this.autoCheckDone || !this.prefsReceived) return
+    if (this.autoCheckDone || !this.prefsReceived || !this.target) return
     this.autoCheckDone = true
-    if (app.isPackaged && process.platform === 'win32' && this.prefs.autoCheck) {
-      autoUpdater.checkForUpdates().catch(() => {})
+    if (app.isPackaged && ['win32', 'darwin'].includes(process.platform) && this.prefs.autoCheck) {
+      void this.checkForUpdates().catch(() => {})
     }
   }
 

@@ -68,7 +68,7 @@ export default function ArchitectureLibraryPane({ projectKey, creating, onNew }:
         title={`${diagram.name}\n右键可重命名、复制或删除`} onClick={() => select(diagram.id)} onContextMenu={(event) => openMenu(event, diagram)}>
         <WorkspaceIcon view="architecture" size={15} /><span>{diagram.name}</span>{!diagram.spec && <small>空白</small>}
       </button>)}
-      {!library.diagrams.length && <p className="sb-arch-hint">新建一张图，从源码图开始整理，或用 AI 继续完善。</p>}
+      {!library.diagrams.length && <p className="sb-arch-hint">新建架构图后，可在 AI 侧栏生成第一版。</p>}
     </div>}
     {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
   </section>

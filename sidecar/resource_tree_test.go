@@ -181,6 +181,41 @@ func TestResourceTreeNamesBeyondLegacyLimit(t *testing.T) {
 	}
 }
 
+func TestResourceTreeFocusOnThePageContainingEachPathPart(t *testing.T) {
+	root := t.TempDir()
+	for i := range 430 {
+		writeResourceFixture(t, root, fmt.Sprintf("dir-%03d/ref.md", i))
+		writeResourceFixture(t, root, fmt.Sprintf("zz-deep/nested/ref-%03d.md", i))
+	}
+	writeResourceFixture(t, root, "zz-deep/nested/zz target.ts")
+	s, mux, id := newTestAPI(t, root)
+	base := "/api/projects/" + id + "/tree"
+	for _, params := range []struct{ dir, focus string }{
+		{"", "zz-deep"}, {"zz-deep/nested", "zz target.ts"},
+	} {
+		query := url.Values{"dir": {params.dir}, "focus": {params.focus}, "all": {"1"}, "limit": {"200"}}
+		rec := callAPI(s, mux, http.MethodGet, base+"?"+query.Encode(), "")
+		var page resourceTreePage
+		matched := false
+		if json.Unmarshal(rec.Body.Bytes(), &page) == nil {
+			for _, node := range page.Children {
+				matched = matched || node.Name == params.focus
+			}
+		}
+		if rec.Code != http.StatusOK || page.Offset != 400 || !matched {
+			t.Fatalf("focus not on its page: %d offset %d, %s", rec.Code, page.Offset, rec.Body)
+		}
+	}
+	for _, input := range []struct {
+		focus string
+		code  int
+	}{{"../outside", http.StatusBadRequest}, {"gone", http.StatusNotFound}} {
+		if rec := callAPI(s, mux, http.MethodGet, base+"?dir=&focus="+url.QueryEscape(input.focus), ""); rec.Code != input.code {
+			t.Fatalf("unexpected focus response for %s: %d %s", input.focus, rec.Code, rec.Body)
+		}
+	}
+}
+
 func TestResourceTreeRejectsSymlinkDirectories(t *testing.T) {
 	testResourceTreeRejectsLinkedDirectories(t, os.Symlink)
 }

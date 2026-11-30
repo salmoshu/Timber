@@ -72,6 +72,7 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/projects/{id}/arch/insights", s.auth(s.handleArchInsights))
 	mux.HandleFunc("POST /api/projects/{id}/ai/arch", s.auth(s.handleAiArch))
 	mux.HandleFunc("POST /api/ai/test", s.auth(s.handleAiTest))
+	mux.HandleFunc("POST /api/ai/models", s.auth(s.handleAiModels))
 	mux.HandleFunc("GET /api/ai/cli", s.auth(s.handleAiCli))
 	mux.HandleFunc("POST /api/ai/cli/login", s.auth(s.handleAiCliLogin))
 	mux.HandleFunc("GET /api/projects/{id}/ai/cli", s.auth(s.handleAiCli))

@@ -39,12 +39,14 @@ const bridge: TimberBridge = {
   updaterSetPrefs: (prefs) => ipcRenderer.send('update-set-prefs', prefs),
   getCurrentReleaseNotes: () => ipcRenderer.invoke('app:current-release-notes'),
   onUpdateStatus: (cb) => {
-    const listener = (_e: Electron.IpcRendererEvent, payload: UpdateStatusEvent) => cb(payload)
+    let active = true
+    let live = false
+    const listener = (_e: Electron.IpcRendererEvent, payload: UpdateStatusEvent) => { live = true; cb(payload) }
     ipcRenderer.on('update-status-changed', listener)
     void ipcRenderer.invoke('update-status-current').then((payload: UpdateStatusEvent | null) => {
-      if (payload) cb(payload)
+      if (active && !live && payload) cb(payload)
     }).catch(() => {})
-    return () => ipcRenderer.removeListener('update-status-changed', listener)
+    return () => { active = false; ipcRenderer.removeListener('update-status-changed', listener) }
   },
   onOpenExternalPage: (cb) => {
     const listener = (_e: Electron.IpcRendererEvent, url: string) => cb(url)
@@ -72,7 +74,7 @@ const bridge: TimberBridge = {
     ipcRenderer.on('api-info-changed', listener)
     return () => ipcRenderer.removeListener('api-info-changed', listener)
   },
-  openUAViewer: (projectId, ref, mode, options) => ipcRenderer.invoke('ua-viewer:open', projectId, ref, mode, options),
+  openUAViewer: (projectId, ref, mode, options, remote) => ipcRenderer.invoke('ua-viewer:open', projectId, ref, mode, options, remote),
   closeUAViewer: (sessionId) => ipcRenderer.invoke('ua-viewer:close', sessionId),
   archRender: (specJson, cacheKey) => ipcRenderer.invoke('arch:render', specJson, cacheKey),
   readArchLibrary: (projectKey) => ipcRenderer.invoke('arch:library:read', projectKey),

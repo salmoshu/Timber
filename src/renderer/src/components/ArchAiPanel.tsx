@@ -10,6 +10,7 @@ import { portableConversation } from '../utils/portableConversation'
 import { askConfirm, askInput } from '../utils/dialogs'
 import { connectionLabel, useAgentConnections } from '../utils/useAgentConnections'
 import AgentOptionFields from './AgentOptionFields'
+import { useModelCatalog } from '../utils/useModelCatalog'
 import ArchActivityTimeline, { ArchAssistantMarkdown } from './ArchActivityTimeline'
 import { IconAnnotation, IconChevronDown, IconClose, IconCopy, IconFlow, IconPlus, IconSettings } from './icons'
 import './ArchAiPanel.css'
@@ -247,6 +248,7 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
   const transcript = useRef<HTMLDivElement>(null)
   const messageList = useRef<HTMLDivElement>(null)
   const config = useRef<HTMLDetailsElement>(null)
+  const [configOpen, setConfigOpen] = useState(false)
   const sessionMenu = useRef<HTMLDetailsElement>(null)
   const following = useRef(true)
   const [showLatest, setShowLatest] = useState(false)
@@ -261,6 +263,9 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
   const options = { ...prefs.providers[backend], ...session.options?.[backend] }
   const mode = session.mode ?? prefs.mode
   const model = options.model.trim() || (backend === 'api' ? ai.model.trim() : '')
+  const catalog = useModelCatalog(backend, projectId, configOpen)
+  const modelLabel = model ? catalog.models.find((entry) => entry.id === model)?.label ?? model
+    : catalog.models.find((entry) => entry.default && !prefs.models[backend].hidden.includes(entry.id))?.label ?? '选择模型'
   const effort = agentEffortChoices(backend).find((item) => item.value === options.effort)?.label
   const connection = backend === 'api' ? null : connections[backend]
   const checkingAgent = agent === 'auto' && !(hasApi && hasApiModel) && !ready && CLI_AGENTS.some((item) => connections[item].loading)
@@ -385,7 +390,7 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
     const action = request?.action ?? (ua ? domainArmed ? 'ua-domain' : 'ask' : mode === 'auto' ? inferChatAction(draft) : mode)
     if (running.current || checkingAgent || !allowAction(action) || (!draft && action !== 'ua-domain')) return
     if (backend === 'api' && (!hasApi || !model)) {
-      if (config.current) { config.current.open = true; config.current.querySelector('input')?.focus() }
+      if (config.current) { config.current.open = true; config.current.querySelector<HTMLSelectElement>('select[aria-label="架构模型"]')?.focus() }
       useStore.getState().toast('err', hasApi ? '请为本次对话选择模型' : '请在 AI 设置中填写 API 地址和密钥')
       return
     }
@@ -655,11 +660,11 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
               </select>
               <IconChevronDown size={12} />
             </label>}
-            <details className="av-ai-model-menu" ref={config}>
-              <summary aria-label="Agent 与模型配置" title={`${AGENT_LABELS[backend]} · ${model || '选择模型'}`}>
+            <details className="av-ai-model-menu" ref={config} onToggle={(event) => setConfigOpen(event.currentTarget.open)}>
+              <summary aria-label="Agent 与模型配置" title={`${AGENT_LABELS[backend]} · ${modelLabel}`}>
                 <span className={`ai-connection-dot ${connection?.authenticated || hasApi && model && backend === 'api' ? 'ready' : ''}`} aria-hidden="true" />
                 <span className="av-ai-current-agent">{AGENT_LABELS[backend]}</span>
-                <span className="av-ai-current-model">{model || '选择模型'}</span>
+                <span className="av-ai-current-model">{modelLabel}</span>
                 <IconChevronDown size={12} />
               </summary>
               <div className="av-ai-config-pop">
@@ -669,13 +674,14 @@ export default function ArchAiPanel({ projectId, projectKey, contextRef, getCont
                 </div>
                 <label className="ai-config-agent"><span>服务商</span>
                   <select aria-label="架构 Agent" value={agent} onChange={(event) => editSession({ agent: event.target.value as ArchAgentKind })}>
-                    {(['auto', ...CLI_AGENTS, ...(hasApi ? ['api' as const] : [])] as const).map((item) =>
+                    {(['auto', ...CLI_AGENTS, 'api'] as const).map((item) =>
                       <option key={item} value={item}>{AGENT_LABELS[item]}</option>
                     )}
                   </select>
                 </label>
-                <small className="ai-handoff-note">切换服务商不新建会话，下一条消息会携带近期对话和任务结果。</small>
-                <AgentOptionFields agent={backend} options={options} onChange={updateOptions} modelLabel="架构模型" apiModel={ai.model} />
+                <AgentOptionFields agent={backend} options={options} onChange={updateOptions} modelLabel="架构模型"
+                  configuredModel={prefs.providers[backend].model || (backend === 'api' ? ai.model : '')}
+                  inheritedModel={backend === 'api' ? ai.model : ''} projectId={projectId} enabled={configOpen} />
                 <div className="ai-config-footer">
                   <span>{connection ? connectionLabel(connection) : effort ?? '兼容 API'}</span>
                   <button className="btn-ghost sm" onClick={() => useStore.getState().openSettings('ai')}>AI 设置</button>

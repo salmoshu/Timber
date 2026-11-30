@@ -32,6 +32,11 @@ const emptyBlocks = new Set<string>()
 const directoryPageSize = 200
 type ResourceDirectories = ReturnType<typeof useResourceTree>['directories']
 
+function parentPaths(path: string): string[] {
+  const parts = path.split('/').slice(0, -1)
+  return parts.map((_, i) => parts.slice(0, i + 1).join('/'))
+}
+
 /** 拖拽中的源节点（HTML5 DnD 事件里不便传结构，用模块级变量交接） */
 let dragNode: DocNode | null = null
 
@@ -120,6 +125,7 @@ type TreeEdit =
 
 interface TreeCtx {
   blocked: ReadonlySet<string>
+  revealedPath?: string
   expanded: ReadonlySet<string>
   directories: ResourceDirectories
   onToggleDirectory(path: string, open: boolean): void
@@ -285,6 +291,7 @@ function TreeNode({ node, depth, ctx, nameResult = false }: { node: DocNode; dep
     return (
       <button
         className={`tree-doc ${active ? 'active' : ''} ${blocked ? 'blocked' : ''}${nameResult ? ' resource-name-result' : ''}`}
+        data-resource-revealed={!nameResult && ctx.revealedPath === node.path ? 'true' : undefined}
         data-resource-name-result={nameResult ? node.path : undefined}
         style={{ paddingLeft: 10 + depth * 14 }}
         draggable={!blocked}
@@ -534,6 +541,10 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
   const [contentLoading, setContentLoading] = useState(false)
   const [contentError, setContentError] = useState(false)
   const [, setExpansionRevision] = useState(0)
+  const pendingReveal = useStore((s) => section === 'files' ? s.resourceReveal : null)
+  const reveal = pendingReveal?.projectId === activeProjectId ? pendingReveal : null
+  const [revealed, setRevealed] = useState<typeof pendingReveal>(null)
+  const fileTree = useRef<HTMLDivElement>(null)
   const bump = () => setStoreRev((v) => v + 1)
 
   const active = useMemo(() => projects.find((project) => project.id === activeProjectId), [projects, activeProjectId])
@@ -575,8 +586,47 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
   useEffect(() => {
     setTreeEdit(null)
     setNameValue('')
+    setRevealed(null)
     setTab((current) => current === 'git' ? 'docs' : current)
   }, [activeProjectId])
+
+  useEffect(() => {
+    if (!reveal) return
+    setTab('docs')
+    setRevealed(null)
+    changeExpanded(parentPaths(reveal.path))
+  }, [reveal])
+
+  const revealFile = resourceTree.revealFile
+  useEffect(() => {
+    if (!reveal || !resourceEnabled || kw) return
+    const finish = (found: boolean) => {
+      const state = useStore.getState()
+      if (state.resourceReveal !== reveal) return
+      if (found) {
+        setRevealed(reveal)
+        setSelectedDir(parentPaths(reveal.path).at(-1) ?? null)
+      } else toast('info', '此文件不在当前资源列表中')
+      useStore.setState({ resourceReveal: null })
+    }
+    if (isPathBlocked(projectBlocks, reveal.path)) { finish(false); return }
+    if (!parentPaths(reveal.path).every((dir) => expandedForTree.has(dir))) return
+    const abort = new AbortController()
+    void revealFile(reveal.path, abort.signal).then((found) => {
+      if (!abort.signal.aborted) finish(found)
+    })
+    return () => abort.abort()
+  }, [expandedForTree, kw, projectBlocks, resourceEnabled, reveal, revealFile, setSelectedDir, toast])
+
+  useEffect(() => {
+    if (!revealed) return
+    const task = requestAnimationFrame(() => {
+      const row = fileTree.current?.querySelector<HTMLButtonElement>('[data-resource-revealed="true"]')
+      row?.scrollIntoView({ block: 'nearest' })
+      row?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(task)
+  }, [revealed])
 
   // 文件名由 useResourceTree 独立查找，不依赖已展开目录。内容查询
   // 同样独立，换词、切项目和收起侧栏时中止旧请求。
@@ -887,6 +937,10 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
         items.push({ key: 'rename', label: '重命名', onClick: () => onRenameNode(node) })
         items.push({ key: 'copy', label: '复制（副本）', onClick: () => void onCopyNode(node) })
       }
+      if (recent) items.push({
+        key: 'reveal-in-tree', label: '在文件树中显示',
+        onClick: () => useStore.getState().revealResourceFile(active.id, node.path)
+      })
     } else {
       items.push({ key: 'newdoc', label: '新建文件', onClick: () => openNamePrompt('file', node.path) })
       items.push({ key: 'newdir', label: '新建文件夹', onClick: () => openNamePrompt('dir', node.path) })
@@ -946,6 +1000,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
   const nameMatches = resourceTree.names.items.filter((item) => !isPathBlocked(projectBlocks, item.path))
   const treeCtx: TreeCtx = {
     blocked: projectBlocks,
+    revealedPath: revealed?.projectId === activeProjectId ? revealed?.path : undefined,
     expanded,
     directories: resourceTree.directories,
     onToggleDirectory: (path, open) => changeExpanded([path], open),
@@ -1219,7 +1274,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
                   spellCheck={false}
                 />
               </div>
-              <div className="sb-tree">
+              <div className="sb-tree" ref={fileTree}>
                 {!kw ? (
                   <>
                     {treeEdit?.mode === 'create' && treeEdit.dir === '' && (

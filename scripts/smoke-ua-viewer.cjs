@@ -53,11 +53,16 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   const neighborId = 'file:' + neighborFile
   const sectionTitle = '匹配接收机输入'
   const sectionText = '从接收机队列读取当前历元。'
+  const sessionModel = 'ua-sidebar-session-model'
   let modelDomainName = '定位业务测试'
   let holdModelResponse = false
   let closedModelResponses = 0
   const modelRequests = []
   const modelServer = createServer((request, response) => {
+    if (request.method === 'GET' && request.url === '/v1/models') {
+      response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ id: sessionModel }] }))
+      return
+    }
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions') {
       response.writeHead(404).end()
       return
@@ -636,7 +641,6 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     const submitDomain = `${sidebar} [data-ua-ai-action="generate"]`
     const chatInput = `${sidebar} textarea[aria-label="业务图分析重点（可选）"]`
     const domainTurn = `${sidebar} .ai-turn[aria-label="生成业务图"]`
-    const sessionModel = 'ua-sidebar-session-model'
     const canClick = selector => `(() => {
       const button = document.querySelector(${JSON.stringify(selector)})
       return !!button && !button.disabled && button.getClientRects().length > 0
@@ -685,7 +689,13 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     assert.equal(modelRequests.length, 0, 'Switching the composer to chat ran the model')
     await armDomain()
     await click(`${sidebar} summary[aria-label="Agent 与模型配置"]`)
-    await setReactValue(`${sidebar} input[aria-label="架构模型"]`, sessionModel)
+    const modelSelect = `${sidebar} select[aria-label="架构模型"]`
+    await wait(() => run(`!!document.querySelector(${JSON.stringify(`${modelSelect} option[value="${sessionModel}"]`)})`), 'UA model picker did not load the API model')
+    await run(`(() => {
+      const select = document.querySelector(${JSON.stringify(modelSelect)})
+      select.value = ${JSON.stringify(sessionModel)}
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })()`)
     await generateDomain('历元配对与观测输入')
     const businessFrame = await renderedDomain(modelDomainName)
     assert.match(new URL(businessFrame.url).search, /[?&]view=domain\b/)

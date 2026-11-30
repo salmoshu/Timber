@@ -12,6 +12,7 @@ import {
 } from '../utils/knowledge'
 import { IconChevronDown, IconClose, IconSearch, IconSettings, WorkspaceIcon } from './icons'
 import KnowledgeSourceDialog from './KnowledgeSourceDialog'
+import ModelPicker from './ModelPicker'
 import './KnowledgeView.css'
 
 const lastBaseKey = 'timber-knowledge-selection-v1'
@@ -324,9 +325,11 @@ export default function KnowledgeView({ hidden, lookup }: { hidden: boolean; loo
               </label>
               <label className="kb-option kb-model-option" title="可为本次知识库问答更换模型，留空沿用 AI 设置">
                 <span className="kb-option-name">模型</span>
-                <input className="kb-input" aria-label="知识库问答模型" maxLength={200} value={model} disabled={busy}
-                  placeholder={agentPreferences.providers[backend].model || (backend === 'api' ? apiConfig.model : '') || '输入模型'}
-                  onChange={(event) => setModels((previous) => ({ ...previous, [backend]: event.target.value }))} />
+                <ModelPicker agent={backend} enabled={!hidden} compact className="kb-input" label="知识库问答模型"
+                  value={model} disabled={busy} defaultLabel="跟随设置"
+                  configured={agentPreferences.providers[backend].model || (backend === 'api' ? apiConfig.model : '')}
+                  inherited={agentPreferences.providers[backend].model || (backend === 'api' ? apiConfig.model : '')}
+                  onChange={(value) => setModels((previous) => ({ ...previous, [backend]: value }))} />
               </label>
               <label className="kb-option">
                 <span className="kb-option-name">写作技能</span>

@@ -84,10 +84,6 @@ export interface AppSettings {
   sourceCodeLineNumbers: boolean
   tabSize: number
   hideQuickInsertHint: boolean
-  /** 打开文档的默认模式 */
-  defaultMode: 'read' | 'source'
-  /** 打开文档时默认展开批注面板（默认收起） */
-  annPanelDefaultOpen: boolean
   /** 文件树/搜索支持的文档格式组（key 见 DOC_FORMAT_GROUPS） */
   docFormats: string[]
   /** 自动保存延迟（ms） */
@@ -112,8 +108,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sourceCodeLineNumbers: true,
   tabSize: 2,
   hideQuickInsertHint: false,
-  defaultMode: 'read',
-  annPanelDefaultOpen: false,
   autoSaveDelayMs: 2000,
   docFormats: ['md', 'html', 'txt'],
   resourceFilterDocsByProject: {},
@@ -125,7 +119,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
 }
 
 const SETTINGS_KEY = 'timber-settings'
-const ANN_DEFAULT_COLLAPSED_KEY = 'timber-ann-default-collapsed-v1'
 
 /** 清洗格式组勾选：剔除已下架的组（如 v0.4.5 移除的 json/yaml），清空则回默认 */
 function normalizeFormats(raw: unknown): string[] {
@@ -177,16 +170,17 @@ function normalizeAi(raw: unknown): AiSettings {
 
 export function loadSettings(): AppSettings {
   try {
-    const migrateAnnDefault = localStorage.getItem(ANN_DEFAULT_COLLAPSED_KEY) !== '1'
-    if (migrateAnnDefault) localStorage.setItem(ANN_DEFAULT_COLLAPSED_KEY, '1')
     const raw = localStorage.getItem(SETTINGS_KEY)
     if (raw) {
-      const saved = JSON.parse(raw) as Partial<Omit<AppSettings, 'defaultMode' | 'theme'>> & {
-        defaultMode?: string
+      const saved = JSON.parse(raw) as Partial<Omit<AppSettings, 'theme'>> & {
+        defaultMode?: unknown
+        annPanelDefaultOpen?: unknown
         theme?: string
         /** 旧版本的字体开关 */
         serifFont?: boolean
       }
+      delete saved.defaultMode
+      delete saved.annPanelDefaultOpen
       const legacyEditorFont = saved.serifFont === true
         ? 'Source Han Serif SC, Noto Serif CJK SC, Georgia, Times New Roman'
         : saved.serifFont === false
@@ -214,9 +208,7 @@ export function loadSettings(): AppSettings {
         sourceCodeLineNumbers: saved.sourceCodeLineNumbers !== false,
         tabSize: typeof saved.tabSize === 'number' && [2, 4, 8].includes(saved.tabSize) ? saved.tabSize : DEFAULT_SETTINGS.tabSize,
         hideQuickInsertHint: saved.hideQuickInsertHint === true,
-        annPanelDefaultOpen: migrateAnnDefault ? false : saved.annPanelDefaultOpen === true,
         theme: saved.theme === 'system' || isThemeId(saved.theme) ? saved.theme : 'light',
-        defaultMode: saved.defaultMode === 'source' || saved.defaultMode === 'edit' ? 'source' : 'read',
         docFormats: normalizeFormats(saved.docFormats),
         resourceFilterDocsByProject: normalizeFilterMap(saved.resourceFilterDocsByProject),
         ai: normalizeAi(saved.ai),

@@ -46,7 +46,7 @@ interface Names {
 type CachedDirectory = ResourceDirectory & { revision?: string }
 type Directories = Record<string, CachedDirectory>
 type Snapshot = { directories: Directories; names: Names; query: string; legacy: boolean; truncated?: boolean }
-type DirectoryRequest = { path: string; offset: number; revision?: string; abort: AbortController; done: Promise<void>; finish(): void }
+type DirectoryRequest = { path: string; offset: number; revision?: string; focus?: string; abort: AbortController; done: Promise<void>; finish(): void }
 
 const PAGE_SIZE = 200
 const CHECK_BATCH = 64
@@ -183,27 +183,43 @@ class ResourceTreeSession {
     if (page?.loading) this.setDirectory(request.path, { ...page, loading: false })
   }
 
-  loadDirectory = (path: string, offset = 0, force = false): Promise<void> => {
+  loadDirectory = (path: string, offset = 0, force = false, focus?: string): Promise<void> => {
     if (!this.active || !this.projectId || !this.visible.has(path)) return Promise.resolve()
     const page = this.snapshot.directories[path]
     const active = this.requests.get(path)
-    if (active && !force && active.offset === offset) return active.done
-    if (!active && !force && page?.total !== undefined && page.offset === offset && !page.error) return Promise.resolve()
+    if (active && !force && active.offset === offset && active.focus === focus) return active.done
+    if (!active && !force && !focus && page?.total !== undefined && page.offset === offset && !page.error) return Promise.resolve()
     if (active) this.cancelDirectory(active)
 
     if (this.compatible === 'legacy' && !(path === '' && force)) {
-      this.applyLegacyPage(path, offset)
+      this.applyFocusedLegacyPage(path, offset, focus)
       this.ensureVisible()
       return Promise.resolve()
     }
     let finish!: () => void
     const done = new Promise<void>((resolve) => { finish = resolve })
-    const request: DirectoryRequest = { path, offset, revision: page?.revision, abort: new AbortController(), done, finish }
+    const request: DirectoryRequest = { path, offset, focus, revision: page?.revision, abort: new AbortController(), done, finish }
     this.requests.set(path, request)
     this.setDirectory(path, { ...(page ?? { children: [], offset }), loading: true, error: undefined })
     this.queue.push(request)
     this.pump()
     return done
+  }
+
+  revealFile = async (target: string, signal: AbortSignal): Promise<boolean> => {
+    const names = target.split('/')
+    let directory = ''
+    for (const [index, name] of names.entries()) {
+      if (signal.aborted || !this.active) return false
+      const path = directory ? `${directory}/${name}` : name
+      const expectedType = index === names.length - 1 ? 'doc' : 'dir'
+      const contains = () => this.snapshot.directories[directory]?.children.some((entry) => entry.path === path && entry.type === expectedType)
+      if (!contains()) await this.loadDirectory(directory, 0, false, name)
+      if (signal.aborted || !contains()) return false
+      directory = path
+      this.ensureVisible()
+    }
+    return true
   }
 
   private pump(): void {
@@ -227,12 +243,13 @@ class ResourceTreeSession {
   }
 
   private async readDirectory(request: DirectoryRequest): Promise<void> {
-    const { path, offset, revision, abort } = request
+    const { path, offset, revision, focus, abort } = request
     const params = this.params()
     params.set('dir', path)
     params.set('offset', String(offset))
     params.set('limit', String(PAGE_SIZE))
     if (revision) params.set('revision', revision)
+    if (focus) params.set('focus', focus)
     try {
       const response = await apiFor<DirectoryPage | DocNode>(this.projectId)('GET', `${this.treeURL()}?${params}`, undefined, { signal: abort.signal })
       if (abort.signal.aborted || this.requests.get(path) !== request) return
@@ -245,14 +262,16 @@ class ResourceTreeSession {
       } else if (!('mode' in response) && response.type === 'dir' && path === '') {
         this.compatible = 'legacy'
         this.indexLegacy(response, offset)
+        if (focus) this.applyFocusedLegacyPage('', offset, focus)
       } else {
         throw new Error('无法读取目录，请重试')
       }
       if (this.query && (discovered || this.compatible === 'legacy')) this.scheduleNames()
     } catch (error) {
       if (!abort.signal.aborted && this.requests.get(path) === request) {
-        this.setDirectory(path, { ...(this.snapshot.directories[path] ?? { children: [], offset }), loading: false,
-          error: error instanceof Error ? error.message : '无法读取目录' })
+        const previous = this.snapshot.directories[path]
+        this.setDirectory(path, { ...(previous ?? { children: [], offset }), loading: false,
+          error: focus && previous?.total !== undefined ? previous.error : error instanceof Error ? error.message : '无法读取目录' })
         if (path === '' && this.query && this.compatible === 'unknown') this.scheduleNames()
       }
     } finally {
@@ -291,6 +310,15 @@ class ResourceTreeSession {
 
   private applyLegacyPage(path: string, offset: number): void {
     this.setDirectory(path, this.legacyPage(path, offset))
+  }
+
+  private applyFocusedLegacyPage(path: string, offset: number, focus?: string): void {
+    if (focus) {
+      const index = this.legacyDirectories.get(path)?.children?.findIndex((node) => node.name === focus) ?? -1
+      if (index < 0) return
+      offset = Math.floor(index / PAGE_SIZE) * PAGE_SIZE
+    }
+    this.applyLegacyPage(path, offset)
   }
 
   private onInvalidated = (event: Event): void => {
@@ -397,5 +425,6 @@ export function useResourceTree({ projectId, enabled, docsOnly, docFormats, expa
   useEffect(() => enabled ? session.activate() : undefined, [enabled, session])
   useEffect(() => session.setExpanded(expanded), [expanded, session])
   useEffect(() => session.setQuery(query), [query, session])
-  return { ...snapshot, names: snapshot.query === query.trim() ? snapshot.names : loadingNames, loadDirectory: session.loadDirectory }
+  return { ...snapshot, names: snapshot.query === query.trim() ? snapshot.names : loadingNames,
+    loadDirectory: session.loadDirectory, revealFile: session.revealFile }
 }

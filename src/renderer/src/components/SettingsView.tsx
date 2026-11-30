@@ -9,11 +9,10 @@ import EditorSettings from './EditorSettings'
 import AgentSettings from './AgentSettings'
 import ToolSettings from './ToolSettings'
 
-type Section = 'appearance' | 'typography' | 'reading' | 'editor' | 'ai' | 'tools' | 'version'
+type Section = 'appearance' | 'typography' | 'editor' | 'ai' | 'tools' | 'version'
 const SECTIONS: Array<{ key: Section; icon: Section; label: string }> = [
   { key: 'appearance', icon: 'appearance', label: '外观' },
   { key: 'typography', icon: 'typography', label: '字体与排版' },
-  { key: 'reading', icon: 'reading', label: '阅读与标注' },
   { key: 'editor', icon: 'editor', label: '编辑器' },
   { key: 'ai', icon: 'ai', label: 'AI' },
   { key: 'tools', icon: 'editor', label: '工具与集成' },
@@ -75,7 +74,7 @@ function ThemePicker({ value, onChange }: { value: ThemeChoice; onChange: (theme
 function SettingsIcon({ section }: { section: Section }) {
   if (section === 'typography') return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 19 6-14 6 14M5.5 13h7M16 10h6m-3 0v9" /></svg>
   return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {section === 'appearance' ? <><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" /></> : section === 'reading' ? <><path d="M12 5v15M12 5C9 3 5 3 3 4v15c3-1 6-1 9 1 3-2 6-2 9-1V4c-2-1-6-1-9 1Z" /></> : section === 'editor' ? <><path d="m15 4 5 5M4 20l5-1L20 8a2 2 0 0 0-5-5L4 14Z" /></> : section === 'ai' ? <><path d="M12 3l1.8 4.9L18.7 9.7l-4.9 1.8L12 16.4l-1.8-4.9L5.3 9.7l4.9-1.8L12 3Z" /><path d="M18.5 14.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z" /></> : <><path d="M20 7a9 9 0 1 0 1 9M20 3v5h-5" /></>}
+    {section === 'appearance' ? <><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" /></> : section === 'editor' ? <><path d="m15 4 5 5M4 20l5-1L20 8a2 2 0 0 0-5-5L4 14Z" /></> : section === 'ai' ? <><path d="M12 3l1.8 4.9L18.7 9.7l-4.9 1.8L12 16.4l-1.8-4.9L5.3 9.7l4.9-1.8L12 3Z" /><path d="M18.5 14.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z" /></> : <><path d="M20 7a9 9 0 1 0 1 9M20 3v5h-5" /></>}
   </svg>
 }
 
@@ -142,6 +141,10 @@ export default function SettingsView() {
     }
     if (updaterState?.type === 'update-downloaded') {
       await bridge.updaterQuitAndInstall()
+      return
+    }
+    if (updaterState?.type === 'update-available' && updaterState.downloadUrl) {
+      await bridge.openInSystemBrowser(updaterState.downloadUrl)
       return
     }
     if (updaterState?.type === 'update-available' && !updaterPrefs.autoDownload) {
@@ -246,25 +249,6 @@ export default function SettingsView() {
 
         {section === 'typography' && <TypographySettings />}
 
-        {section === 'reading' && (
-          <div className="st-card">
-            <div className="st-card-title">阅读与标注</div>
-
-            <div className="st-row">
-              <div className="st-label">打开文档默认模式</div>
-              <div className="seg">
-                <button className={settings.defaultMode === 'read' ? 'active' : ''} onClick={() => setSetting('defaultMode', 'read')}>
-                  阅读模式
-                </button>
-                <button className={settings.defaultMode === 'source' ? 'active' : ''} onClick={() => setSetting('defaultMode', 'source')}>
-                  编辑模式
-                </button>
-              </div>
-            </div>
-
-          </div>
-        )}
-
         {section === 'editor' && <EditorSettings />}
 
         {section === 'ai' && <AgentSettings />}
@@ -274,9 +258,20 @@ export default function SettingsView() {
             <div className="st-card-title">版本</div>
             <div className="st-row version-row">
               <span className="st-label">当前版本 <span className="tag">v{appVersion || '…'}</span></span>
-              <button className="btn-primary sm" onClick={() => void bridge.openInSystemBrowser('https://github.com/salmoshu/Timber/releases/latest')}>
-                前往下载
+              <button className="btn-primary sm" disabled={checking} onClick={() => void handleUpdateAction()}>
+                {checking ? '检查中…' : updaterState?.downloadUrl ? '下载 DMG' : '检查更新'}
               </button>
+            </div>
+            {updaterState?.type === 'update-available' && <p className="st-hint">发现新版本 v{updaterState.version}</p>}
+            {updaterState?.type === 'update-not-available' && <p className="st-hint">当前已是最新版本</p>}
+            {updaterState?.type === 'error' && <p className="st-hint" role="status">{updaterState.message}</p>}
+            <div className="st-row">
+              <label className="st-switch-row">
+                <button type="button" role="switch" aria-checked={updaterPrefs.autoCheck}
+                  className={`switch ${updaterPrefs.autoCheck ? 'on' : ''}`}
+                  onClick={() => handlePrefChange('autoCheck', !updaterPrefs.autoCheck)}><span className="switch-dot" /></button>
+                启动时自动检查更新
+              </label>
             </div>
             <div className="st-hint">更新时下载与 Mac 芯片对应的 DMG，将 Timber 拖到「应用程序」。</div>
           </div>

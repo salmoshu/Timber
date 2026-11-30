@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ArchSpec, SavedArchitecture, UAViewerMode } from '@shared/types'
+import { timberHintsScript } from '@shared/hint-layer'
 import { useStore, type ArchCanvas } from '../store'
 import ArchInsightsView from './ArchInsights'
 import ArchAiPanel, { type ArchAiContext } from './ArchAiPanel'
@@ -24,6 +25,7 @@ const ARCH_LOAD_STAGES = [
   { label: '正在生成架构数据…', percent: 65 },
   { label: '正在渲染架构图…', percent: 90 }
 ]
+const architectureHints = timberHintsScript(true)
 
 /** 架构图皮肤（archify HTML 的 data-theme）；矩阵和架构分析为 React 渲染，随应用主题，不受此影响 */
 /** arch/spec/insights 错误码 → 空态文案（矩阵和架构分析组件共用） */
@@ -55,7 +57,7 @@ export function applyArchTheme(html: string, theme: ThemeId): string {
     'toolbar-bg': palette.panel, 'toolbar-border': line,
     'toolbar-text': palette.text, 'toolbar-hover': palette.sidebar, 'toolbar-menu-bg': palette.panel
   }
-  return withArchitectureTheme(html, palette.scheme, values)
+  return withArchitectureTheme(html, palette.scheme, values, architectureHints)
 }
 
 /** 向 archify 自包含 HTML 注入滚动条样式（0.5.2）：10px 细滚动条、圆角半透明 thumb、hover 加深一档。
@@ -135,13 +137,13 @@ export default function ArchitectureView({
   const libraryPending = Boolean(projectKey) && !library && !libraryError
   const current = library?.diagrams.find((item) => item.id === library.activeId)
   const displayingCurrent = mode === 'snapshot' && snapRef === 'HEAD' && Boolean(current)
+  const emptyDraft = displayingCurrent && current?.spec === null
   const [savedPreview, setSavedPreview] = useState<{ diagram: SavedArchitecture; seq: number; html?: string; error?: string } | null>(null)
   const [savedRefresh, setSavedRefresh] = useState(0)
-  const [startingFromSource, setStartingFromSource] = useState(false)
   const preview = savedPreview?.diagram === current && savedPreview?.seq === savedRefresh ? savedPreview : null
   const [aiSource, setAiSource] = useState<ArchSpec | null>(null)
   const [renderedSource, setRenderedSource] = useState<{ source: ArchSpec; spec: ArchSpec; html: string } | null>(null)
-  const sourceForPreview = window.timber && mode === 'snapshot' && snapRef === 'HEAD' && !current?.spec ? aiSource : null
+  const sourceForPreview = window.timber && mode === 'snapshot' && snapRef === 'HEAD' && !current ? aiSource : null
   const sourcePreview = renderedSource?.source === sourceForPreview ? renderedSource : null
 
   const previousRevision = useRef(revision)
@@ -239,22 +241,6 @@ export default function ArchitectureView({
   }
 
   const reportSaveError = (error: unknown): void => useStore.getState().toast('err', `架构图保存失败：${error instanceof Error ? error.message : String(error)}`)
-  const fillDraft = async (): Promise<void> => {
-    if (!current || current.spec || startingFromSource) return
-    setStartingFromSource(true)
-    try {
-      const result = sourcePreview ? { ok: true as const, spec: sourcePreview.spec } : await ensureArchSpec('HEAD', true, projectId)
-      if (!result.ok) {
-        if (useStore.getState().activeProjectId === projectId) useStore.getState().toast('err', archErrorText(result.error, 'HEAD'))
-        return
-      }
-      await updateArchitectureLibrary(projectKey, (state) => ({ ...state, diagrams: state.diagrams.map((item) =>
-        item.id === current.id && !item.spec ? { ...item, spec: result.spec, updatedAt: new Date().toISOString() } : item
-      ) }))
-    } catch (error) { reportSaveError(error) }
-    finally { setStartingFromSource(false) }
-  }
-
   // 历史详情「查看架构对比」跳入：消费 delta 请求参数
   useEffect(() => {
     if (!active || !archDeltaRequest || !canCompare) return
@@ -384,7 +370,6 @@ export default function ArchitectureView({
     void useStore.getState().refreshGitRefs()
     if (displayingCurrent) {
       if (current?.spec) setSavedRefresh((n) => n + 1)
-      else void fillDraft()
       return
     }
     setAiSource(null)
@@ -401,7 +386,6 @@ export default function ArchitectureView({
   if (!projectId) return <div className="hv-empty">请先在左侧选择项目</div>
 
   const waitingForLibrary = mode === 'snapshot' && libraryPending
-  const emptyDraft = !sourceForPreview && displayingCurrent && current && !current.spec
   const canvasError = sourceForPreview ? null : displayingCurrent
     ? preview?.error && `架构图渲染失败：${preview.error}`
     : !waitingForLibrary && !loading ? error : null
@@ -518,11 +502,10 @@ export default function ArchitectureView({
             ) : (
               <>
                 {displayingCurrent && <button className="av-source" onClick={() => void selectArchitecture(projectKey, null).catch(reportSaveError)}>查看源码图</button>}
-                {displayingCurrent && !current?.spec && sourcePreview && <button className="av-source" disabled={startingFromSource} onClick={() => void fillDraft()}>保存源码图</button>}
                 <button className="av-new-diagram" onClick={onNew} disabled={creating || !library} title={libraryError ?? '新建独立保存的架构图'}>
                   {creating ? '正在新建…' : '＋ 新建架构图'}
                 </button>
-                <button className="av-refresh" onClick={refresh} disabled={startingFromSource || libraryPending} title={displayingCurrent ? '刷新所选架构图' : '重新分析架构'}>⟳</button>
+                <button className="av-refresh" onClick={refresh} disabled={emptyDraft || libraryPending} title={displayingCurrent ? '刷新所选架构图' : '重新分析架构'}>⟳</button>
               </>
             )}
           </div>
@@ -532,10 +515,7 @@ export default function ArchitectureView({
             projectId={projectId} mode={uaSource} refName={uaRequestRef} theme={theme} refreshSeq={refreshSeq} toolbarHost={uaToolbarHost} statusHost={uaStatusHost}
             domainRevision={uaDomainRevision} onDomainChat={aiPanelHost ? openUADomainChat : undefined}
             active={active} onPresentationChange={changePresentation} onKnowledgeLookup={onKnowledgeLookup} />) : mode === 'insights' ? <ArchInsightsView projectId={projectId} hasHistory={canCompare} refName={snapRef} refreshSeq={refreshSeq} /> : emptyDraft ? (
-            <div className="hv-empty av-empty-draft">
-              <strong>这张架构图还没有内容</strong><span>可以从源码图开始，也可以在右侧让 AI 按源码生成。</span>
-              <button className="av-new-diagram" onClick={() => void fillDraft()} disabled={startingFromSource}>{startingFromSource ? '正在分析…' : '从源码生成'}</button>
-            </div>
+            <div className="av-empty-draft" role="region" aria-label="空白架构图" />
           ) : (
             canvasError ? <div className="hv-empty">{canvasError}</div> : <ArchitectureFrame html={canvasHtml} title={canvasTitle}
               active={active}

@@ -7,6 +7,12 @@ export interface ApiInfo {
   token: string
 }
 
+export interface ProviderModel {
+  id: string
+  label: string
+  default?: boolean
+}
+
 export type UAViewerMode = 'git' | 'workspace'
 export type UAViewerView = 'domain' | 'structural'
 export type UAViewerDomainSource = 'understand-anything' | 'timber'
@@ -560,7 +566,7 @@ export interface TimberBridge {
   onTabShortcut(cb: (kind: 'close' | 'next') => void): () => void
   /** sidecar 自动重启后新 base/token（更新渲染层缓存） */
   onApiInfoChanged(cb: (info: ApiInfo) => void): () => void
-  openUAViewer(projectId: string, ref: string, mode?: UAViewerMode, options?: UAViewerOpenOptions): Promise<UAViewerSession>
+  openUAViewer(projectId: string, ref: string, mode?: UAViewerMode, options?: UAViewerOpenOptions, remote?: UAViewerRemote): Promise<UAViewerSession>
   closeUAViewer(sessionId: string): Promise<void>
   /** archify 渲染架构快照 HTML（自包含字符串，主进程带缓存） */
   archRender(specJson: string, cacheKey: string): Promise<{ ok: boolean; html?: string; error?: string; spec?: ArchSpec }>
@@ -573,6 +579,8 @@ export interface TimberBridge {
     cacheKey: string
   ): Promise<{ ok: boolean; html?: string; receipt?: ArchDeltaReceipt; error?: string }>
 }
+
+export interface UAViewerRemote extends ApiInfo { id: string }
 
 // ---- 版本更新（对齐 Nav-Tools UpdateService 语义） ----
 
@@ -588,6 +596,8 @@ export interface UpdateStatusEvent {
   type: UpdateStatusType
   version?: string
   releaseNotes?: string
+  /** macOS ships DMGs, not an auto-updater feed. */
+  downloadUrl?: string
   percent?: number
   message?: string
 }

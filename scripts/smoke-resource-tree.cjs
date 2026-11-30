@@ -25,6 +25,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     ['src/main.ts', 'export const example = 42\n'], ['notes.custom', 'A project file without a built-in format selector\n'],
     ['RUNME', 'run the resource fixture\n'], ['node_modules/not-a-project-file.yaml', 'skip: true\n'],
     ['unopened/deep/needle-target.conf', 'full_tree_lookup=true\n'],
+    ...Array.from({ length: 205 }, (_, index) => [`unopened/deep/entry-${String(index).padStart(3, '0')}.txt`, 'data\n']),
     ...Array.from({ length: 435 }, (_, index) => [`dense/part-${String(index).padStart(3, '0')}.txt`, 'data\n'])
   ]) {
     const file = path.join(project, name)
@@ -50,7 +51,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
         if (simulateOldServer && details.method === 'GET' && url.pathname.endsWith('/tree') &&
             (url.searchParams.has('dir') || url.searchParams.has('nameQuery'))) {
           // An older sidecar ignores paging and filename-search options.
-          for (const key of ['dir', 'offset', 'limit', 'revision', 'nameQuery']) url.searchParams.delete(key)
+          for (const key of ['dir', 'offset', 'limit', 'revision', 'nameQuery', 'focus']) url.searchParams.delete(key)
           callback({ redirectURL: url.href })
           return
         }
@@ -114,6 +115,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     assert.ok(!treeGets().some(item => item.params.dir?.startsWith('unopened')), 'Searching eagerly expanded the unopened branch')
     await click(`Array.from(document.querySelectorAll('[data-resource-name-result]')).find(n => n.textContent.includes('needle-target.conf'))`)
     await until(() => run(`document.querySelector('.code-editor-host')?.dataset.codePath?.endsWith('needle-target.conf')`), 'A collapsed-branch filename result did not open')
+    await run(`document.querySelector('.doc-tab.active').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); undefined`)
     await field(search, '')
     await until(() => run(`!!(${row('src/main.ts')})`), 'Clearing search lost the open directory')
 
@@ -155,6 +157,27 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await until(() => run(`[...document.querySelectorAll('.code-editor-host .view-line')].some(n => n.textContent.includes('external-change'))`),
       'The active document no longer receives external updates')
 
+    const reveal = async (target) => {
+      await run(`${target}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 120 })); undefined`)
+      await until(() => run(`[...document.querySelectorAll('.ctx-item')].some(n => n.textContent === '在文件树中显示')`), 'Reveal in file tree was missing from the context menu')
+      await click(`[...document.querySelectorAll('.ctx-item')].find(n => n.textContent === '在文件树中显示')`)
+      await until(() => run(`(${row('unopened/deep/needle-target.conf')})?.dataset.resourceRevealed === 'true' &&
+        document.activeElement === (${row('unopened/deep/needle-target.conf')})`), 'The file was not expanded, highlighted and focused')
+    }
+    const resourceSidebar = query('.tb-btns button[title^="右侧边栏"]')
+    await click(resourceSidebar)
+    await until(() => run('!document.querySelector(".resource-sidebar")'), 'The resource panel could not be hidden')
+    await reveal(`[...document.querySelectorAll('.doc-tab')].find(tab => tab.querySelector('.tab-name')?.textContent === 'needle-target.conf')`)
+    assert.ok(treeGets().some(item => item.params.dir === 'unopened/deep' && item.params.focus === 'needle-target.conf'))
+    await click(filter)
+    await until(() => run(`${filter}.getAttribute('aria-pressed') === 'true'`), 'Document filter did not activate')
+    await field(search, 'an unrelated search')
+    await click(query('.sb-tabs button[title="最近打开的文件"]'))
+    await until(() => run(`!!document.querySelector('.rf-item[title="unopened/deep/needle-target.conf"]')`), 'Recent files did not retain the opened target')
+    await reveal(query('.rf-item[title="unopened/deep/needle-target.conf"]'))
+    assert.equal(await run(`${filter}.getAttribute('aria-pressed')`), 'false', 'Revealing a non-document did not make source files visible')
+    assert.equal(await run(`${search}.value`), '', 'The previous search hid the revealed item')
+
     const brand = await run(`(async () => {
       const node = document.querySelector('.tb-name')
       const fonts = await document.fonts.load('500 14px "Inter Variable"', node.textContent)
@@ -180,7 +203,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await until(() => run(`!!document.querySelector('[data-resource-name-result="unopened/deep/needle-target.conf"]')`), 'Legacy filename search did not use the cached tree')
     assert.equal(treeGets().length, legacyCount, 'Legacy browsing downloaded the recursive tree again')
     assert.ok(!requests.some(item => item.params.nameQuery), 'Legacy search should not request another recursive tree')
-    console.log('PASS: lazy resource directories, bounded pages, deep filename search, selective refresh, filters, legacy support and title typography')
+    console.log('PASS: lazy resource directories, bounded pages, deep filename search, selective refresh, filters, tab and recent-file reveal, legacy support and title typography')
   }
 
   app.whenReady().then(() => import(pathToFileURL(path.join(root, 'out/main/index.js')).href)).then(test)

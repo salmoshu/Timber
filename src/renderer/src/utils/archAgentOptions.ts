@@ -1,3 +1,5 @@
+import type { ProviderModel } from '@shared/types'
+
 export const CLI_AGENTS = ['kimi', 'codex'] as const
 export type CliAgent = typeof CLI_AGENTS[number]
 export type ArchAgentBackend = CliAgent | 'api'
@@ -23,6 +25,30 @@ export interface ArchAgentPreferences {
   mode: ArchChatMode
   sendShortcut: 'enter' | 'mod-enter'
   providers: Record<ArchAgentBackend, ArchAgentOptions>
+  models: Record<ArchAgentBackend, AgentModelPreferences>
+}
+
+export interface AgentModelPreferences { hidden: string[]; custom: string[] }
+
+export const EMPTY_MODEL_PREFERENCES: AgentModelPreferences = { hidden: [], custom: [] }
+
+export function validModelId(value: string): boolean {
+  return value.length > 0 && value.length <= 400 && !/[\p{Cc}]/u.test(value)
+}
+
+function normalizeModelPreferences(value?: AgentModelPreferences): AgentModelPreferences {
+  const ids = (list: unknown, limit: number): string[] => Array.isArray(list)
+    ? [...new Set(list.filter((entry): entry is string => typeof entry === 'string').map((entry) => entry.trim()).filter(validModelId))].slice(0, limit)
+    : []
+  return { hidden: ids(value?.hidden, 2500), custom: ids(value?.custom, 150) }
+}
+
+export function modelChoices(discovered: ProviderModel[], preferences: AgentModelPreferences, configured = ''): ProviderModel[] {
+  const result = new Map(discovered.map((model) => [model.id, model]))
+  for (const id of [...preferences.custom, configured.trim()]) {
+    if (validModelId(id) && !result.has(id)) result.set(id, { id, label: id })
+  }
+  return [...result.values()]
 }
 
 export const DEFAULT_AGENT_OPTIONS: ArchAgentOptions = { model: '', effort: '', speed: 'default', permission: 'read-only' }
@@ -31,7 +57,8 @@ export const DEFAULT_AGENT_PREFERENCES: ArchAgentPreferences = {
   agent: 'auto',
   mode: 'auto',
   sendShortcut: 'enter',
-  providers: { kimi: DEFAULT_AGENT_OPTIONS, codex: DEFAULT_AGENT_OPTIONS, api: DEFAULT_AGENT_OPTIONS }
+  providers: { kimi: DEFAULT_AGENT_OPTIONS, codex: DEFAULT_AGENT_OPTIONS, api: DEFAULT_AGENT_OPTIONS },
+  models: { kimi: EMPTY_MODEL_PREFERENCES, codex: EMPTY_MODEL_PREFERENCES, api: EMPTY_MODEL_PREFERENCES }
 }
 
 const EFFORT_OPTIONS = {
@@ -70,6 +97,11 @@ export function loadArchAgentPreferences(value?: ArchAgentPreferences): ArchAgen
     agent: Object.hasOwn(AGENT_LABELS, agent) ? agent : 'auto',
     mode: value?.mode === 'ask' || value?.mode === 'edit' ? value.mode : 'auto',
     sendShortcut: value?.sendShortcut === 'mod-enter' ? 'mod-enter' : 'enter',
+    models: {
+      kimi: normalizeModelPreferences(value?.models?.kimi),
+      codex: normalizeModelPreferences(value?.models?.codex),
+      api: normalizeModelPreferences(value?.models?.api)
+    },
     providers: {
       kimi: normalizeAgentOptions(value?.providers?.kimi ?? (agent === 'auto' || agent === 'kimi' ? legacy : undefined), 'kimi'),
       codex: normalizeAgentOptions(value?.providers?.codex ?? (agent === 'auto' || agent === 'codex'
