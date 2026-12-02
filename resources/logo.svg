@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <!-- Timber Logo：Kimi 式 squircle + 树干 · 开枝散叶
-       主干自下而上生长，主枝向两侧展开，枝端叶片结果；树冠最高处的蓝点 = 此刻最新的一次提交 -->
+  <!-- Timber Logo：方形圆角底板 + 树干 · 开枝散叶
+       矢量圆角不使用描边，避免缩放后的边缘锯齿。 -->
   <defs>
     <linearGradient id="timber-shell" x1="0" y1="0" x2="0.6" y2="1">
       <stop offset="0" stop-color="#1A1A1A"/>
@@ -8,9 +8,8 @@
     </linearGradient>
   </defs>
 
-  <!-- squircle 底板 -->
-  <path d="M256 8 C396 8 504 116 504 256 C504 396 396 504 256 504 C116 504 8 396 8 256 C8 116 116 8 256 8 Z"
-        fill="url(#timber-shell)" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="2"/>
+  <!-- 方形圆角底板 -->
+  <rect x="8" y="8" width="496" height="496" rx="80" fill="url(#timber-shell)"/>
 
   <!-- 主干 -->
   <path d="M 256 374 L 256 176" fill="none" stroke="#FFFFFF" stroke-opacity="0.95"

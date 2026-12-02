@@ -290,6 +290,13 @@ export interface EntireCheckpointDetail {
 /** not-synced = commit 有 trailer 但 checkpoint refs 未同步到本地 */
 export type EntireCheckpointResult = EntireCheckpointDetail | { ok: false; error: string }
 
+export interface EntireHookReview {
+  source: string
+  receipt: string
+  hooks: { event: string; command: string }[]
+  windowsDriveAliases?: boolean
+}
+
 export interface EntireSetupStatus {
   repo: boolean
   root: string
@@ -301,8 +308,16 @@ export interface EntireSetupStatus {
   codexAvailable: boolean
   pushDisabled: boolean
   checkpoints: number
+  codexActiveSessions?: number
   codexHookWarning?: string
   codexNeedsApproval?: boolean
+  codexState?: 'ready' | 'review' | 'unavailable' | 'path-needed'
+  codexReview?: EntireHookReview
+  kimiAvailable?: boolean
+  kimiState?: 'ready' | 'review'
+  kimiHookWarning?: string
+  kimiReview?: EntireHookReview
+  kimiActiveSessions?: number
   probeError?: string
 }
 

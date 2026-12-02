@@ -113,24 +113,31 @@ func (rpc *modelRPC) request(method string, params any, result any) error {
 			continue
 		}
 		if len(message.Error) > 0 && string(message.Error) != "null" {
-			return errors.New("CLI 未提供模型列表")
+			return fmt.Errorf("CLI 不支持或拒绝了 %s 请求", method)
 		}
 		if result == nil {
 			return nil
 		}
 		return json.Unmarshal(message.Result, result)
 	}
-	return errors.New("CLI 没有返回模型列表")
+	return fmt.Errorf("CLI 没有返回 %s 响应", method)
 }
 
-func codexModelCatalog(rpc *modelRPC) ([]aiModel, error) {
+func initializeCodexRPC(rpc *modelRPC) (string, error) {
+	var response struct {
+		Home string `json:"codexHome"`
+	}
 	if err := rpc.request("initialize", map[string]any{
 		"clientInfo":   map[string]string{"name": "timber", "title": "Timber", "version": version},
 		"capabilities": map[string]bool{"experimentalApi": true},
-	}, nil); err != nil {
-		return nil, err
+	}, &response); err != nil {
+		return "", err
 	}
-	if err := rpc.write.Encode(map[string]any{"jsonrpc": "2.0", "method": "initialized"}); err != nil {
+	return response.Home, rpc.write.Encode(map[string]any{"jsonrpc": "2.0", "method": "initialized"})
+}
+
+func codexModelCatalog(rpc *modelRPC) ([]aiModel, error) {
+	if _, err := initializeCodexRPC(rpc); err != nil {
 		return nil, err
 	}
 	var models []aiModel
@@ -236,12 +243,18 @@ func cliModels(ctx context.Context, cli *aiCli) ([]aiModel, error) {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
+	if cli.name == "kimi" {
+		return withAiCLIRPC(ctx, cli, dir, []string{"acp"}, func(rpc *modelRPC) ([]aiModel, error) {
+			return kimiModelCatalog(rpc, dir)
+		})
+	}
+	return withAiCLIRPC(ctx, cli, dir, []string{"app-server"}, codexModelCatalog)
+}
+
+func withAiCLIRPC[T any](ctx context.Context, cli *aiCli, dir string, args []string, use func(*modelRPC) (T, error)) (T, error) {
+	var zero T
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	args := []string{"app-server"}
-	if cli.name == "kimi" {
-		args = []string{"acp"}
-	}
 	cmd := wrapCmd(ctx, cli.path, args...)
 	cmd.Dir, cmd.Env, cmd.Stderr = dir, aiCliEnv(cli), io.Discard
 	prepTreeCmd(cmd)
@@ -249,23 +262,20 @@ func cliModels(ctx context.Context, cli *aiCli) ([]aiModel, error) {
 	cmd.WaitDelay = 2 * time.Second
 	input, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
 	output, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, err
+		return zero, err
 	}
 	defer func() { cancel(); _ = input.Close(); _ = cmd.Wait() }()
 	scanner := bufio.NewScanner(output)
 	scanner.Buffer(make([]byte, 4096), 2<<20)
 	rpc := &modelRPC{lines: scanner, write: json.NewEncoder(input)}
-	if cli.name == "kimi" {
-		return kimiModelCatalog(rpc, dir)
-	}
-	return codexModelCatalog(rpc)
+	return use(rpc)
 }
 
 func (s *server) handleAiModels(w http.ResponseWriter, r *http.Request) {

@@ -7,5 +7,5 @@ import sharp from 'sharp'
 mkdirSync('build', { recursive: true })
 const svg = readFileSync('resources/logo.svg')
 
-await sharp(svg).resize(512, 512).png().toFile('build/icon.png')
-console.log('[gen-icon] build/icon.png (512x512) 已生成')
+await sharp(svg).resize(1024, 1024, { kernel: sharp.kernel.lanczos3 }).png().toFile('build/icon.png')
+console.log('[gen-icon] build/icon.png (1024x1024) 已生成')

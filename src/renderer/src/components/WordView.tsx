@@ -73,5 +73,5 @@ export default function WordView({ url, title }: { url: string; title: string })
     <div className="re-error-title">Word 文档打开失败</div><div className="re-error-desc">{shown.error}</div>
   </div></div>
   if (!shown?.html) return <div className="reader-empty"><div className="re-hint" role="status">正在渲染 Word 文档…</div></div>
-  return <iframe className="word-view" sandbox="" referrerPolicy="no-referrer" srcDoc={shown.html} title={title || 'Word 文档预览'} />
+  return <iframe className="word-view" sandbox="" referrerPolicy="no-referrer" srcDoc={shown.html} aria-label={title || 'Word 文档预览'} />
 }

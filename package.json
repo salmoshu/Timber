@@ -1,6 +1,6 @@
 {
   "name": "timber",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "description": "Timber —— 项目理解工具：Git 历史 × 架构图 × 代码阅读 × 文档渲染，看清每一次提交如何塑造你的项目",
   "author": "Winchell.Hu <winchell.hu@outlook.com>",
   "license": "MIT",
@@ -28,6 +28,7 @@
     "test:ua-viewer:target": "node --experimental-strip-types --test scripts/test-ua-viewer-target.mjs",
     "test:agent-options": "node --experimental-strip-types --test scripts/test-agent-options.mjs",
     "test:conversation": "node --experimental-strip-types --test scripts/test-portable-conversation.mjs",
+    "test:entire-transcript": "node --experimental-strip-types --test scripts/test-entire-transcript.mjs",
     "test:update": "node --experimental-strip-types --test scripts/test-release-discovery.mjs",
     "test:code": "node scripts/build-code-tools.mjs && node scripts/test-code-intelligence.mjs && node scripts/test-code-navigation.mjs && node scripts/test-local-code-index.mjs",
     "test:code:ui": "node scripts/smoke-code.cjs",

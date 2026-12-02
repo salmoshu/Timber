@@ -69,6 +69,7 @@ jobs:
           pnpm test:architecture
           pnpm test:agent-options
           pnpm test:conversation
+          pnpm test:entire-transcript
           pnpm test:ua-viewer:chrome
           pnpm test:ua-viewer:target
           pnpm test:update

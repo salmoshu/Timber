@@ -27,6 +27,27 @@ function attachHints(doc: Document, css: string, graph: boolean): void {
   const start = () => {
     if (doc.getElementById('timber-ui-hint')) return
     const view = doc.defaultView!
+    const svgNamespace = 'http://www.w3.org/2000/svg'
+    const titleOf = (element: Element) => element.namespaceURI === svgNamespace ? element.querySelector(':scope > title') : null
+    if (graph) {
+      // Archify's SVG title is a native tooltip for the whole canvas, including
+      // nodes whose own native titles Timber is already suppressing.
+      for (const title of doc.querySelectorAll('svg > title[id$="archify-diagram-title"]')) {
+        const svg = title.parentElement!
+        const description = svg.querySelector(':scope > desc[id]')
+        svg.setAttribute('aria-label', title.textContent ?? '')
+        svg.removeAttribute('aria-labelledby')
+        if (description) {
+          const ids = new Set([...(svg.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean), description.id])
+          svg.setAttribute('aria-describedby', [...ids].join(' '))
+        }
+        title.remove()
+      }
+      for (const frame of doc.querySelectorAll('iframe.snapshot-frame[title]')) {
+        frame.setAttribute('aria-label', frame.getAttribute('title')!)
+        frame.removeAttribute('title')
+      }
+    }
     const style = doc.createElement('style')
     style.textContent = css
     doc.head.append(style)
@@ -39,28 +60,47 @@ function attachHints(doc: Document, css: string, graph: boolean): void {
 
     let active: Element | null = null
     let timer = 0
-    let title: string | null = null
-    let svgTitle: Element | null = null
+    const restoreNative: Array<() => void> = []
 
-    const clear = () => {
+    const hide = () => {
       view.clearTimeout(timer)
-      if (active) {
-        if (title !== null && active.getAttribute('title') === '') active.setAttribute('title', title)
-        if (svgTitle && !active.querySelector(':scope > title')) active.prepend(svgTitle)
+      if (active && !tip.hidden) {
         const ids = (active.getAttribute('aria-describedby') ?? '').split(/\s+/).filter((id) => id && id !== tip.id)
         if (ids.length) active.setAttribute('aria-describedby', ids.join(' '))
         else active.removeAttribute('aria-describedby')
       }
-      svgTitle = null
-      title = null
-      active = null
       tip.hidden = true
+    }
+    const clear = () => {
+      hide()
+      for (const restore of restoreNative.splice(0)) restore()
+      active = null
     }
     const targetOf = (event: Event) => {
       const target = event.target as Element | null
       if (!target?.closest || target.closest('[data-no-timber-hint], iframe, option, .monaco-editor, [contenteditable]')) return null
-      const selector = graph ? '[data-node-id], [data-edge-label], [title]' : '[title]'
-      return target.closest(selector)
+      for (let element: Element | null = target; element; element = element.parentElement) {
+        if (element === active || element.hasAttribute('title') || titleOf(element) ||
+            graph && (element.hasAttribute('data-node-id') || element.hasAttribute('data-edge-label'))) return element
+      }
+      return null
+    }
+    const muteNative = (target: Element) => {
+      // An inner SVG title (e.g. a source badge) can fall back to a parent
+      // title. Mute the whole hit ancestry while Timber owns the hint.
+      for (let current: Element | null = target; current; current = current.parentElement) {
+        const element = current
+        const title = element.getAttribute('title')
+        if (title) {
+          element.setAttribute('title', '')
+          restoreNative.push(() => { if (element.getAttribute('title') === '') element.setAttribute('title', title) })
+        }
+        const svgTitle = titleOf(element)
+        if (svgTitle) {
+          svgTitle.remove()
+          restoreNative.push(() => { if (!titleOf(element)) element.prepend(svgTitle) })
+        }
+      }
     }
     const trim = (value?: string | null) => {
       const text = value?.trim() ?? ''
@@ -72,13 +112,11 @@ function attachHints(doc: Document, css: string, graph: boolean): void {
       if (!target) return
       const node = graph && target.hasAttribute('data-node-id')
       const edge = graph && target.hasAttribute('data-edge-label')
-      const label = trim(node ? target.getAttribute('data-node-label') || target.querySelector('[data-node-label]')?.textContent
-        : edge ? target.getAttribute('data-edge-label') : target.getAttribute('title'))
+      const svgTitle = titleOf(target)
+      const label = trim((node ? target.getAttribute('data-node-label') || target.querySelector('[data-node-label]')?.textContent
+        : edge ? target.getAttribute('data-edge-label') : null) || (target.getAttribute('title') ?? svgTitle?.textContent))
       if (!label) return
-      title = target.getAttribute('title')
-      svgTitle = graph ? target.querySelector(':scope > title') : null
-      if (title !== null) target.setAttribute('title', '')
-      if (svgTitle) svgTitle.remove()
+      muteNative(target)
       active = target
       timer = view.setTimeout(() => {
         if (!target.isConnected) { clear(); return }
@@ -92,9 +130,10 @@ function attachHints(doc: Document, css: string, graph: boolean): void {
           tip.append(child)
         }
         tip.replaceChildren()
-        tip.toggleAttribute('data-graph', node || edge)
+        const graphHint = graph && (node || edge || Boolean(svgTitle))
+        tip.toggleAttribute('data-graph', graphHint)
         if (kind) add('span', 'timber-hint-kind', kind)
-        add(node || edge ? 'strong' : 'span', 'timber-hint-label', label)
+        add(graphHint ? 'strong' : 'span', 'timber-hint-label', label)
         if (detail) add('span', 'timber-hint-detail', trim(detail))
         tip.style.top = '0px'
         tip.style.left = '0px'
@@ -144,10 +183,12 @@ function attachHints(doc: Document, css: string, graph: boolean): void {
     doc.addEventListener('focusout', (event) => {
       if (active === event.target) clear()
     })
-    for (const event of ['pointerdown', 'scroll', 'wheel']) doc.addEventListener(event, clear, { capture: true, passive: true })
-    doc.addEventListener('keydown', (event) => { if (event.key === 'Escape') clear() }, true)
+    // Dismissing the card while the pointer is stationary must not trigger
+    // the native fallback. Restore titles only when leaving the target.
+    for (const event of ['pointerdown', 'scroll', 'wheel']) doc.addEventListener(event, hide, { capture: true, passive: true })
+    doc.addEventListener('keydown', (event) => { if (event.key === 'Escape') hide() }, true)
     view.addEventListener('blur', clear)
-    view.addEventListener('resize', clear)
+    view.addEventListener('resize', hide)
   }
   if (doc.body) start()
   else doc.addEventListener('DOMContentLoaded', start, { once: true })

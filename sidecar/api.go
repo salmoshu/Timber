@@ -61,6 +61,7 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects/{id}/entire/install", s.auth(s.handleEntireInstall))
 	mux.HandleFunc("GET /api/projects/{id}/entire/status", s.auth(s.handleEntireStatus))
 	mux.HandleFunc("POST /api/projects/{id}/entire/enable", s.auth(s.handleEntireEnable))
+	mux.HandleFunc("POST /api/projects/{id}/entire/codex/approve", s.auth(s.handleEntireCodexApprove))
 	mux.HandleFunc("GET /api/projects/{id}/entire/transcript", s.auth(s.handleEntireTranscript))
 	mux.HandleFunc("GET /api/projects/{id}/entire/coupling", s.auth(s.handleEntireCoupling))
 	mux.HandleFunc("POST /api/projects/{id}/entire/sync", s.auth(s.handleEntireSync))

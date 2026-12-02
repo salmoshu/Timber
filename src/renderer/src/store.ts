@@ -578,7 +578,7 @@ interface State {
 
 /** 切换项目时先展示资源，确认新项目有 Git 后再恢复历史视图。 */
 export function workspaceView(s: Pick<State, 'view' | 'activeProjectId' | 'gitRefs'>): AppView {
-  return s.view === 'history' && (!s.activeProjectId || !s.gitRefs) ? 'resources' : s.view
+  return s.view === 'history' && !s.activeProjectId ? 'resources' : s.view
 }
 
 /** 远程项目合成 id（rm-xxx:origId）→ 还原为远端原始 id */

@@ -143,6 +143,23 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     assert.equal(fs.statSync(path.join(project, 'src', 'created-in-timber')).isDirectory(), true)
     assert.deepEqual(treeGets().slice(beforeCreate).map(item => item.params.dir), ['src'], 'In-app creation reloaded an unrelated directory')
 
+    await run(`${row('README.md')}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 })); undefined`)
+    await click(`[...document.querySelectorAll('.ctx-item')].find(button => button.textContent === '重命名')`)
+    await field(nameInput, 'invalid:name.md')
+    await run(`${nameInput}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); undefined`)
+    await until(() => run(`${nameInput}?.value === 'invalid:name.md' && !${nameInput}.readOnly`), 'Invalid rename did not remain editable after Enter')
+    await run(`${nameInput}.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: ${search} })); undefined`)
+    await until(() => run(`!${nameInput} && !!${row('README.md')}`), 'Invalid rename did not restore the previous filename on blur')
+    assert.equal(fs.existsSync(path.join(project, 'README.md')), true)
+    assert.equal(fs.existsSync(path.join(project, 'invalid:name.md')), false)
+
+    await run(`${srcDir}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 })); undefined`)
+    await click(`[...document.querySelectorAll('.ctx-item')].find(button => button.textContent === '新建文件')`)
+    await field(nameInput, 'invalid:name')
+    await run(`${nameInput}.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: ${search} })); undefined`)
+    await until(() => run(`!!${row('src/新建 Markdown 文档.md')}`), 'Invalid new-file name did not fall back to a default document on blur')
+    assert.equal(fs.readFileSync(path.join(project, 'src', '新建 Markdown 文档.md'), 'utf8'), '# 新建 Markdown 文档\n\n')
+
     await click(filter)
     await until(() => run(`(${filter}.getAttribute('aria-pressed') === 'true') && !!(${row('README.md')}) && !(${row('config.yaml')} || ${row('package.json')} || ${row('src/main.ts')} || ${row('notes.custom')})`),
       'Document-only mode did not hide source, configuration and unlisted files')

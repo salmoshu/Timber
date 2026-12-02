@@ -234,7 +234,7 @@
 }
 .entire-setup-trigger { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .entire-setup-dialog {
-  width: min(465px, calc(100vw - 24px));
+  width: min(560px, calc(100vw - 24px));
   max-height: calc(100vh - 30px);
   padding: 0;
   overflow: auto;
@@ -256,4 +256,22 @@
 .entire-setup-state strong { color: var(--ink); }
 .entire-setup-state > span { color: var(--ink3); }
 .entire-setup-path { font: 11px var(--font-mono); overflow-wrap: anywhere; }
+.entire-agent-list { display: grid; gap: 8px; margin-top: 12px; }
+.entire-agent { min-width: 0; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; }
+.entire-agent-head, .entire-hook-actions { display: flex; align-items: center; gap: 8px; }
+.entire-agent-head { min-height: 24px; }
+.entire-agent-head > strong { color: var(--ink); margin-right: auto; font-size: 13px; }
+.entire-agent-state { padding: 2px 7px; border-radius: 9px; color: var(--ink2); background: var(--Bg-Secondary); white-space: nowrap; }
+.entire-agent .entire-agent-captured { color: var(--Colors-Green, #249c67); }
+.entire-agent-state.pending, .entire-agent-warning { color: var(--Colors-Orange); }
+.entire-hook-review { margin-top: 9px; min-width: 0; }
+.entire-hook-review > ul {
+  margin: 5px 0 8px; padding: 0; list-style: none; max-height: 168px; overflow: auto;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--Bg-Secondary);
+}
+.entire-hook-review li { padding: 6px 8px; }
+.entire-hook-review li + li { border-top: 1px solid var(--line); }
+.entire-hook-review li > strong { display: block; color: var(--ink); font-size: 11px; margin-bottom: 2px; }
+.entire-hook-review li > code { font: 11px/1.5 var(--font-mono); overflow-wrap: anywhere; }
+.entire-hook-actions { justify-content: flex-end; }
 .entire-error { color: var(--danger); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

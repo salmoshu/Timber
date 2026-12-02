@@ -144,7 +144,7 @@ interface TreeCtx {
   edit: TreeEdit | null
   editValue: string
   onEditChange(value: string): void
-  onEditSubmit(): Promise<boolean>
+  onEditSubmit(recoverInvalid?: boolean): Promise<boolean>
   onEditCancel(): void
 }
 
@@ -160,7 +160,7 @@ function TreeNameInput({
   originalName?: string
   selectStem?: boolean
   onChange(value: string): void
-  onSubmit(): Promise<boolean>
+  onSubmit(recoverInvalid?: boolean): Promise<boolean>
   onCancel(): void
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
@@ -175,10 +175,10 @@ function TreeNameInput({
     input.setSelectionRange(0, dot > 0 ? dot : input.value.length)
   }, [originalName, selectStem])
 
-  const submit = (): void => {
+  const submit = (recoverInvalid = false): void => {
     if (pending) return
     setPending(true)
-    void onSubmit().then((ok) => {
+    void onSubmit(recoverInvalid).then((ok) => {
       if (!ok) {
         setPending(false)
         inputRef.current?.focus()
@@ -191,7 +191,8 @@ function TreeNameInput({
       ref={inputRef}
       className="tree-name-input"
       value={value}
-      disabled={pending}
+      readOnly={pending}
+      aria-busy={pending}
       aria-label={originalName ? `重命名 ${originalName}` : '输入新名称'}
       spellCheck={false}
       onChange={(e) => onChange(e.target.value)}
@@ -207,7 +208,13 @@ function TreeNameInput({
         }
       }}
       onBlur={() => {
-        if (!cancelled.current) submit()
+        if (cancelled.current) return
+        if (originalName && !validName(value.trim())) {
+          cancelled.current = true
+          onCancel()
+          return
+        }
+        submit(true)
       }}
       onClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.stopPropagation()}
@@ -862,16 +869,21 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
     setTreeEdit({ mode: 'create', kind, dir })
   }
 
-  const submitTreeEdit = async (): Promise<boolean> => {
+  const submitTreeEdit = async (recoverInvalid = false): Promise<boolean> => {
     if (!treeEdit) return true
     let name = nameValue.trim()
     if (treeEdit.mode === 'rename' && name === treeEdit.node.name) {
       setTreeEdit(null)
       return true
     }
-    if (!validName(name)) {
+    const invalid = !validName(name)
+    if (invalid && !recoverInvalid) {
       toast('err', '名称不能为空，且不能包含 \\ / : * ? " < > | 或以 . 开头')
       return false
+    }
+    if (invalid && treeEdit.mode === 'rename') {
+      setTreeEdit(null)
+      return true
     }
     if (treeEdit.mode === 'rename') {
       const node = treeEdit.node
@@ -881,19 +893,26 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
       toast('ok', `已重命名为「${name}」`)
       return true
     }
-    if (treeEdit.kind === 'file') {
-      if (!name.includes('.')) name = `${name}.md`
+    const base = treeEdit.kind === 'file' ? '新建 Markdown 文档' : '新建文件夹'
+    for (let index = 0; index < (invalid ? 99 : 1); index++) {
+      const candidate = invalid ? `${base}${index === 0 ? '' : ` ${index + 1}`}` : name
+      if (treeEdit.kind === 'file' && !candidate.includes('.')) name = `${candidate}.md`
+      else name = candidate
       const to = joinPath(treeEdit.dir, name)
-      const title = name.replace(/\.(md|markdown|txt)$/i, '')
-      if (!await useStore.getState().fsOp('create', { to, content: `# ${title}\n\n` })) return false
+      const ok = treeEdit.kind === 'file'
+        ? await useStore.getState().fsOp('create', { to, content: `# ${name.replace(/\.(md|markdown|txt)$/i, '')}\n\n` }, { silent: invalid })
+        : await useStore.getState().fsOp('mkdir', { to }, { silent: invalid })
+      if (!ok) {
+        if (!invalid) return false
+        continue
+      }
       setTreeEdit(null)
-      toast('ok', `已创建「${name}」`)
-      void useStore.getState().openDoc(to)
+      toast('ok', treeEdit.kind === 'dir' ? `已创建文件夹「${name}」` : `已创建「${name}」`)
+      if (treeEdit.kind === 'file') void useStore.getState().openDoc(to)
       return true
     }
-    if (!await useStore.getState().fsOp('mkdir', { to: joinPath(treeEdit.dir, name) })) return false
     setTreeEdit(null)
-    toast('ok', `已创建文件夹「${name}」`)
+    toast('err', '无法创建默认名称，请重试')
     return true
   }
 

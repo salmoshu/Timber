@@ -367,7 +367,7 @@ export default function UAViewerPane({
       )}
       {presenting && <GraphPresentationBar title={view === 'domain' ? 'UA 业务图' : 'UA 结构图'} onExit={exitPresentation} />}
       {feedback}
-      <iframe className="ua-viewer-frame" ref={frame} src={url} onLoad={syncFrame} title="Understand-Anything 图谱查看器"
+      <iframe className="ua-viewer-frame" ref={frame} src={url} onLoad={syncFrame} aria-label="Understand-Anything 图谱查看器"
         sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer" />
     </section>
   )

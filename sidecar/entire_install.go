@@ -163,7 +163,7 @@ func (s *server) handleEntireInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if cli, err := s.entireCLI(); err == nil {
-		writeJSON(w, 200, readEntireSetup(r.Context(), root, cli))
+		writeJSON(w, 200, s.entireSetup(r.Context(), root, cli))
 		return
 	}
 	platform := runtime.GOOS + "_" + runtime.GOARCH
@@ -211,5 +211,5 @@ func (s *server) handleEntireInstall(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "无法写入 Timber 工具目录："+err.Error())
 		return
 	}
-	writeJSON(w, 200, readEntireSetup(ctx, root, filepath.Join(output, entireBinary())))
+	writeJSON(w, 200, s.entireSetup(ctx, root, filepath.Join(output, entireBinary())))
 }

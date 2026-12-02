@@ -88,6 +88,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     }
     await open(word)
     await until('!!document.querySelector("iframe.word-view")', 'Word did not render as a preview')
+    assert.equal(await run('document.querySelector("iframe.word-view:not([title])")?.ariaLabel'), word)
     const rendered = await run('(() => { const frame = document.querySelector("iframe.word-view"); const page = new DOMParser().parseFromString(frame.srcdoc, "text/html"); return { sections: page.querySelectorAll("section.docx").length, cells: page.querySelectorAll("td").length, text: page.body.textContent.trim().length, sandbox: frame.getAttribute("sandbox") }; })()')
     assert.ok(rendered.sections > 0 && rendered.text > 10, JSON.stringify(rendered))
     if (!process.env.TIMBER_WORD_SAMPLE) assert.equal(rendered.cells, 4)

@@ -311,7 +311,7 @@ export default function Reader() {
                 title={mode === 'source' ? '切换到阅读模式' : '切换到源码模式'}
                 onClick={() => { setPaged(false); setMode(mode === 'source' ? 'read' : 'source') }}>
                 <span className="mode-switch-thumb" aria-hidden="true" />
-                <span title="阅读模式"><IconRead /></span><span title="源码模式"><IconSource /></span>
+                <span><IconRead /></span><span><IconSource /></span>
               </button>
               {isMd && (
                 <button
@@ -414,7 +414,7 @@ export default function Reader() {
                 className="html-view"
                 sandbox="allow-scripts allow-forms allow-popups allow-same-origin allow-modals"
                 src={rawUrl}
-                title={activeDoc.path}
+                aria-label={activeDoc.path}
               />
             )
           )

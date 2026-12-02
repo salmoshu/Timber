@@ -155,7 +155,7 @@ export default function ArchitectureFrame({ html, title, name, placeholder, acti
           if (node) nodes.current.set(frame.token, node)
           else nodes.current.delete(frame.token)
         }} className={current ? 'av-frame' : 'av-frame-preload'} sandbox="allow-scripts"
-          srcDoc={frame.source} title={frame.title} name={name && name + ':' + frame.token}
+          srcDoc={frame.source} aria-label={frame.title} name={name && name + ':' + frame.token}
           tabIndex={current ? undefined : -1} aria-hidden={current ? undefined : true} />
       })}
       {!visible && waiting && placeholder}

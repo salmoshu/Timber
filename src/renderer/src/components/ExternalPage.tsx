@@ -110,7 +110,7 @@ export default function ExternalPage({ url: initialUrl, onClose }: Props) {
             style={{ width: '100%', height: '100%', border: 'none', background: '#fff' }}
           />
         ) : (
-          <iframe src={initialUrl} title={url} className="ep-iframe" sandbox="allow-scripts" />
+          <iframe src={initialUrl} aria-label={url} className="ep-iframe" sandbox="allow-scripts" />
         )}
 
         {err && (

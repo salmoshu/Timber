@@ -28,9 +28,16 @@ import (
 //
 // 0.4.0：新增 arch insights 端点（组件度量/符号/git churn 热度/IPC 通道配对/循环依赖检测）。
 // 0.3.0：Timber 更名；新增 git log/show 与架构 spec/delta 端点；批注目录 .timber（自动迁移 .awesome-notes）。
-const version = "0.9.2"
+const version = "0.9.3"
 
 func main() {
+	if isEntireKimiAgentExecutable(os.Args[0]) {
+		if err := runEntireKimiAgent(os.Args[1:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	addr := flag.String("addr", "127.0.0.1:0", "listen address")
 	token := flag.String("token", "dev-token", "access token")
 	dataDir := flag.String("data", filepath.Join("sidecar", "data"), "data directory")

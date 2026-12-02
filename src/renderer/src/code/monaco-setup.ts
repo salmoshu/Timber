@@ -11,6 +11,9 @@ let configured = false
 export function configureMonaco(): void {
   if (configured) return
   configured = true
+  // A bundled font can replace the measured fallback after the first paint.
+  // Refresh Monaco's offsets without remounting the editor or losing selection.
+  document.fonts.addEventListener('loadingdone', () => monaco.editor.remeasureFonts())
   self.MonacoEnvironment = {
     getWorker: (_workerId, label) => {
       if (label === 'typescript' || label === 'javascript') return new TsWorker()

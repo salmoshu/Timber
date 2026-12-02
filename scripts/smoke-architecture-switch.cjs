@@ -46,7 +46,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     components: Array.from({ length: 3 }, (_, index) => ({
       id: 'module_' + index, type: 'backend', label: 'Module ' + index, pos: [40 + index * 230, 80], size: [160, 80],
     })),
-    connections: [{ from: 'module_0', to: 'module_1' }, { from: 'module_1', to: 'module_2' }], boundaries: [],
+    connections: [{ from: 'module_0', to: 'module_1', label: 'Module flow' }, { from: 'module_1', to: 'module_2' }], boundaries: [],
   })
   fs.writeFileSync(path.join(library, createHash('sha256').update(folder).digest('hex') + '.json'), JSON.stringify({
     activeId: 'short',
@@ -94,7 +94,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   const snapshot = () => evaluate('(' + (() => {
     const body = document.querySelector('.av-body').getBoundingClientRect()
     const frame = document.querySelector('.av-frame')
-    return { rect: [body.x, body.y, body.width, body.height], title: frame?.title ?? null }
+    return { rect: [body.x, body.y, body.width, body.height], title: frame?.ariaLabel ?? null }
   }).toString() + ')()')
   async function wait(predicate, message) {
     for (const end = Date.now() + 12000; Date.now() < end;) {
@@ -110,7 +110,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await evaluate('document.querySelector(".tb-view-trigger").click()')
     await until('!!document.querySelector(".tb-view-menu [data-view=architecture]:not(:disabled)")', 'No architecture view')
     await evaluate('document.querySelector(".tb-view-menu [data-view=architecture]").click()')
-    await until('document.querySelector(".av-frame")?.title === ' + JSON.stringify(short), 'First diagram did not load')
+    await until('document.querySelector(".av-frame")?.ariaLabel === ' + JSON.stringify(short), 'First diagram did not load')
     const first = await snapshot()
 
     await openDiagram(long)
@@ -128,12 +128,12 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     assert.deepEqual(await snapshot(), { rect: first.rect, title: null }, 'An unsettled diagram should not be shown early')
     assert.equal(await evaluate('getComputedStyle(window.savedTestPreview).opacity'), '0')
     await pending.executeJavaScript('window.releaseTestLayout(); undefined')
-    await until('document.querySelector(".av-frame")?.title === ' + JSON.stringify(long), 'The new diagram was not revealed')
+    await until('document.querySelector(".av-frame")?.ariaLabel === ' + JSON.stringify(long), 'The new diagram was not revealed')
     assert.deepEqual(await snapshot(), { rect: first.rect, title: long }, 'A long title moved the canvas')
     assert.ok(await evaluate('window.savedTestPreview === document.querySelector(".av-frame")'), 'Revealing the canvas reloaded its document')
 
     await openDiagram(short)
-    await until('document.querySelector(".av-frame")?.title === ' + JSON.stringify(short), 'Switching back did not reopen the first diagram')
+    await until('document.querySelector(".av-frame")?.ariaLabel === ' + JSON.stringify(short), 'Switching back did not reopen the first diagram')
     assert.deepEqual(await snapshot(), first, 'The canvas moved when switching back')
     assert.equal(shortRenders, 1, 'Returning to a recent saved diagram reran Archify')
 
@@ -162,14 +162,51 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     const checkSnapshot = async (frame, scheme) => {
       const result = await frame.executeJavaScript(`(() => {
         const root = document.documentElement
+        const svg = document.querySelector('.diagram-container > svg')
         Archify.guide.open()
         document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'T', bubbles: true, cancelable: true }))
         return { scheme: root.dataset.theme, color: getComputedStyle(root).colorScheme, guide: Archify.guide.isOpen(),
           toggle: !!document.querySelector('#btn-theme'), hint: !!document.querySelector('[data-theme-shortcut]'),
-          export: !!document.querySelector('#btn-export'), presentation: !!document.querySelector('#btn-present') }
+          export: !!document.querySelector('#btn-export'), presentation: !!document.querySelector('#btn-present'),
+          label: svg.getAttribute('aria-label'), nativeTitle: !!svg.querySelector(':scope > title') }
       })()`)
-      assert.deepEqual(result, { scheme, color: scheme, guide: true, toggle: false, hint: false, export: true, presentation: true })
+      assert.deepEqual(result, { scheme, color: scheme, guide: true, toggle: false, hint: false, export: true, presentation: true,
+        label: short, nativeTitle: false })
       await frame.executeJavaScript('Archify.guide.close(); undefined')
+    }
+    const checkGraphHints = async (frame) => {
+      const hover = async (selector, label) => {
+        const targetQuery = `document.querySelector(${JSON.stringify(selector)})`
+        await frame.executeJavaScript(`(() => {
+          const target = ${targetQuery}
+          const rect = target.getBoundingClientRect()
+          target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', clientX: rect.x + rect.width / 2, clientY: rect.y + rect.height / 2 }))
+        })()`)
+        await wait(() => frame.executeJavaScript(`(() => {
+          for (let el = ${targetQuery}; el; el = el.parentElement) {
+            if (el.getAttribute('title') || el.querySelector(':scope > title')) return false
+          }
+          const tips = document.querySelectorAll('[role="tooltip"]:not([hidden])')
+          return tips.length === 1 && tips[0].textContent === ${JSON.stringify(label)}
+        })()`), 'The graph should show a single hint for ' + selector)
+        await frame.executeJavaScript(`${targetQuery}.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body }))`)
+      }
+      // Archify can inject a titled source-evidence badge inside a titled node.
+      await frame.executeJavaScript(`(() => {
+        const node = document.querySelector('g[data-node-id]')
+        const badge = document.createElementNS(node.namespaceURI, 'g')
+        const title = document.createElementNS(node.namespaceURI, 'title')
+        badge.setAttribute('data-test-source-badge', '')
+        title.textContent = '2 sources'
+        badge.append(title, node.querySelector('rect').cloneNode(false))
+        node.append(badge)
+      })()`)
+      await hover('[data-test-source-badge] > rect', '2 sources')
+      await frame.executeJavaScript("document.querySelector('[data-test-source-badge]').remove(); undefined")
+      const edge = '[data-relationship-hit-key][data-relationship-from="module_0"]'
+      const edgeTitle = await frame.executeJavaScript(`document.querySelector(${JSON.stringify(edge + ' > title')})?.textContent`)
+      assert.ok(edgeTitle?.includes('Module flow'), 'The relationship fixture should expose a hover title')
+      await hover(edge + ' .relationship-hit-rail', edgeTitle)
     }
     const waitStage = (active) => until(`(() => {
         const surface = document.querySelector('.app-surface')
@@ -191,6 +228,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       const frame = await canvas('.diagram-container svg', scheme)
       await checkSnapshot(frame, scheme)
       if (scheme === 'dark') {
+        await checkGraphHints(frame)
         const previous = await paintedScale(frame, '.diagram-container > svg')
         await frame.executeJavaScript("document.querySelector('#btn-present').click(); undefined")
         await waitStage(true)
@@ -205,12 +243,19 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     const checkComparison = async (scheme) => {
       const frame = await canvas('.proof-page', scheme)
       assert.equal(await frame.executeJavaScript('!document.querySelector("#theme") && !!document.querySelector("#preset, #export-svg")'), true)
+      assert.equal(await frame.executeJavaScript(`(() => {
+        const delta = document.querySelector('.canvas[data-view="delta"] > svg')
+        const frames = [...document.querySelectorAll('iframe.snapshot-frame')]
+        return !!delta.getAttribute('aria-label') && !delta.querySelector(':scope > title') &&
+          frames.length === 2 && frames.every(frame => frame.hasAttribute('aria-label') && !frame.hasAttribute('title'))
+      })()`), true, 'Comparison canvas and iframe names should not produce hover hints')
       for (const view of ['base', 'head']) {
         await frame.executeJavaScript(`document.querySelector('[data-target="${view}"]').click(); undefined`)
         await assert.doesNotReject(() => wait(async () => {
           for (const nested of frame.frames) {
             if (!await nested.executeJavaScript(`document.documentElement.dataset.theme === ${JSON.stringify(scheme)} &&
-              !!document.querySelector('.diagram-container svg') && !document.querySelector('#btn-theme, [data-theme-shortcut]')`)) return false
+              !!document.querySelector('.diagram-container > svg[aria-label]') &&
+              !document.querySelector('#btn-theme, [data-theme-shortcut], .diagram-container > svg > title')`)) return false
           }
           return frame.frames.length === 2
         }, `Both comparison snapshots must be app-themed in ${scheme}`))
@@ -255,6 +300,6 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       return false
     }, 'The visible Before graph did not fill the presentation')
     await waitStage(false)
-    console.log('PASS: immediate architecture selection, cached repeat renders, shared themes, fullscreen and scaled architecture/Delta graphs')
+    console.log('PASS: single architecture hints, immediate selection, cached repeat renders, shared themes, fullscreen and scaled architecture/Delta graphs')
   }).then(() => app.quit(), error => { console.error(error.stack); process.exitCode = 1; app.quit() })
 }

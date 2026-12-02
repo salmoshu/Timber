@@ -196,6 +196,8 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await wait(() => run('!!(' + uaButton + ')'), 'No UA toolbar mode')
       await run(uaButton + '.click(); undefined')
       await wait(() => run('!!document.querySelector(".ua-viewer-frame")'), 'UA did not open the workspace graph')
+      assert.equal(await run('!!document.querySelector(".ua-viewer-frame[aria-label]:not([title])")'), true,
+        'The UA frame should have an accessible name without a hover hint')
       assert.equal(await run('!!document.querySelector(\'select[aria-label="图谱来源"], select[aria-label="Git 版本"]\')'), false)
     }
     await reload()
@@ -270,6 +272,16 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     const tools = '[data-timber-ua-tools]'
     const inspector = '[data-timber-ua-inspector]'
     await wait(() => frame.executeJavaScript(`!!document.querySelector('${tools}')`), 'No compact UA menu')
+    const toolButton = `document.querySelector('${tools} > button')`
+    const toolHint = await frame.executeJavaScript(`${toolButton}.getAttribute('title')`)
+    assert.ok(toolHint, 'The UA tools button lost its hint')
+    await frame.executeJavaScript(`${toolButton}.querySelector('svg')
+      .dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))`)
+    await wait(() => frame.executeJavaScript(`(() => {
+      const tips = document.querySelectorAll('[role="tooltip"]:not([hidden])')
+      return tips.length === 1 && tips[0].textContent === ${JSON.stringify(toolHint)} && ${toolButton}.getAttribute('title') === ''
+    })()`), 'The UA tools button should show only Timber’s hint')
+    await frame.executeJavaScript(`${toolButton}.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body }))`)
     assert.equal(await frame.executeJavaScript(`getComputedStyle(document.querySelector('.react-flow')).borderRadius`), '0px')
     assert.equal(await frame.executeJavaScript(`document.querySelector('#timber-ua-tools').hidden`), true)
     await frame.executeJavaScript(`document.querySelector('${tools} > button').click(); undefined`)

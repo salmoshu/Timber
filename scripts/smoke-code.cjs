@@ -51,7 +51,8 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     'native-api.cpp': '#include "native-api.hpp"\nint app::measure(int value) { return value; }\ndouble app::measure(double value) { return value; }\nint other::measure(int value) { return -value; }\n',
     'native-call.cpp': '#include "native-api.hpp"\n#if TIMBER_NATIVE\nint start() { return app::measure(1); }\n#endif\n',
     'native-client.cpp': '#include "native-api.hpp"\nint fromClient() { return app::measure(2); }\n',
-    'native-other.cpp': '#include "native-api.hpp"\nint fromOther() { return other::measure(3); }\ndouble fromDouble() { return app::measure(4.0); }\n'
+    'native-other.cpp': '#include "native-api.hpp"\nint fromOther() { return other::measure(3); }\ndouble fromDouble() { return app::measure(4.0); }\n',
+    'native-selection.cpp': 'void LambdaSolution(int);\nvoid selectWord(int result) {\n    LambdaSolution(result);\n}\n'
   }
   for (const [file, source] of Object.entries(nativeFiles)) fs.writeFileSync(path.join(projectDir, file), source)
   fs.writeFileSync(path.join(projectDir, 'CMakeLists.txt'), 'cmake_minimum_required(VERSION 3.16)\nproject(TimberSmoke LANGUAGES CXX)\n')
@@ -106,6 +107,83 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     const rect = range.getBoundingClientRect()
     return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) }
   })()`)
+  const inspectSelection = () => evaluate(`(() => {
+    const host = document.querySelector('.code-editor-host')
+    const row = [...(host?.querySelectorAll('.view-lines .view-line') ?? [])].find(line => line.textContent.includes('LambdaSolution(result)'))
+    if (!row) return null
+    const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
+    let node
+    while ((node = walker.nextNode())) if (node.data.includes('result')) break
+    if (!node) return null
+    const range = document.createRange()
+    range.setStart(node, node.data.indexOf('result'))
+    range.setEnd(node, range.startOffset + 'result'.length)
+    const word = range.getBoundingClientRect()
+    const blue = [...host.querySelectorAll('.view-overlays .selected-text')].map(el => el.getBoundingClientRect())
+      .find(box => box.width > 1 && box.top < word.bottom && box.bottom > word.top)
+    const clipboard = new DataTransfer()
+    host.querySelector('textarea.inputarea').dispatchEvent(new ClipboardEvent('copy', { clipboardData: clipboard, bubbles: true, cancelable: true }))
+    return { width: word.width, text: clipboard.getData('text/plain'),
+      delta: blue ? Math.max(Math.abs(blue.left - word.left), Math.abs(blue.right - word.right)) : null }
+  })()`)
+  async function testSelectionGeometry() {
+    const font = 'Timber Late Mono'
+    await evaluate(`localStorage.setItem('timber-settings', JSON.stringify({ codeFontFamily: ${JSON.stringify(font)} })); undefined`)
+    win.webContents.reload()
+    await wait(() => evaluate(`document.documentElement.style.getPropertyValue('--code-font-family').includes('${font}') &&
+      !!document.querySelector('.tree-doc .doc-name')`).catch(() => false), 'The isolated font setting did not load')
+    // Start with a measured fallback, then make a wider font available without
+    // changing the configured family, size, document or selection.
+    await evaluate("document.fonts.load('14px \"DejaVu Sans Mono\"', 'result').then(() => true)")
+    check(await openFile('native-selection.cpp'), 'The C++ selection fixture was not listed')
+    await waitCodePath('native-selection.cpp')
+    const select = async () => {
+      let state
+      await wait(async () => (await inspectSelection())?.width > 0, 'The target word is not visible')
+      win.webContents.focus()
+      await evaluate("document.querySelector('.code-editor-host textarea').focus()")
+      key('Home', ['control'])
+      key('Down')
+      key('Down')
+      for (let column = 1; column < 26; column++) key('Right', column < 20 ? [] : ['shift'])
+      await wait(async () => (state = await inspectSelection())?.text === 'result' && state.delta !== null, 'Could not select result in the call')
+      return state
+    }
+    const aligned = state => state?.text === 'result' && state.delta !== null && state.delta < 1.5
+    const fallback = await select()
+    check(aligned(fallback), 'The initial fallback selection is misaligned: ' + JSON.stringify(fallback))
+    const asset = fs.readdirSync(path.join(appRoot, 'out', 'renderer', 'assets'))
+      .find(name => /^DejaVuSansMono-(?!(?:Bold|Oblique)-)[\w-]+\.ttf$/.test(name))
+    check(asset, 'The packaged mono font is missing')
+    await evaluate(`(async () => {
+      const style = document.createElement('style')
+      const source = new URL('./assets/' + ${JSON.stringify(asset)}, document.baseURI)
+      style.textContent = '@font-face { font-family: "${font}"; src: url("' + source.href + '"); size-adjust: 125%; }'
+      document.head.append(style)
+      await document.fonts.load('14px "${font}"', 'result')
+      await document.fonts.ready
+      return true
+    })()`)
+    let loaded
+    await wait(async () => (loaded = await inspectSelection())?.width > fallback.width * 1.15, 'The late font did not widen the displayed word')
+    await wait(async () => aligned(loaded = await inspectSelection()), 'The selection did not follow the late font', 3000)
+      .catch(error => { throw new Error(error.message + ': ' + JSON.stringify(loaded)) })
+
+    // Switching back to an already loaded font must also change Monaco's metrics.
+    await evaluate("document.querySelector('.tb-set[title=\"设置\"]').click()")
+    await wait(() => evaluate("!!document.querySelector('[data-section=typography]')"), 'Settings did not open')
+    await evaluate("document.querySelector('[data-section=typography]').click()")
+    await wait(() => evaluate("!!document.getElementById('code-font-family')"), 'Code typography settings did not open')
+    await evaluate("document.getElementById('code-font-family').scrollIntoView(); document.getElementById('code-font-family').click()")
+    const option = '.font-picker-option[data-font-family="DejaVu Sans Mono"]'
+    await wait(() => evaluate(`!!document.querySelector(${JSON.stringify(option)})`), 'The bundled font was not offered')
+    await evaluate(`document.querySelector(${JSON.stringify(option)}).click()`)
+    await evaluate("document.querySelector('.tb-set[title=\"返回主界面\"]').click()")
+    await waitCodePath('native-selection.cpp')
+    const changed = await select()
+    check(Math.abs(changed.width - fallback.width) < 1 && aligned(changed), 'Selection drifted after changing to an already loaded font: ' + JSON.stringify(changed))
+    checks.push('C++ word selection stays aligned after a delayed font load and a font preference change')
+  }
   const timeout = setTimeout(() => {
     fs.writeFileSync(path.join(temp, 'result.json'), JSON.stringify({ passed: false, error: 'Code smoke timed out', checks, consoleErrors }))
     process.exitCode = 1
@@ -117,6 +195,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await wait(() => { win = BrowserWindow.getAllWindows()[0]; return !!win }, 'Main window was not created')
       win.webContents.on('console-message', (_event, level, message) => { if (level >= 3) consoleErrors.push(message) })
       await wait(() => evaluate("!!document.querySelector('.tree-doc .doc-name')").catch(() => false), 'Code project tree did not load')
+      await testSelectionGeometry()
       await evaluate("[...document.querySelectorAll('.tree-doc .doc-name')].find(node => node.textContent === 'consumer.ts').click()")
       await wait(() => evaluate("!!document.querySelector('.code-editor-host .monaco-editor') && document.querySelector('.code-editor-status.ready')"), 'Monaco or TypeScript language service did not become ready', 30000)
       await wait(() => evaluate("document.querySelectorAll('.code-editor-host .view-line').length > 0").catch(() => false), 'Monaco did not paint its first frame', 5000)

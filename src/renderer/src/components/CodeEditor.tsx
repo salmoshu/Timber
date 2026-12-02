@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CodeDocumentInput, CodeDocumentRef, CodeLocation, CodeRange, CodeSymbol } from '@shared/code'
 import { codeLanguageForPath, languageServiceFor, usesClangd } from '@shared/code'
+import { resolveFontStack } from '@shared/fontFamilies'
 import type { DocContent } from '@shared/types'
 import { apiFor, origProjectId, useStore } from '../store'
 import { isDarkTheme } from '../utils/settings'
@@ -160,7 +161,7 @@ export default function CodeEditor({ path }: Props) {
       model,
       readOnly: false,
       automaticLayout: true,
-      fontFamily: 'var(--code-font-family)',
+      fontFamily: resolveFontStack(settings.codeFontFamily, true),
       fontSize: settings.codeFontSize,
       lineNumbers: settings.sourceCodeLineNumbers ? 'on' : 'off',
       wordWrap: settings.wrapCodeBlocks ? 'on' : 'off',
@@ -378,7 +379,7 @@ export default function CodeEditor({ path }: Props) {
   useEffect(() => {
     monaco.editor.setTheme(monacoTheme(isDarkTheme(resolvedTheme)))
     editorRef.current?.updateOptions({
-      fontFamily: 'var(--code-font-family)',
+      fontFamily: resolveFontStack(settings.codeFontFamily, true),
       fontSize: settings.codeFontSize,
       lineNumbers: settings.sourceCodeLineNumbers ? 'on' : 'off',
       wordWrap: settings.wrapCodeBlocks ? 'on' : 'off',

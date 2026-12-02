@@ -156,8 +156,12 @@ export function entireStatus(id: string, call: ApiCall, signal: AbortSignal): Pr
   return call('GET', `/api/projects/${id}/entire/status`, undefined, { signal })
 }
 
-export function entireEnable(id: string, call: ApiCall): Promise<EntireSetupStatus> {
-  return call('POST', `/api/projects/${id}/entire/enable`)
+export function entireEnable(id: string, call: ApiCall, agent: 'codex' | 'kimi' = 'codex', receipt?: string): Promise<EntireSetupStatus> {
+  return call('POST', `/api/projects/${id}/entire/enable`, { agent, receipt })
+}
+
+export function entireApproveCodex(id: string, receipt: string, call: ApiCall): Promise<EntireSetupStatus> {
+  return call('POST', `/api/projects/${id}/entire/codex/approve`, { receipt })
 }
 
 export function entireInstall(id: string, call: ApiCall): Promise<EntireSetupStatus> {

@@ -53,7 +53,7 @@ Markdown 支持所见即所得、源码、表格、公式、Mermaid、批注和 
 
 用「提交详情」看哪些文件改了什么，按分支、标签、作者或提交信息缩小范围。标题区直接显示架构影响和「查看架构对比」，无需滚过说明区。也可以从「分支图」和「活动概览」理解一段时间里的变化。
 
-历史中可以直接阅读 Entire 已记录的提问、执行过程和关联提交。需要开始采集时，在「历史 → AI 会话 → 配置 Entire」或「设置 → 工具与集成」安装 CLI，再为当前项目启用记录。没有会话记录的提交仍能查看 Git 差异。 [Entire CLI](https://github.com/entireio/cli)
+在「历史 → AI 会话 → 配置 Entire」或「设置 → 工具与集成」安装或启用 Entire。Codex 钩子可以在 Timber 内预览并确认信任。Kimi Code 2.x 支持采集提问和回复，桥接程序只采集已启用的仓库。配置后重启对应的 CLI 并开始新会话，正常提交文件改动后就能在历史里查看关联会话。Timber 新配置的项目默认不自动上传会话。 [Entire CLI](https://github.com/entireio/cli)
 
 ![历史工作区。右侧是 Timber 的提交时间线，中间展示选中提交及其文件差异。](docs/timber-history.png)
 

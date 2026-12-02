@@ -1,13 +1,6 @@
-// 应用 Logo（与 resources/logo.svg 同源）：Kimi 式 squircle + Timber 的「树干 · 开枝散叶」。
-// 设计理念：
-//   · squircle 底板与几何化圆头线条 —— Kimi「理性秩序」；95% 中性色，唯一品牌蓝只做强调。
-//   · 树干 = Timber 的字面（木/主干），也是提交历史的时间主干；分枝 = 项目长出的架构与能力；
-//     枝端圆点 = 一次次提交结出的叶与果。
-//   · 树冠最高处的蓝点 —— Kimi 的标志性蓝点，代表此刻最新的一次生长。
-// 动画（animated 默认 true，约 1.8s 只播一次定格）：主干自下而上描边生长 → 主枝向两侧展开 →
-// 次枝抽出 → 枝端叶片逐片冒出（带回弹）→ 最高处蓝点最后点亮，随后以 2.6s 周期
-// 极轻微脉动（呼应 Kimi「icons pulse as you interact」）。prefers-reduced-motion 或
-// animated=false 直接呈现静态终帧。关键帧定义在 styles.css「Logo 动画（0.5.3）」段。
+// 应用 Logo（与 resources/logo.svg 同源）：方形圆角底板 + Timber 的「树干 · 开枝散叶」。
+// 树干代表提交历史的时间主干，分枝代表项目架构；最高处蓝点代表最新一次生长。
+// 矢量圆角不使用描边，避免不同尺寸下出现锯齿。动画遵循 prefers-reduced-motion。
 import { useId, type CSSProperties } from 'react'
 
 const BLUE = '#1783FF'
@@ -71,14 +64,15 @@ export default function Logo({ size = 20, animated = true }: { size?: number; an
         </linearGradient>
       </defs>
 
-      {/* squircle 底板：近黑中性色，暗色界面下以极细描边勾勒轮廓 */}
-      <path
+      {/* 方形圆角底板：无描边，避免缩放后的边缘锯齿 */}
+      <rect
         className={animated ? 'timber-shell' : undefined}
-        d="M256 8 C396 8 504 116 504 256 C504 396 396 504 256 504 C116 504 8 396 8 256 C8 116 116 8 256 8 Z"
+        x="8"
+        y="8"
+        width="496"
+        height="496"
+        rx="80"
         fill={`url(#${shell})`}
-        stroke="#FFFFFF"
-        strokeOpacity="0.12"
-        strokeWidth="2"
       />
 
       {/* 树干与枝条 */}

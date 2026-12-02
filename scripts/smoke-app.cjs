@@ -87,9 +87,10 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       `100644 blob ${blob('{"session_id":"codex-smoke","agent":"codex","model":"smoke-model","files_touched":["index.ts"]}')}\tmetadata.json`,
       `100644 blob ${blob('更新测试用的答案')}\tprompt.txt`,
       `100644 blob ${blob([
+        { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<environment_context>不应显示内部路径</environment_context>' }] } },
         { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '更新测试用的答案' }] } },
         { type: 'response_item', payload: { type: 'custom_tool_call', name: 'apply_patch' } },
-        { type: 'assistant', content: [{ type: 'text', text: '答案已更新。' }] }
+        { type: 'assistant', content: [{ type: 'text', text: '答案已更新。\n\n**修改已完成。**' }] }
       ].map(JSON.stringify).join('\n'))}\tfull.jsonl`
     )
     const checkpointTree = (id) => tree(
@@ -203,6 +204,15 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await wait(() => { win = BrowserWindow.getAllWindows()[0]; return !!win }, 'Main window was not created')
       win.webContents.on('console-message', (_event, level, message) => { if (level >= 3) consoleErrors.push(message) })
       await wait(() => evaluate("document.querySelector('.prose')?.textContent.includes('first-open')").catch(() => false), 'Cold-start Markdown argument was not opened')
+      const readingSwitch = '.reader-mode-switch'
+      await evaluate(`document.querySelector('${readingSwitch} > span:last-child svg')
+        .dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))`)
+      await wait(() => evaluate(`(() => {
+        const control = document.querySelector('${readingSwitch}')
+        const tip = document.querySelector('#timber-ui-hint:not([hidden])')
+        return tip?.textContent === '切换到源码模式' && control.getAttribute('title') === '' && !control.querySelector('[title]')
+      })()`), 'Reader mode should show one hint for the whole switch')
+      await evaluate(`document.querySelector('${readingSwitch}').dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body }))`)
       check(await evaluate("document.querySelector('[aria-label=\"源码模式\"]')?.getAttribute('aria-checked') === 'false'"), 'Markdown did not default to reading mode')
       win.webContents.send('update-status-changed', { type: 'update-available', version: '9.9.1' })
       await wait(() => evaluate("document.querySelector('.update-card .uc-title')?.textContent === '发现新版本 v9.9.1'"), 'The startup update card waited for download instead of announcing discovery')
@@ -1114,20 +1124,45 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await wait(() => evaluate("document.querySelectorAll('.history-session-list button').length === 1 && document.querySelectorAll('.history-checkpoints button').length === 2"), 'Modern and legacy checkpoints did not group into one session')
       await wait(() => evaluate("!!document.querySelector('.ec-transcript-btn') && document.querySelector('.history-session-commits button')?.textContent.includes('fix: update answer')"), 'Checkpoint could not open its session or link back to Git')
       await evaluate("document.querySelector('.ec-transcript-btn').click()")
-      await wait(() => evaluate("document.querySelector('.ec-transcript')?.textContent.includes('更新测试用的答案') && document.querySelector('.ec-tool-events code')?.textContent === 'apply_patch'"), 'Codex dialogue or tool call could not be displayed')
+      await wait(() => evaluate(`(() => {
+        const transcript = document.querySelector('.ec-transcript')
+        return transcript?.textContent.includes('更新测试用的答案') &&
+          transcript.querySelector('.ec-chat-assistant .av-ai-answer strong')?.textContent === '修改已完成。' &&
+          transcript.querySelector('.ec-tool-activity summary')?.textContent.includes('完成 1 项操作') &&
+          !transcript.textContent.includes('custom_tool_call') && !transcript.textContent.includes('不应显示内部路径') &&
+          !document.querySelector('.ec-msg') && !document.querySelector('.ec-id')
+      })()`), 'Codex dialogue was not rendered as clean chat Markdown with friendly tool activity')
+      await screenshot('history-ai-chat.png', true)
       await evaluate("document.querySelector('.history-session-commits button').click()")
       await wait(() => evaluate("document.querySelector('.cd-subject')?.textContent === 'fix: update answer' && document.querySelectorAll('.entire-card').length === 2"), 'Session drill-down dropped one of the commit checkpoints')
 
       await evaluate(`(() => {
         window.__entireOriginalFetch = window.fetch.bind(window)
         window.__entireEnabled = false
+        window.__entireTrusted = false
+        window.__entireKimi = false
         window.fetch = (input, init) => {
           const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-          if (!url.includes('/entire/status') && !url.includes('/entire/enable')) return window.__entireOriginalFetch(input, init)
-          if (url.includes('/entire/enable')) window.__entireEnabled = init?.method === 'POST'
+          if (!['status', 'enable', 'codex/approve'].some((route) => url.endsWith('/entire/' + route))) return window.__entireOriginalFetch(input, init)
+          const body = init?.body ? JSON.parse(init.body) : {}
+          if (url.endsWith('/enable') && init?.method === 'POST') {
+            if (body.agent === 'codex') window.__entireEnabled = true
+            if (body.agent === 'kimi' && body.receipt === 'kimi-review') window.__entireKimi = true
+          }
+          if (url.endsWith('/codex/approve') && init?.method === 'POST') window.__entireTrusted = body.receipt === 'codex-review'
           return Promise.resolve(new Response(JSON.stringify({
             repo: true, root: 'smoke-folder', cli: true, version: '0.11.5', configured: window.__entireEnabled,
-            enabled: window.__entireEnabled, agents: window.__entireEnabled ? ['Codex'] : [], codexAvailable: true, pushDisabled: true, checkpoints: 2
+            enabled: window.__entireEnabled, agents: window.__entireEnabled ? ['Codex'] : [], codexAvailable: true, pushDisabled: true, checkpoints: 2,
+            codexState: window.__entireEnabled ? window.__entireTrusted ? 'ready' : 'review' : undefined,
+            codexActiveSessions: window.__entireTrusted ? 1 : undefined,
+            codexReview: window.__entireEnabled && !window.__entireTrusted ? {
+              source: '.codex/hooks.json', receipt: 'codex-review', windowsDriveAliases: true, hooks: [{ event: 'stop', command: 'entire hooks codex stop' }]
+            } : undefined,
+            kimiAvailable: true, kimiState: window.__entireKimi ? 'ready' : 'review',
+            kimiActiveSessions: window.__entireKimi ? 0 : undefined,
+            kimiReview: window.__entireKimi ? undefined : {
+              source: '.kimi-code/config.toml', receipt: 'kimi-review', hooks: [{ event: 'Stop', command: 'timber-kimi capture' }]
+            }
           }), { headers: { 'Content-Type': 'application/json' } }))
         }
       })()`)
@@ -1135,9 +1170,15 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await evaluate("document.querySelector('.entire-setup-trigger').click()")
       await wait(() => evaluate("!!document.querySelector('.entire-setup-dialog[open] .btn-primary')"), 'Entire setup did not offer Codex activation')
       await evaluate("document.querySelector('.entire-setup-dialog .btn-primary').click()")
-      await wait(() => evaluate("window.__entireEnabled && document.querySelector('.entire-setup-state strong')?.textContent === '已启用'"), 'Entire setup did not show the verified response')
+      await wait(() => evaluate("window.__entireEnabled && !window.__entireTrusted && document.querySelector('.entire-hook-review ul')?.textContent.includes('entire hooks codex stop') && document.querySelector('.entire-setup-dialog')?.textContent.includes('大小写盘符')"), 'Codex commands or drive-alias review were not shown before explicit trust')
+      await evaluate("[...document.querySelectorAll('.entire-hook-actions button')].find(button => button.textContent.includes('信任这 1 项')).click()")
+      await wait(() => evaluate("window.__entireTrusted && document.querySelector('.entire-agent-state')?.textContent === '钩子已审核' && document.querySelector('.entire-agent-captured')?.textContent === '已采集 1 个活动会话'"), 'Entire setup did not distinguish verified Codex trust from actual capture')
+      await evaluate("[...document.querySelectorAll('.entire-agent-head button')].find(button => button.textContent === '查看并启用').click()")
+      await wait(() => evaluate("!window.__entireKimi && document.querySelector('.entire-hook-review ul')?.textContent.includes('timber-kimi capture')"), 'Kimi commands were not shown before opt-in')
+      await evaluate("[...document.querySelectorAll('.entire-hook-actions button')].find(button => button.textContent === '启用 Kimi Code 采集').click()")
+      await wait(() => evaluate("window.__entireKimi && [...document.querySelectorAll('.entire-agent')][1]?.querySelector('.entire-agent-state')?.textContent === '钩子已配置' && [...document.querySelectorAll('.entire-agent')][1]?.textContent.includes('尚未检测到活动会话')"), 'Kimi capture could not be enabled alongside Codex')
       await evaluate("document.querySelector('[aria-label=\"关闭 Entire 配置\"]').click(); window.fetch = window.__entireOriginalFetch; undefined")
-      checks.push('first history progress, branch topology, daily activity, Entire session drill-down and enable dialog')
+      checks.push('history progress, topology, activity, Entire session drill-down, and Codex/Kimi hook review')
 
       await evaluate(`(() => {
         const original = window.fetch.bind(window)
@@ -1214,20 +1255,36 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       check(await evaluate("!!document.querySelector('.av-new-diagram:not(:disabled)') && !!document.querySelector('.sb-arch-row[aria-pressed=true]')"), 'First architecture visit did not offer a new diagram or a source diagram')
       check((await sidebars()).every(Boolean), 'Presentation fixture did not start with both sidebars open')
       const sourceCanvas = await canvas()
+      check(await evaluate("!!document.querySelector('.architecture-workspace:not([hidden]) .av-frame[aria-label]:not([title])')"),
+        'The architecture frame name should be accessible without producing a native hint')
       await sourceCanvas.executeJavaScript(`(() => {
         const node = document.querySelector('g[data-node-id]')
-        node.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', clientX: 3, clientY: 3 }))
+        node.querySelector('rect').dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', clientX: 3, clientY: 3 }))
       })()`)
       await wait(() => sourceCanvas.executeJavaScript(`(() => {
-        const tip = document.querySelector('#timber-ui-hint')
-        const node = document.querySelector('g[data-node-id]')
+        const tips = document.querySelectorAll('[role="tooltip"]:not([hidden])')
+        const [tip] = tips
+        const svg = document.querySelector('.diagram-container > svg')
+        const node = svg.querySelector('g[data-node-id]')
         const rect = tip?.getBoundingClientRect()
-        return !!tip && !tip.hidden && tip.querySelector('strong')?.textContent === node.dataset.nodeLabel &&
+        return tips.length === 1 && svg.getAttribute('aria-label') && document.getElementById(svg.getAttribute('aria-describedby'))?.localName === 'desc' &&
+          !svg.querySelector(':scope > title') && tip.querySelector('strong')?.textContent === node.dataset.nodeLabel &&
           node.getAttribute('aria-describedby')?.includes(tip.id) && !node.querySelector(':scope > title') && rect.left >= 0 && rect.top >= 0
-      })()`), 'Architecture nodes did not render the themed tooltip')
-      await sourceCanvas.executeJavaScript("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
-      check(await sourceCanvas.executeJavaScript("document.querySelector('#timber-ui-hint').hidden && !!document.querySelector('g[data-node-id] > title')"), 'Node tooltip did not restore its accessible title on close')
-      checks.push('themed architecture tooltip stays inside the canvas and clears on Escape')
+      })()`), 'The themed architecture tooltip should be the only hint and keep the diagram accessible')
+      const dismissedHint = await sourceCanvas.executeJavaScript(`(() => {
+        const node = document.querySelector('g[data-node-id]')
+        const tip = document.querySelector('#timber-ui-hint')
+        const before = { hidden: tip.hidden, native: !!node.querySelector(':scope > title') }
+        node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        return { before, hidden: tip.hidden, native: !!node.querySelector(':scope > title') }
+      })()`)
+      check(dismissedHint.hidden && !dismissedHint.native,
+        'Closing the card under a stationary pointer must not bring back a native tooltip: ' + JSON.stringify(dismissedHint))
+      await sourceCanvas.executeJavaScript(`document.querySelector('g[data-node-id] rect')
+        .dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.querySelector('.diagram-container > svg') }))`)
+      check(await sourceCanvas.executeJavaScript("!!document.querySelector('g[data-node-id]').querySelector(':scope > title') && !document.querySelector('.diagram-container > svg > title')"),
+        'Leaving the node should restore its own title without restoring the canvas title')
+      checks.push('a single themed hint per architecture node or reader switch, with native titles suppressed through dismissal')
       await sourceCanvas.executeJavaScript("document.getElementById('btn-present').click()")
       await waitStage(true)
       check((await sidebars()).every(visible => !visible) && await evaluate(`(() => {
@@ -1281,7 +1338,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await wait(() => evaluate("document.querySelector('.architecture-ai-host:not([hidden]) .av-ai-live strong')?.textContent === '生成第一版架构图'"), 'Draft AI stage did not start')
       check(await evaluate("!!document.querySelector('.av-empty-draft') && !document.querySelector('.architecture-workspace:not([hidden]) .av-frame')"), 'The draft showed the intermediate source graph before AI finished')
       await evaluate("window.__finishFirstDiagram()")
-      await wait(() => evaluate("document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.title === '部署拓扑'"), 'The draft did not show the AI-generated graph')
+      await wait(() => evaluate("document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.ariaLabel === '部署拓扑'"), 'The draft did not show the AI-generated graph')
       await evaluate("window.__restoreFirstDiagram()")
       checks.push('new named architecture stays blank through source preparation and renders only after AI saves it')
       await newDiagram('模块依赖', '.sb-arch-new')
@@ -1320,7 +1377,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       check(await evaluate("window.__namedRequest.timeoutMinutes === 47"), 'Generation did not use the configured timeout after reload')
       const openDiagram = (name) => evaluate(`[...document.querySelectorAll('.sb-arch-row')].find(button => button.querySelector('span')?.textContent === ${JSON.stringify(name)}).click()`)
       await openDiagram('部署拓扑')
-      await wait(() => evaluate("document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.title === '部署拓扑'"), 'Could not switch diagrams while optimization ran')
+      await wait(() => evaluate("document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.ariaLabel === '部署拓扑'"), 'Could not switch diagrams while optimization ran')
       await evaluate("window.__resolveNamedRequest()")
       await wait(() => evaluate(`(async () => {
         const library = await window.timber.readArchLibrary(${JSON.stringify(ordinaryDir)})
@@ -1331,11 +1388,11 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       })()`), 'The optimization result was not saved with schema-safe connections to the diagram that started it')
       check(await evaluate(`(async () => {
         const library = await window.timber.readArchLibrary(${JSON.stringify(ordinaryDir)})
-        return document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.title === '部署拓扑' && library.diagrams.find(item => item.name === '部署拓扑').spec.meta.title !== 'AI 更新的规格'
+        return document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.ariaLabel === '部署拓扑' && library.diagrams.find(item => item.name === '部署拓扑').spec.meta.title !== 'AI 更新的规格'
       })()`), 'An in-flight optimization replaced the diagram the user switched to')
       await evaluate("window.__restoreNamedFetch()")
       await openDiagram('模块依赖')
-      await wait(() => evaluate("document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.title === '模块依赖'"), 'Could not reopen the optimized diagram')
+      await wait(() => evaluate("document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.ariaLabel === '模块依赖'"), 'Could not reopen the optimized diagram')
       checks.push('in-flight optimization updates only its original saved diagram')
 
       await evaluate(`(async () => {
@@ -1363,29 +1420,29 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       })()`)
       await evaluate("document.querySelector('.architecture-ai-host:not([hidden]) .av-ai-optimize').click()")
       await wait(() => evaluate("document.querySelector('.architecture-ai-host:not([hidden]) .av-ai-live strong')?.textContent === '正在核对关键实现并深化架构图'"), 'Optimization did not enter the model stage')
-      check(await evaluate("window.__stagedRequest.action === 'optimize' && !window.__stagedRequest.context.spec && document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.title === '模块依赖'"), 'Optimization resent the saved spec or replaced the current diagram with its preview')
+      check(await evaluate("window.__stagedRequest.action === 'optimize' && !window.__stagedRequest.context.spec && document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.ariaLabel === '模块依赖'"), 'Optimization resent the saved spec or replaced the current diagram with its preview')
       await evaluate("document.querySelector('.av-source').click()")
-      await wait(() => evaluate("document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.title === '源码预览' && !!document.querySelector('.architecture-ai-host:not([hidden]) .av-ai-live')"), 'Source preview was unavailable while the model was running')
+      await wait(() => evaluate("document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.ariaLabel === '源码预览' && !!document.querySelector('.architecture-ai-host:not([hidden]) .av-ai-live')"), 'Source preview was unavailable while the model was running')
       await evaluate("window.__finishWithTimeout()")
       await wait(() => evaluate("document.querySelector('.architecture-ai-host:not([hidden]) .ai-turn:last-child .av-ai-error strong')?.textContent === 'AI 深化超时'"), 'Deepening timeout did not show a phase-specific status')
       check(await evaluate(`(async () => {
         const library = await window.timber.readArchLibrary(${JSON.stringify(ordinaryDir)})
         return JSON.stringify(library.diagrams) === window.__beforeTimeout &&
-          document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.title === '源码预览' &&
+          document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.ariaLabel === '源码预览' &&
           !document.querySelector('.architecture-ai-host:not([hidden]) .ai-turn:last-child .av-ai-error').textContent.includes('RAW_CPP_TOOL_OUTPUT')
       })()`), 'Timeout lost the preview, changed a saved diagram, or exposed tool output as an error')
       await evaluate("window.__restoreTimeoutFetch()")
       await openDiagram('模块依赖')
-      await wait(() => evaluate("document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.title === '模块依赖'"), 'Could not reopen the retained diagram after timeout')
+      await wait(() => evaluate("document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.ariaLabel === '模块依赖'"), 'Could not reopen the retained diagram after timeout')
       checks.push('source preview survives AI timeout without overwriting saved diagrams')
 
       await diagramMenu('部署拓扑', '重命名…')
       await fill('.app-dialog input', '部署架构')
       await evaluate("document.querySelector('.app-dialog button[type=submit]').click()")
-      await wait(() => evaluate("[...document.querySelectorAll('.sb-arch-row span')].some(label => label.textContent === '部署架构') && document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.title === '模块依赖'"), 'Renaming one diagram replaced the other')
+      await wait(() => evaluate("[...document.querySelectorAll('.sb-arch-row span')].some(label => label.textContent === '部署架构') && document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.ariaLabel === '模块依赖'"), 'Renaming one diagram replaced the other')
       await diagramMenu('部署架构', '删除…')
       await evaluate("document.querySelector('.app-dialog button[type=submit]').click()")
-      await wait(() => evaluate("document.querySelector('.sb-arch-count')?.textContent === '1' && document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.title === '模块依赖'"), 'Deleting one diagram deleted or replaced another')
+      await wait(() => evaluate("document.querySelector('.sb-arch-count')?.textContent === '1' && document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.ariaLabel === '模块依赖'"), 'Deleting one diagram deleted or replaced another')
 
       await evaluate("document.querySelector('.tb-set[title=\"探索侧栏\"]').click()")
       check((await sidebars()).join(',') === 'true,false', 'Could not start with only one sidebar open')
@@ -1397,10 +1454,24 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       check((await sidebars()).join(',') === 'true,false', 'Leaving presentation changed the previously closed sidebar')
       checks.push('presentation uses the full app and restores both open and mixed sidebar preferences')
 
+      await evaluate(`(() => {
+        window.__projectViewTransitions = []
+        const trigger = document.querySelector('.tb-view-trigger')
+        const record = () => {
+          const view = trigger?.dataset.view
+          if (view && window.__projectViewTransitions.at(-1) !== view) window.__projectViewTransitions.push(view)
+        }
+        window.__projectViewObserver = new MutationObserver(record)
+        window.__projectViewObserver.observe(trigger, { attributes: true, attributeFilter: ['data-view'] })
+        record()
+      })()`)
       await chooseProject('Project folder')
       await wait(() => evaluate("document.querySelector('.tb-view-trigger')?.dataset.view === 'history'"), 'The Git project did not remember its history view')
+      await pause(300)
+      const projectViewTransitions = await evaluate("window.__projectViewObserver.disconnect(); window.__projectViewTransitions")
+      check(!projectViewTransitions.includes('resources'), 'Project switch briefly rendered resources before history: ' + JSON.stringify(projectViewTransitions))
       await chooseProject('Ordinary folder')
-      await wait(() => evaluate("document.querySelector('.tb-view-trigger')?.dataset.view === 'architecture' && document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.title === '模块依赖'"), 'The other project did not remember its own architecture view and diagram')
+      await wait(() => evaluate("document.querySelector('.tb-view-trigger')?.dataset.view === 'architecture' && document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.ariaLabel === '模块依赖'"), 'The other project did not remember its own architecture view and diagram')
 
       const knownOffline = Array.from({ length: 9 }, (_, i) => ({ id: `fixture-${i}`, name: `Offline project ${i}`, path: `/code/project-${i}`, docCount: 0 }))
       const localCount = await evaluate("document.querySelectorAll('.sb-proj-list button.proj-item').length")
@@ -1423,7 +1494,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
         }]))})
       })()`)
       win.webContents.reload()
-      await wait(() => evaluate("document.querySelector('.tb-view-trigger')?.dataset.view === 'architecture' && document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.title === '模块依赖'").catch(() => false), 'The project view or named diagram was lost on restart')
+      await wait(() => evaluate("document.querySelector('.tb-view-trigger')?.dataset.view === 'architecture' && document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.ariaLabel === '模块依赖'").catch(() => false), 'The project view or named diagram was lost on restart')
       await evaluate("document.querySelector('.tb-set[title=\"设置\"]').click()")
       await wait(() => evaluate("!!document.querySelector('[data-section=\"ai\"]')"), 'Settings did not open after restart')
       await evaluate("document.querySelector('[data-section=\"ai\"]').click()")
@@ -1445,7 +1516,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await chooseProject('Project folder')
       await wait(() => evaluate("document.querySelector('.tb-view-trigger')?.dataset.view === 'history'"), 'The Git project lost its history preference on restart')
       await chooseView('architecture')
-      await wait(() => evaluate("document.querySelector('.sb-arch-row[aria-pressed=true] span')?.textContent === '旧版保存架构' && document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.title === '旧版保存架构'"), 'Legacy architecture did not migrate into the new library')
+      await wait(() => evaluate("document.querySelector('.sb-arch-row[aria-pressed=true] span')?.textContent === '旧版保存架构' && document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.ariaLabel === '旧版保存架构'"), 'Legacy architecture did not migrate into the new library')
       check([projectDir, ordinaryDir].every(folder => fs.existsSync(path.join(folder, '.timber/arch/diagrams.json'))), 'Saved diagrams were not stored separately in each project')
       checks.push('the previous default prompt and saved diagram migrate without losing the original architecture')
       await wait(() => evaluate("[...document.querySelectorAll('.architecture-workspace:not([hidden]) .av-mode button')].some(button => button.textContent.trim() === '对比') && !!document.querySelector('.architecture-workspace:not([hidden]) .av-toolbar select option[value=smoke-base]')"), 'Returning to Git did not restore architecture comparison or tag selection')

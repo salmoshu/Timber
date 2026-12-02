@@ -1,7 +1,7 @@
 // Entire AI 会话卡片：提交详情与搜索结果内联共用。
 // 数据存于本仓库 git 对象（refs/entire/checkpoints/*），只读展示，不依赖 entire 二进制；
 // commit 有 trailer 但 ref 未同步（clone 默认不带）时提供「同步」按钮。
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type {
   EntireCheckpointDetail,
   EntireSessionInfo,
@@ -10,6 +10,9 @@ import type {
 } from '@shared/types'
 import { entireCheckpoint, entireSync, entireTranscript } from '../api'
 import { apiCallFor, useStore } from '../store'
+import { entireToolLabel, entireTranscriptEntries, type EntireConversationEntry } from '../utils/entireTranscript'
+import { ArchAssistantMarkdown } from './ArchActivityTimeline'
+import { IconChevronDown, IconCopy } from './icons'
 
 interface Props {
   projectId: string
@@ -42,47 +45,42 @@ function fmtTime(iso: string): string {
 function TokenLine({ usage }: { usage: EntireTokenUsage }) {
   return (
     <span className="ec-tokens">
-      token in {fmtTokens(usage.inputTokens)} · out {fmtTokens(usage.outputTokens)}
-      {usage.cacheReadTokens > 0 && ` · cache ${fmtTokens(usage.cacheReadTokens)}`}
-      {usage.apiCallCount > 0 && ` · API ×${usage.apiCallCount}`}
+      token 输入 {fmtTokens(usage.inputTokens)} · 输出 {fmtTokens(usage.outputTokens)}
+      {usage.cacheReadTokens > 0 && ` · 缓存 ${fmtTokens(usage.cacheReadTokens)}`}
     </span>
   )
 }
 
-function objectRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
-}
-
-function transcriptMessage(line: EntireTranscriptLine) {
-  const root = objectRecord(line) ?? {}
-  const payload = root.type === 'response_item' ? objectRecord(root.payload) : undefined
-  const record = payload ?? objectRecord(root.message) ?? root
-  const role = record.role ?? root.type
-  const contents = Array.isArray(record.content) ? record.content.map(objectRecord) : []
-  const text = role === 'user' || role === 'assistant'
-    ? typeof record.content === 'string'
-      ? record.content
-      : contents.flatMap((block) => typeof block?.text === 'string' && ['text', 'input_text', 'output_text'].includes(String(block.type ?? 'text')) ? [block.text] : []).join('\n')
-    : ''
-  const tools = [record, ...contents].flatMap((block) => {
-    if (typeof block?.name !== 'string' || !['tool_use', 'tool_call', 'function_call', 'custom_tool_call'].includes(String(block.type))) return []
-    return [block.name]
-  })
-  return { role: role === 'user' ? '用户' : 'AI', text, tools }
-}
-
-/** 单条 transcript 消息 */
-function TranscriptMsg({ line }: { line: EntireTranscriptLine }) {
-  const { role, text, tools } = transcriptMessage(line)
-  if (!text && tools.length === 0) return null
+function ToolActivity({ tools }: { tools: string[] }) {
+  const counts = new Map<string, number>()
+  for (const tool of tools) {
+    const label = entireToolLabel(tool)
+    counts.set(label, (counts.get(label) ?? 0) + 1)
+  }
   return (
-    <div className={`ec-msg ${role === '用户' ? 'ec-msg-user' : ''}`}>
-      {text && <>
-        <div className="ec-msg-role">{role}</div>
-        <div className="ec-msg-text">{text}</div>
-      </>}
-      {!!tools.length && <div className="ec-tool-events">{tools.map((tool, index) => <code key={index}>{tool}</code>)}</div>}
-    </div>
+    <details className="ec-tool-activity">
+      <summary><IconChevronDown size={12} /><span>完成 {tools.length} 项操作</span></summary>
+      <ul>{[...counts].map(([label, count]) => <li key={label}><span>{label}</span>{count > 1 && <span>× {count}</span>}</li>)}</ul>
+    </details>
+  )
+}
+
+function TranscriptMsg({ entry }: { entry: Extract<EntireConversationEntry, { kind: 'message' }> }) {
+  const user = entry.role === 'user'
+  return (
+    <article className={`ec-chat-message ${user ? 'ec-chat-user' : 'ec-chat-assistant'}`}>
+      <header className="ec-chat-message-meta">
+        {!user && <span className="ec-chat-avatar" aria-hidden="true">AI</span>}
+        <strong>{user ? '你' : 'AI 助手'}</strong>
+        {entry.timestamp && <time>{fmtTime(entry.timestamp)}</time>}
+        {!user && <button type="button" className="ec-copy-message" title="复制回答" aria-label="复制回答"
+          onClick={() => void navigator.clipboard.writeText(entry.text)}><IconCopy size={13} /></button>}
+      </header>
+      {user
+        ? <div className="ec-chat-user-text">{entry.text}</div>
+        : <ArchAssistantMarkdown text={entry.text} />}
+      {!!entry.tools.length && <ToolActivity tools={entry.tools} />}
+    </article>
   )
 }
 
@@ -101,6 +99,7 @@ function SessionBlock({
   const [lines, setLines] = useState<EntireTranscriptLine[] | null>(null)
   const [truncated, setTruncated] = useState(false)
   const [loading, setLoading] = useState(false)
+  const entries = useMemo(() => entireTranscriptEntries(lines ?? []), [lines])
 
   const toggle = async (): Promise<void> => {
     if (showTranscript) {
@@ -136,26 +135,24 @@ function SessionBlock({
         {session.turnCount > 0 && <span>{session.turnCount} 轮</span>}
         {session.tokenUsage && <TokenLine usage={session.tokenUsage} />}
       </div>
-      {session.prompt && <pre className="ec-prompt">{session.prompt}</pre>}
+      {session.prompt && !showTranscript && <pre className="ec-prompt">{session.prompt}</pre>}
       {session.filesTouched.length > 0 && (
-        <div className="ec-files">
-          {session.filesTouched.map((f) => (
-            <span key={f} className="ec-file">{f}</span>
-          ))}
-        </div>
+        <details className="ec-files">
+          <summary>变更文件 · {session.filesTouched.length}</summary>
+          <div>{session.filesTouched.map((f) => <code key={f} className="ec-file">{f}</code>)}</div>
+        </details>
       )}
-      <button className="ec-transcript-btn" onClick={() => void toggle()}>
-        {showTranscript ? '收起对话 ▴' : '查看对话 ▾'}
+      <button type="button" className="ec-transcript-btn" aria-expanded={showTranscript} onClick={() => void toggle()}>
+        <span>{showTranscript ? '收起对话' : '查看完整对话'}</span><IconChevronDown size={13} />
       </button>
       {showTranscript && (
-        <div className="ec-transcript">
+        <div className="ec-transcript ec-chat" aria-label="AI 会话消息">
           {loading && <div className="hv-loading">对话加载中…</div>}
-          {!loading && lines && !lines.some((line) => {
-            const message = transcriptMessage(line)
-            return message.text || message.tools.length
-          }) && <div className="ai-none">无可显示的会话消息</div>}
-          {!loading && lines?.map((ln, i) => <TranscriptMsg key={i} line={ln} />)}
-          {truncated && <div className="ec-truncated">对话过长，仅显示前 200KB</div>}
+          {!loading && lines && entries.length === 0 && <div className="ai-none">无可显示的会话消息</div>}
+          {!loading && entries.map((entry) => entry.kind === 'message'
+            ? <TranscriptMsg key={entry.key} entry={entry} />
+            : <ToolActivity key={entry.key} tools={entry.tools} />)}
+          {truncated && <div className="ec-truncated">对话较长，仅显示已保存的前半部分</div>}
         </div>
       )}
     </div>
@@ -210,14 +207,13 @@ export default function EntireCard({ projectId, checkpointId, defaultOpen, sessi
 
   return (
     <div className="entire-card">
-      <button className="ec-head" onClick={() => setOpen(!open)}>
-        <span className="ec-spark">✨</span>
+      <button className="ec-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="ec-spark" aria-hidden="true">AI</span>
         <span className="ec-title">AI 会话</span>
-        <span className="ec-id">{checkpointId.slice(0, 8)}</span>
         {sessions[0]?.agent && (
           <span className="ec-head-meta">{sessions[0].agent}</span>
         )}
-        <span className="ec-chevron">{open ? '▴' : '▾'}</span>
+        <span className="ec-chevron"><IconChevronDown size={13} /></span>
       </button>
       {open && (
         <div className="ec-body">
