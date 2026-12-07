@@ -123,21 +123,36 @@ func entireActiveSessionCounts(raw json.RawMessage, root string) (codex, kimi *i
 		return nil, nil // Older CLI versions may not include the session list.
 	}
 	// Entire stores session state in the shared Git directory, so only count
-	// sessions for the checkout shown in this dialog.
-	if canonical, err := canonicalEntirePath(root); err == nil {
-		root = canonical
-	}
+	// sessions for the checkout shown in this dialog. Resolve aliases on both
+	// sides: macOS can report the same checkout with /var or /private/var.
+	canonicalRoot, _ := canonicalEntirePath(root)
 	root = entireWithoutWindowsDrivePrefix(root)
+	canonicalRoot = entireWithoutWindowsDrivePrefix(canonicalRoot)
+	matches := map[string]bool{}
+	sameWorktree := func(worktree string) bool {
+		path := entireWithoutWindowsDrivePrefix(worktree)
+		if sameEntirePath(root, path) || sameEntirePath(canonicalRoot, path) {
+			return true
+		}
+		if match, found := matches[worktree]; found {
+			return match
+		}
+		resolved, err := canonicalEntirePath(worktree)
+		match := err == nil && sameEntirePath(canonicalRoot, entireWithoutWindowsDrivePrefix(resolved))
+		matches[worktree] = match
+		return match
+	}
 	var codexCount, kimiCount int
 	for _, session := range sessions {
-		if !sameEntirePath(root, entireWithoutWindowsDrivePrefix(session.Worktree)) {
-			continue
-		}
 		switch {
 		case strings.EqualFold(session.Agent, "codex"):
-			codexCount++
+			if sameWorktree(session.Worktree) {
+				codexCount++
+			}
 		case strings.EqualFold(session.Agent, entireKimiAgent), strings.EqualFold(session.Agent, "Kimi Code"):
-			kimiCount++
+			if sameWorktree(session.Worktree) {
+				kimiCount++
+			}
 		}
 	}
 	return &codexCount, &kimiCount

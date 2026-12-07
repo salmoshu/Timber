@@ -176,3 +176,21 @@ func TestEntireActiveSessionCountsReportTheSelectedCheckout(t *testing.T) {
 		}
 	}
 }
+
+func TestEntireActiveSessionCountsRecognizeCheckoutAlias(t *testing.T) {
+	root := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "checkout")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Skipf("symbolic directory links unavailable: %v", err)
+	}
+	for _, pair := range [][2]string{{root, alias}, {alias, root}, {alias, alias}} {
+		raw, err := json.Marshal([]map[string]string{{"agent": "Codex", "worktree_path": pair[1]}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		codex, _ := entireActiveSessionCounts(raw, pair[0])
+		if codex == nil || *codex != 1 {
+			t.Errorf("Checkout %q did not match the session path %q", pair[0], pair[1])
+		}
+	}
+}
