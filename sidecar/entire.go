@@ -22,7 +22,7 @@ import (
 
 const (
 	entireRefPrefix = "refs/entire/checkpoints"
-	// transcript 截断阈值（前端分段渲染，避免一次塞入超大对话）
+	// transcript 读取上限；超限时优先保留末尾最近消息。
 	entireTranscriptCap = 200 << 10
 	// search 单批 ref 数（Windows 命令行长度限制）
 	entireGrepBatch = 50
@@ -179,7 +179,7 @@ func entireRoot(dir, ref string) (*entireRootMeta, error) {
 
 // ---- 端点 ----
 
-// handleEntireCheckpoint checkpoint 聚合详情（根元数据 + 各会话元数据与首条 prompt）。
+// handleEntireCheckpoint checkpoint 聚合详情（根元数据 + 各会话元数据与最新用户 prompt）。
 // trailer 存在但 ref 未同步到本地时返回 {ok:false, error:"not-synced"}。
 func (s *server) handleEntireCheckpoint(w http.ResponseWriter, r *http.Request) {
 	p := s.project(w, r)
@@ -229,6 +229,17 @@ func (s *server) handleEntireCheckpoint(w http.ResponseWriter, r *http.Request) 
 				so.Prompt = raw
 			}
 		}
+		transcript := sess.CompactTranscript
+		if transcript == "" {
+			transcript = sess.Transcript
+		}
+		if object := catalogObject(ref, transcript); object != "" {
+			if raw, _, err := readEntireObjectTail(r.Context(), p.Path, object, entirePromptTailCap); err == nil {
+				if latest := latestEntirePrompt(raw); latest != "" {
+					so.Prompt = latest
+				}
+			}
+		}
 		sessions = append(sessions, so)
 	}
 	filesTouched := root.FilesTouched
@@ -246,7 +257,7 @@ func (s *server) handleEntireCheckpoint(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// handleEntireTranscript 单会话 compact transcript（jsonl 逐行解析，坏行跳过；超 200KB 截断）。
+// handleEntireTranscript 单会话 compact transcript（jsonl 逐行解析，坏行跳过；超 200KB 保留末尾）。
 func (s *server) handleEntireTranscript(w http.ResponseWriter, r *http.Request) {
 	p := s.project(w, r)
 	if p == nil {
@@ -288,26 +299,10 @@ func (s *server) handleEntireTranscript(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 200, map[string]any{"ok": true, "lines": []any{}, "truncated": false})
 		return
 	}
-	// 先看 blob 大小，决定 truncated 标记
-	size := int64(0)
-	if sz, err := gitRun(p.Path, 15*time.Second, "cat-file", "-s", entireObjectFile(ref, rel)); err == nil {
-		size, _ = strconv.ParseInt(strings.TrimSpace(sz), 10, 64)
-	}
-	raw, err := entireReadFile(p.Path, ref, rel)
+	raw, truncated, err := readEntireObjectTail(r.Context(), p.Path, entireObjectFile(ref, rel), entireTranscriptCap)
 	if err != nil {
 		writeJSON(w, 200, map[string]any{"ok": false, "error": "unreadable"})
 		return
-	}
-	truncated := false
-	if int64(len(raw)) > entireTranscriptCap {
-		raw = raw[:entireTranscriptCap]
-		// 截到行尾，避免半行 JSON
-		if i := strings.LastIndex(raw, "\n"); i > 0 {
-			raw = raw[:i]
-		}
-		truncated = true
-	} else if size > entireTranscriptCap {
-		truncated = true
 	}
 	lines := []any{}
 	for _, ln := range strings.Split(raw, "\n") {

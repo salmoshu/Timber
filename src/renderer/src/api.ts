@@ -219,7 +219,7 @@ export async function entireCheckpoint(
   )
 }
 
-/** 单会话 transcript.jsonl（已解析行；>200KB 截断带 truncated 标记） */
+/** 单会话 transcript.jsonl（已解析行；超过 200KB 时保留末尾最近消息） */
 export async function entireTranscript(
   id: string,
   checkpointId: string,

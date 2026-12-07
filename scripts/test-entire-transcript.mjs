@@ -21,6 +21,8 @@ test('Codex messages become chat entries with grouped friendly tool activity', (
 
 test('Kimi nested messages render without internal context or raw tool output', () => {
   const entries = entireTranscriptEntries([
+    { type: 'user', content: [{ text: 'Context handoff (full_thread_summary):\nprivate thread state' }] },
+    { type: 'assistant', content: [{ text: '[Historical assistant; command_execution]\nraw historical output' }] },
     { type: 'user', message: { role: 'user', content: [{ type: 'text', text: '<environment_context>secret paths</environment_context>' }] } },
     { type: 'user', message: { role: 'user', content: [{ type: 'text', text: '解释这个模块' }] } },
     { type: 'response_item', payload: { type: 'function_call_output', output: 'raw tool output' } },

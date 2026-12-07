@@ -30,6 +30,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+    vi.restoreAllMocks();
     while (bootedHosts.length) bootedHosts.pop()!.remove();
 });
 
@@ -57,6 +58,9 @@ function emitSelectionChange(
             ...selection,
             context: {
                 ...selection.context,
+                selectionCoords: selection.context.selectionCoords && selection.context.selectionCoords.width > 0
+                    ? selection.context.selectionCoords
+                    : new DOMRect(120, 80, 100, 20),
                 formats: formats as Token[],
                 isCollapsed: extra.isCollapsed ?? false,
                 isSelectionInSameBlock: extra.isSelectionInSameBlock ?? true,
@@ -145,5 +149,35 @@ describe('inlineFormatToolbar self-syncs its highlight on selection-change', () 
 
         emitSelectionChange(muya, [{ type: 'strong' }], { isSelectionInSameBlock: false });
         expect(toolbar.status).toBe(false);
+    });
+
+    it('uses selection coordinates instead of a detached zero-sized native range', () => {
+        const muya = bootMuya('hello world\n');
+        const toolbar = new InlineFormatToolbar(muya);
+        const show = vi.spyOn(toolbar, 'show').mockImplementation(() => {});
+        const first = muya.editor.scrollPage!.firstContentInDescendant()!;
+        first.setCursor(0, 4, true);
+        const selection = muya.getSelection();
+        if (selection?.kind !== SelectionType.TEXT)
+            throw new Error('Expected a text selection');
+        const selectionCoords = new DOMRect(120, 80, 100, 20);
+        vi.spyOn(document, 'getSelection').mockReturnValue({
+            rangeCount: 1,
+            getRangeAt: () => ({
+                cloneRange: () => ({ getBoundingClientRect: () => new DOMRect(0, 0, 0, 0) }),
+            }),
+        } as unknown as Selection);
+
+        muya.eventCenter.emit('selection-change', {
+            selection: {
+                ...selection,
+                context: { ...selection.context, selectionCoords, isCollapsed: false, isSelectionInSameBlock: true },
+            },
+            docChanged: false,
+        });
+
+        const reference = show.mock.lastCall?.[0];
+        expect(reference).toBeTruthy();
+        expect(reference!.getBoundingClientRect()).toEqual(selectionCoords);
     });
 });

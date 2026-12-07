@@ -567,8 +567,10 @@ export default function AnnotationPanel({ onResizeStart }: { onResizeStart?: (e:
                 autoFocus
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                placeholder={kind === 'tag' ? '批注名（可直接点上方历史批注）…' : '笔记：记录你的思考与备忘…'}
-                rows={kind === 'tag' ? 1 : 3}
+                aria-label={kind === 'tag' ? '批注名称' : '笔记内容'}
+                placeholder={kind === 'tag' ? '批注名称' : '写下笔记…'}
+                spellCheck={false}
+                rows={3}
               />
               <div className="ap-compose-ops">
                 <button

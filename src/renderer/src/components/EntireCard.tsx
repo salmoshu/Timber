@@ -152,7 +152,7 @@ function SessionBlock({
           {!loading && entries.map((entry) => entry.kind === 'message'
             ? <TranscriptMsg key={entry.key} entry={entry} />
             : <ToolActivity key={entry.key} tools={entry.tools} />)}
-          {truncated && <div className="ec-truncated">对话较长，仅显示已保存的前半部分</div>}
+          {truncated && <div className="ec-truncated">对话较长，仅显示最近保存的一部分</div>}
         </div>
       )}
     </div>

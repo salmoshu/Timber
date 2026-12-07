@@ -217,6 +217,7 @@
 .history-session-detail h3 { font-size: 14px; margin: 0 0 5px; overflow-wrap: anywhere; }
 .history-checkpoints { display: grid; gap: 4px; margin-top: 9px; max-height: 185px; overflow: auto; padding: 1px; }
 .history-checkpoint-meta { display: flex; flex-wrap: wrap; gap: 6px; overflow-wrap: anywhere; }
+.history-checkpoint-prompt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink2); font-size: 11px; }
 .history-session-commits { margin-top: 8px; }
 .history-session-commits code { flex: none; color: var(--accent); }
 .history-session-commits button > span:nth-child(2) { flex: 1; }

@@ -9,7 +9,9 @@ function objectRecord(value: unknown): Record<string, unknown> | undefined {
 }
 
 function internalContext(text: string): boolean {
-  return /^<(?:environment_context|user_instructions|system-reminder|permissions instructions|turn_context)\b/.test(text.trim())
+  const value = text.trim()
+  return /^<(?:environment_context|user_instructions|system-reminder|permissions instructions|turn_context)\b/.test(value) ||
+    /^(?:Context handoff|Provider context handoff|\[Historical)/.test(value)
 }
 
 function parsedLine(line: EntireTranscriptLine) {

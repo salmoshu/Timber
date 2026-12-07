@@ -133,7 +133,7 @@ func gitStatus(projectPath string) *GitStatus {
 		}
 		return st
 	}
-	out, err := gitRun(projectPath, 20*time.Second, "status", "--porcelain=v1", "-b", "--", ".")
+	out, err := gitRun(projectPath, 20*time.Second, "-c", "core.quotePath=false", "status", "--porcelain=v1", "-b", "--untracked-files=all", "--", ".")
 	if err != nil {
 		st.Err = err.Error()
 		return st

@@ -5,6 +5,7 @@ import { apiFor } from '../store'
 import { useStore } from '../store'
 import Chevron from './Chevron'
 import EntireSetupButton from './EntireSetup'
+import { gitChangeName } from '../utils/gitChangeName'
 
 /** 状态码 → 徽标文案与配色（模仿 VSCode） */
 const CODE_LETTER: Record<string, string> = { M: 'M', A: 'A', D: 'D', R: 'R', U: 'U', '?': 'U' }
@@ -42,7 +43,7 @@ function ChangeRow({
   onDiff(): void
 }) {
   const b = badge(code)
-  const name = change.path.split('/').pop() ?? change.path
+  const name = gitChangeName(change.path)
   const isDoc = DOC_EXTS.some((e) => name.toLowerCase().endsWith(e))
   return (
     <div className={`git-row ${isDoc ? 'clickable' : ''}`} onClick={isDoc ? onOpen : undefined} title={change.path}>
@@ -232,7 +233,7 @@ export default function GitPanel({ projectId }: { projectId: string }) {
       {diff && (
         <div className="st-notes-mask" onClick={() => setDiff(null)}>
           <div className="git-diff-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="gd-title">更改 · {diff.path.split('/').pop()}</div>
+            <div className="gd-title">更改 · {gitChangeName(diff.path)}</div>
             <div className="gd-path">{diff.path}</div>
             <div className="gd-body">
               {diffLoading ? (

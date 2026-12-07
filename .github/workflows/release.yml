@@ -70,6 +70,7 @@ jobs:
           pnpm test:agent-options
           pnpm test:conversation
           pnpm test:entire-transcript
+          pnpm test:git-panel
           pnpm test:ua-viewer:chrome
           pnpm test:ua-viewer:target
           pnpm test:update

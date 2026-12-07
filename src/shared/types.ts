@@ -268,7 +268,7 @@ export interface EntireSessionInfo {
   sessionId: string
   /** RFC3339 */
   createdAt: string
-  /** 首条用户 prompt 纯文本 */
+  /** checkpoint 的最新用户 prompt；无法解析时回退到首条 prompt */
   prompt: string
   filesTouched: string[]
   tokenUsage?: EntireTokenUsage

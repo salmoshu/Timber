@@ -682,7 +682,10 @@ input, textarea { user-select: text; }
 }
 .sp-more { font-size: 10.5px; color: var(--ink3); padding: 2px 6px; }
 
-.ap-compose { padding: 12px 14px; border-bottom: 1px solid var(--line); background: var(--Others-LightOrangeBg); }
+.ap-compose {
+  margin: 10px 8px; padding: 12px; border: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  border-radius: 12px; background: var(--paper); box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 3%, transparent);
+}
 .ap-quote {
   font-size: 12px; color: var(--Colors-Orange);
   background: color-mix(in srgb, var(--Colors-Orange) 15%, transparent);
@@ -690,12 +693,15 @@ input, textarea { user-select: text; }
   padding: 6px 9px; margin-bottom: 8px; line-height: 1.6; user-select: text;
 }
 .ap-compose textarea {
-  width: 100%; border: 1px solid var(--line); border-radius: var(--radius-input);
+  box-sizing: border-box; width: 100%; min-height: 104px; max-height: 320px;
+  border: 1px solid var(--line); border-radius: 10px;
   background: var(--Bg-Primary); color: var(--ink);
-  padding: 8px 10px; font-size: 13px; resize: vertical; outline: none;
+  padding: 10px 12px; font-family: inherit; font-size: 13px; line-height: 1.65;
+  resize: vertical; outline: none;
 }
-.ap-compose textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--Others-KMBlue10); }
-.ap-compose-ops { display: flex; gap: 8px; margin-top: 8px; }
+.ap-compose textarea::placeholder { color: var(--ink3); }
+.ap-compose textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.ap-compose-ops { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 
 .ap-list { flex: 1; overflow-y: auto; padding: 10px 12px 20px; }
 .ap-empty { padding: 24px 12px; text-align: center; color: var(--ink3); font-size: 12.5px; line-height: 2; }

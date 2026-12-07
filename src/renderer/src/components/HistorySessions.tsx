@@ -34,7 +34,7 @@ function SessionHistory({ projectId, group, onCommit }: {
   const entry = group.checkpoints.find((checkpoint) => entryKey(checkpoint) === selected) ?? group.checkpoints[0]
   return (
     <section className="history-session-detail" aria-label="会话详情">
-      <h3>{group.checkpoints[0].prompt || 'AI 会话'}</h3>
+      <h3>{entry.prompt || 'AI 会话'}</h3>
       <div className="history-visual-meta">
         <span>{entry.agent || '通用 Agent'}</span>
         {entry.model && <span>{entry.model}</span>}
@@ -45,6 +45,7 @@ function SessionHistory({ projectId, group, onCommit }: {
         {group.checkpoints.map((checkpoint) => (
           <button key={entryKey(checkpoint)} type="button" aria-pressed={checkpoint === entry} onClick={() => setSelected(entryKey(checkpoint))}>
             <span>{checkpoint.time > 0 ? checkpointDate.format(new Date(checkpoint.time * 1000)) : '时间未知'}</span>
+            {checkpoint.prompt && <span className="history-checkpoint-prompt" title={checkpoint.prompt}>{checkpoint.prompt}</span>}
             <span className="history-checkpoint-meta">
               {checkpoint.branch && <span>{checkpoint.branch}</span>}
               <code title={checkpoint.checkpointId}>{checkpoint.checkpointId.slice(0, 10)}</code>

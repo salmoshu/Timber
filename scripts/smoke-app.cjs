@@ -75,6 +75,9 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     const checkpoint = '01M0123456789ABCDEFGHJKMNP'
     const legacy = 'ab0123456789'
     git(...identity, 'commit', '-am', 'fix: update answer', '-m', `Entire-Checkpoint: ${checkpoint}\nEntire-Checkpoint: ${legacy}`)
+    fs.mkdirSync(path.join(projectDir, 'docs/questions'), { recursive: true })
+    fs.writeFileSync(path.join(projectDir, 'docs/questions/Q1-双差.md'), '# Q1\n')
+    fs.writeFileSync(path.join(projectDir, 'docs/questions/Q2-宽巷.md'), '# Q2\n')
 
     const codeTree = git('rev-parse', 'HEAD^{tree}')
     const side = git(...identity, 'commit-tree', codeTree, '-p', 'smoke-base', '-m', 'smoke parallel change')
@@ -90,7 +93,9 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
         { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<environment_context>不应显示内部路径</environment_context>' }] } },
         { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '更新测试用的答案' }] } },
         { type: 'response_item', payload: { type: 'custom_tool_call', name: 'apply_patch' } },
-        { type: 'assistant', content: [{ type: 'text', text: '答案已更新。\n\n**修改已完成。**' }] }
+        { type: 'assistant', content: [{ type: 'text', text: '答案已更新。\n\n**修改已完成。**' }] },
+        { type: 'user', content: [{ type: 'text', text: '接着检查差异' }] },
+        { type: 'assistant', content: [{ type: 'text', text: '差异检查完成。' }] }
       ].map(JSON.stringify).join('\n'))}\tfull.jsonl`
     )
     const checkpointTree = (id) => tree(
@@ -262,6 +267,19 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       win.webContents.sendInputEvent({ type: 'mouseUp', x: drag.endX, y: drag.y, button: 'left', clickCount: 1 })
       await wait(() => evaluate("window.getSelection().toString().includes('first-open')"), 'Native drag selection disappeared')
       await wait(() => evaluate("Number(getComputedStyle(document.querySelector('.mu-format-picker-container')).opacity) === 1"), 'Native drag selection did not show the format toolbar')
+      await evaluate(`(() => {
+        window.__rangeRectOriginal = Range.prototype.getBoundingClientRect
+        Range.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0)
+        document.querySelector('.reader-body').dispatchEvent(new Event('scroll'))
+      })()`)
+      await pause(250)
+      const recoveredToolbar = await evaluate(`(() => {
+        const rect = document.querySelector('.mu-format-picker-container').getBoundingClientRect()
+        return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, viewport: innerWidth, opacity: getComputedStyle(document.querySelector('.mu-format-picker-container')).opacity }
+      })()`)
+      check(recoveredToolbar.left > 24 && recoveredToolbar.top > 24 && recoveredToolbar.right <= recoveredToolbar.viewport && recoveredToolbar.opacity === '1', 'Detached text range moved the format toolbar to the application corner: ' + JSON.stringify(recoveredToolbar))
+      await evaluate("Range.prototype.getBoundingClientRect = window.__rangeRectOriginal; delete window.__rangeRectOriginal; undefined")
+      checks.push('format toolbar retains valid coordinates when a native text range is detached')
       check(await evaluate("Number(getComputedStyle(document.querySelector('.titlebar')).zIndex) > Number(getComputedStyle(document.querySelector('.tabs-bar')).zIndex)"), 'Block hover controls can overlap the titlebar')
       checks.push('native drag selection preserves the selected text and format toolbar')
 
@@ -560,6 +578,14 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await openViewMenu()
       await wait(() => evaluate("[...document.querySelectorAll('.tb-view-menu button:not(:disabled)')].map(b => b.dataset.view).join(',') === 'resources,architecture,history' && document.querySelector('.tb-view-menu [data-view=architecture] strong')?.textContent === '探索'"), 'Git folder did not show the merged Explore entry')
       await wait(() => evaluate("!!document.querySelector('.tree-doc .doc-icon')"), 'Project file tree did not finish loading')
+      await wait(() => evaluate("[...document.querySelectorAll('.sb-tabs button')].some(button => button.textContent.trim() === 'Git' && !button.disabled)"), 'Git tab did not become available')
+      await evaluate("[...document.querySelectorAll('.sb-tabs button')].find(button => button.textContent.trim() === 'Git').click()")
+      await wait(() => evaluate(`(() => {
+        const names = [...document.querySelectorAll('.git-name')].map(name => name.textContent.trim())
+        return names.includes('Q1-双差.md') && names.includes('Q2-宽巷.md') && names.every(Boolean)
+      })()`), 'Nested untracked files were collapsed or displayed with blank names')
+      await evaluate("[...document.querySelectorAll('.sb-tabs button')].find(button => button.textContent.trim() === '文件').click()")
+      checks.push('nested untracked files expand correctly and every Git change has a readable name')
       check(await evaluate(`(() => {
         const icon = document.querySelector('.tree-doc .doc-icon')?.getBoundingClientRect()
         const name = document.querySelector('.tree-doc .doc-name')?.getBoundingClientRect()
@@ -1122,7 +1148,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await wait(() => evaluate("!!document.querySelector('.history-activity-add')"), 'Activity metric did not switch to added and removed lines')
       await chooseHistoryView('AI 会话')
       await wait(() => evaluate("document.querySelectorAll('.history-session-list button').length === 1 && document.querySelectorAll('.history-checkpoints button').length === 2"), 'Modern and legacy checkpoints did not group into one session')
-      await wait(() => evaluate("!!document.querySelector('.ec-transcript-btn') && document.querySelector('.history-session-commits button')?.textContent.includes('fix: update answer')"), 'Checkpoint could not open its session or link back to Git')
+      await wait(() => evaluate("!!document.querySelector('.ec-transcript-btn') && document.querySelector('.history-session-detail > h3')?.textContent === '接着检查差异' && document.querySelector('.history-session-commits button')?.textContent.includes('fix: update answer')"), 'Checkpoint did not use the latest user prompt or link back to Git')
       await evaluate("document.querySelector('.ec-transcript-btn').click()")
       await wait(() => evaluate(`(() => {
         const transcript = document.querySelector('.ec-transcript')
@@ -1467,6 +1493,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       })()`)
       await chooseProject('Project folder')
       await wait(() => evaluate("document.querySelector('.tb-view-trigger')?.dataset.view === 'history'"), 'The Git project did not remember its history view')
+      await wait(() => evaluate("!document.querySelector('.history-initial-loading') && (!!document.querySelector('.cd-subject') || !!document.querySelector('.history-sessions .history-session-detail'))"), 'Restored history stayed loading after Git refs became ready')
       await pause(300)
       const projectViewTransitions = await evaluate("window.__projectViewObserver.disconnect(); window.__projectViewTransitions")
       check(!projectViewTransitions.includes('resources'), 'Project switch briefly rendered resources before history: ' + JSON.stringify(projectViewTransitions))

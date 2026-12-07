@@ -274,10 +274,18 @@ func (s *server) handleEntireSessions(w http.ResponseWriter, r *http.Request) {
 				var meta entireSessionMeta
 				_ = json.Unmarshal(blobs[catalogObject(location.tree, session.Metadata)], &meta)
 				prompt := strings.TrimSpace(string(blobs[catalogObject(location.tree, session.Prompt)]))
-				prompt, _, _ = strings.Cut(prompt, "\n")
-				if runes := []rune(prompt); len(runes) > 180 {
-					prompt = string(runes[:180]) + "…"
+				transcript := session.CompactTranscript
+				if transcript == "" {
+					transcript = session.Transcript
 				}
+				if object := catalogObject(location.tree, transcript); object != "" {
+					if raw, _, err := readEntireObjectTail(r.Context(), p.Path, object, entirePromptTailCap); err == nil {
+						if latest := latestEntirePrompt(raw); latest != "" {
+							prompt = latest
+						}
+					}
+				}
+				prompt = summarizeEntirePrompt(prompt)
 				date := location.time
 				if location.legacy {
 					created := roots[i].CreatedAt

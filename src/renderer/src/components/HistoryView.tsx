@@ -146,6 +146,7 @@ export function HistoryList() {
 
 export default function HistoryView() {
   const projectId = useStore((s) => s.activeProjectId)
+  const refs = useStore((s) => s.gitRefs)
   const loadedProject = useStore((s) => s.commitsProjectId)
   const commits = useStore((s) => s.commits)
   const total = useStore((s) => s.commitsTotal)
@@ -160,8 +161,8 @@ export default function HistoryView() {
   const firstPageLoading = !!projectId && (loadedProject !== projectId || (loading && commits.length === 0))
 
   useEffect(() => {
-    if (projectId && loadedProject !== projectId) void loadCommits()
-  }, [projectId, loadedProject, loadCommits])
+    if (projectId && refs && loadedProject !== projectId) void loadCommits()
+  }, [projectId, refs, loadedProject, loadCommits])
   useEffect(() => { detailPane.current?.scrollTo({ top: 0 }) }, [sha, projectId, mode])
 
   const openCommit = (commitSha: string): void => {

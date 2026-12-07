@@ -182,10 +182,29 @@ export class InlineFormatToolbar extends BaseFloat {
         this._formats = [...formats];
         const native = document.getSelection();
         const range = native?.rangeCount ? native.getRangeAt(0).cloneRange() : null;
+        let lastRect = selectionCoords;
+        const reference = {
+            getBoundingClientRect: () => {
+                const current = range?.getBoundingClientRect();
+                if (current && Number.isFinite(current.left) && Number.isFinite(current.top)
+                    && current.width > 0 && current.height > 0)
+                    lastRect = current;
+                else {
+                    const blockRect = anchorBlock.domNode?.getBoundingClientRect();
+                    if (blockRect && Number.isFinite(blockRect.left) && Number.isFinite(blockRect.top)
+                        && blockRect.width > 0 && blockRect.height > 0)
+                        lastRect = blockRect;
+                }
+                return lastRect;
+            },
+        };
+        const initial = reference.getBoundingClientRect();
+        if (!Number.isFinite(initial.left) || !Number.isFinite(initial.top) || initial.width <= 0 || initial.height <= 0) {
+            this.hide();
+            return;
+        }
         this._render();
-        this.show({
-            getBoundingClientRect: () => range?.getBoundingClientRect() ?? selectionCoords,
-        });
+        this.show(reference);
     }
 
     override hide() {
@@ -286,9 +305,9 @@ export class InlineFormatToolbar extends BaseFloat {
                         this.hide();
                     },
                 },
-            }, h('svg', { attrs: { width: '17', height: '17', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' } }, [
+            }, h('svg', { attrs: { width: '17', height: '17', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.1', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' } }, [
                 h('path', { attrs: { d: 'M20 15a3 3 0 0 1-3 3H9l-5 3v-6a3 3 0 0 1-1-2V7a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3z' } }),
-                h('path', { attrs: { d: 'M8 9h8m-8 4h5' } }),
+                h('path', { attrs: { d: 'M12 7v6M9 10h6' } }),
             ]))]));
         }
         const vnode = h('ul', children);
