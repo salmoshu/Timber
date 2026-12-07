@@ -1,6 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <!-- Timber Logo：方形圆角底板 + 树干 · 开枝散叶
-       矢量圆角不使用描边，避免缩放后的边缘锯齿。 -->
+  <!-- Timber Logo：圆角方形底板 + 树干 · 开枝散叶 -->
   <defs>
     <linearGradient id="timber-shell" x1="0" y1="0" x2="0.6" y2="1">
       <stop offset="0" stop-color="#1A1A1A"/>
@@ -9,27 +8,24 @@
   </defs>
 
   <!-- 方形圆角底板 -->
-  <rect x="8" y="8" width="496" height="496" rx="80" fill="url(#timber-shell)"/>
+  <rect x="8" y="8" width="496" height="496" rx="96" fill="url(#timber-shell)"/>
 
-  <!-- 主干 -->
-  <path d="M 256 374 L 256 176" fill="none" stroke="#FFFFFF" stroke-opacity="0.95"
-        stroke-width="52" stroke-linecap="round"/>
-  <!-- 一级分枝 -->
-  <path d="M 256 300 L 162 192" fill="none" stroke="#FFFFFF" stroke-opacity="0.82"
-        stroke-width="30" stroke-linecap="round"/>
-  <path d="M 256 272 L 352 178" fill="none" stroke="#FFFFFF" stroke-opacity="0.82"
-        stroke-width="30" stroke-linecap="round"/>
-  <!-- 二级分枝 -->
-  <path d="M 212 250 L 110 210" fill="none" stroke="#FFFFFF" stroke-opacity="0.64"
-        stroke-width="18" stroke-linecap="round"/>
-  <path d="M 304 225 L 388 194" fill="none" stroke="#FFFFFF" stroke-opacity="0.64"
-        stroke-width="18" stroke-linecap="round"/>
+  <!-- 二级分枝放在主枝后方，枝条和叶片用实色，交叠处不叠加透明度。 -->
+  <g fill="#C8C8C8">
+    <path d="M 212 250 L 110 210 M 304 225 L 388 194" fill="none" stroke="#C8C8C8"
+          stroke-width="20" stroke-linecap="round"/>
+    <circle cx="110" cy="210" r="15"/>
+    <circle cx="388" cy="194" r="15"/>
+  </g>
 
-  <!-- 枝端叶片 -->
-  <circle cx="162" cy="192" r="21" fill="#FFFFFF" fill-opacity="0.86"/>
-  <circle cx="352" cy="178" r="21" fill="#FFFFFF" fill-opacity="0.86"/>
-  <circle cx="110" cy="210" r="15" fill="#FFFFFF" fill-opacity="0.68"/>
-  <circle cx="388" cy="194" r="15" fill="#FFFFFF" fill-opacity="0.68"/>
+  <g fill="#F2F2F2">
+    <path d="M 256 374 L 256 176" fill="none" stroke="#F2F2F2"
+          stroke-width="52" stroke-linecap="round"/>
+    <path d="M 256 300 L 162 192 M 256 272 L 352 178" fill="none" stroke="#F2F2F2"
+          stroke-width="32" stroke-linecap="round"/>
+    <circle cx="162" cy="192" r="21"/>
+    <circle cx="352" cy="178" r="21"/>
+  </g>
 
   <!-- 此刻：树冠最高处 / Kimi 蓝点 -->
   <circle cx="256" cy="146" r="30" fill="#1783FF"/>

@@ -87,6 +87,8 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     const filter = query('.pf-filter')
     await until(() => run(`!!(${rootRows})`), 'Unfiltered resource tree omitted project files')
     assert.equal(await run(`${filter}.getAttribute('aria-pressed')`), 'false')
+    assert.ok(await run(`!!${query('.resource-sidebar .sb-proj-ops button[title="重新扫描文件"]')}`), 'The refresh button was removed with the add button')
+    assert.equal(await run(`!!${query('.resource-sidebar .sb-proj-ops button[title^="新建"]')}`), false, 'The add button is still in the resource toolbar')
     assert.ok(treeGets().length > 0 && treeGets().every(item => item.params.dir === '' && item.params.all === '1'),
       'Startup should only request the visible root and one filter mode')
     assert.equal(await run(`![...document.querySelectorAll('.sb-tree .dir-name')].some(n => n.textContent === 'node_modules')`), true,
@@ -107,17 +109,27 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await click(`[...document.querySelectorAll('.sb-tree .tree-dir')].find(n => n.querySelector('.dir-name')?.textContent === 'dense')`)
 
     const search = query('input[placeholder="搜索文件与内容…"]')
+    const clear = query('.resource-sidebar button[aria-label="清空搜索"]')
     const srcDir = query('[data-resource-directory="src"]')
+    assert.equal(await run(`!!${clear}`), false, 'An empty search should not show a clear button')
     await field(search, 'needle-target')
     await until(() => run(`Array.from(document.querySelectorAll('[data-resource-name-result]')).some(n => n.textContent.includes('needle-target.conf'))`),
       'Filename search could not find a file in an unopened branch')
+    assert.ok(await run(`(() => {
+      const field = ${search}.getBoundingClientRect()
+      const button = ${clear}?.getBoundingClientRect()
+      return button && button.width > 0 && button.left >= field.left + field.width / 2 &&
+        button.right <= field.right && button.top >= field.top && button.bottom <= field.bottom
+    })()`), 'The clear button was not displayed inside the right edge of the search field')
     assert.ok(requests.some(item => item.params.nameQuery === 'needle-target'), 'Filename search did not use the independent endpoint')
     assert.ok(!treeGets().some(item => item.params.dir?.startsWith('unopened')), 'Searching eagerly expanded the unopened branch')
     await click(`Array.from(document.querySelectorAll('[data-resource-name-result]')).find(n => n.textContent.includes('needle-target.conf'))`)
     await until(() => run(`document.querySelector('.code-editor-host')?.dataset.codePath?.endsWith('needle-target.conf')`), 'A collapsed-branch filename result did not open')
     await run(`document.querySelector('.doc-tab.active').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); undefined`)
-    await field(search, '')
-    await until(() => run(`!!(${row('src/main.ts')})`), 'Clearing search lost the open directory')
+    await click(clear)
+    await until(() => run(`!!(${row('src/main.ts')}) && ${search}.value === '' && !${clear}`),
+      'Clearing the search did not restore the open directory and empty the input')
+    assert.equal(await run(`document.activeElement === ${search}`), true, 'Clearing search did not refocus the input')
 
     await run(`if (document.hidden) Object.defineProperty(document, 'hidden', { configurable: true, value: false }); undefined`)
     const checkCount = treeChecks().length
@@ -220,7 +232,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await until(() => run(`!!document.querySelector('[data-resource-name-result="unopened/deep/needle-target.conf"]')`), 'Legacy filename search did not use the cached tree')
     assert.equal(treeGets().length, legacyCount, 'Legacy browsing downloaded the recursive tree again')
     assert.ok(!requests.some(item => item.params.nameQuery), 'Legacy search should not request another recursive tree')
-    console.log('PASS: lazy resource directories, bounded pages, deep filename search, selective refresh, filters, tab and recent-file reveal, legacy support and title typography')
+    console.log('PASS: lazy resource directories, bounded pages, deep filename search and clear, selective refresh, filters, tab and recent-file reveal, legacy support and title typography')
   }
 
   app.whenReady().then(() => import(pathToFileURL(path.join(root, 'out/main/index.js')).href)).then(test)

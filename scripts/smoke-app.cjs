@@ -604,7 +604,8 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       })()`), 'Tab context menu remains inside a clipping stacking context')
       key('Escape')
       await wait(() => evaluate("!document.querySelector('.ctx-menu')"), 'Tab context menu did not close')
-      await evaluate("document.querySelector('.sb-proj-ops button').click()")
+      await evaluate("document.querySelector('.resource-sidebar .sb-tree').dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true,clientX:420,clientY:92}))")
+      await wait(() => evaluate("!!document.querySelector('.ctx-menu')"), 'File tree root context menu did not open')
       await evaluate("[...document.querySelectorAll('.ctx-item')].find(button => button.textContent === '新建文件夹').click()")
       await evaluate(`(() => {
         const input = document.querySelector('.tree-name-input')

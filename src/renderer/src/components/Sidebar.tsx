@@ -8,7 +8,7 @@ import Chevron from './Chevron'
 import ContextMenu, { type MenuItem } from './ContextMenu'
 import GitPanel from './GitPanel'
 import { HistoryList } from './HistoryView'
-import { IconFolder, IconPagePreview, IconPin, IconPlus, IconRemote } from './icons'
+import { IconClose, IconFolder, IconPagePreview, IconPin, IconPlus, IconRemote } from './icons'
 import { markdownExportItems } from './markdownExportItems'
 import { filterDocsForProject, filterKeyForProject } from '../utils/settings'
 import { useResourceTree } from '../utils/useResourceTree'
@@ -554,6 +554,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
   const pendingReveal = useStore((s) => section === 'files' ? s.resourceReveal : null)
   const reveal = pendingReveal?.projectId === activeProjectId ? pendingReveal : null
   const [revealed, setRevealed] = useState<typeof pendingReveal>(null)
+  const filterInput = useRef<HTMLInputElement>(null)
   const fileTree = useRef<HTMLDivElement>(null)
   const bump = () => setStoreRev((v) => v + 1)
 
@@ -1242,22 +1243,6 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
                 </svg>
               </button>
               <div className="sb-proj-ops">
-                <button
-                  disabled={active.kind === 'file'}
-                  onClick={(e) =>
-                    setMenu({
-                      x: e.clientX,
-                      y: e.clientY,
-                      items: [
-                        { key: 'newfile', label: '新建文件', onClick: () => openNamePrompt('file', selectedDir ?? '') },
-                        { key: 'newdir', label: '新建文件夹', onClick: () => openNamePrompt('dir', selectedDir ?? '') }
-                      ]
-                    })
-                  }
-                  title={selectedDir ? `新建文件 / 文件夹（${selectedDir} 下）` : '新建文件 / 文件夹（项目根；点击目录行可选目标）'}
-                >
-                  ＋
-                </button>
                 <button onClick={() => void rescan()} title="重新扫描文件">⟳</button>
                 <button onClick={() => void onRemove(active)} title="从列表移除">✕</button>
               </div>
@@ -1288,14 +1273,46 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
           {tab === 'docs' ? (
             <>
               <div className="sb-filter">
-                <input
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                  placeholder="搜索文件与内容…"
-                  spellCheck={false}
-                />
+                <div className="sb-filter-field">
+                  <input
+                    ref={filterInput}
+                    value={filter}
+                    onChange={(e) => setFilter(e.target.value)}
+                    placeholder="搜索文件与内容…"
+                    spellCheck={false}
+                  />
+                  {filter !== '' && (
+                    <button
+                      type="button"
+                      className="sb-filter-clear"
+                      aria-label="清空搜索"
+                      title="清空搜索"
+                      onClick={() => {
+                        setFilter('')
+                        filterInput.current?.focus()
+                      }}
+                    >
+                      <IconClose size={14} />
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="sb-tree" ref={fileTree}>
+              <div
+                className="sb-tree"
+                ref={fileTree}
+                onContextMenu={(e) => {
+                  if (e.target !== e.currentTarget || kw || active.kind === 'file') return
+                  e.preventDefault()
+                  setMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    items: [
+                      { key: 'newfile', label: '新建文件', onClick: () => openNamePrompt('file', '') },
+                      { key: 'newdir', label: '新建文件夹', onClick: () => openNamePrompt('dir', '') }
+                    ]
+                  })
+                }}
+              >
                 {!kw ? (
                   <>
                     {treeEdit?.mode === 'create' && treeEdit.dir === '' && (

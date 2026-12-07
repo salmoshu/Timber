@@ -4,11 +4,13 @@
 import { useId, type CSSProperties } from 'react'
 
 const BLUE = '#1783FF'
+const TREE = '#F2F2F2'
+const TWIG = '#C8C8C8'
 
 type Stroke = {
   d: string
   width: number
-  opacity: number
+  color?: string
   /** 入场延迟/时长（秒） */
   delay: number
   dur: number
@@ -20,7 +22,7 @@ type Leaf = {
   cx: number
   cy: number
   r: number
-  opacity?: number
+  color?: string
   blue?: boolean
   delay: number
   minSize?: number
@@ -28,22 +30,22 @@ type Leaf = {
 
 // 所有枝条均为圆头描边：主干（底→顶）、两级分枝。整体包围盒中心 ≈ (252, 258)。
 const STROKES: Stroke[] = [
+  // 二级分枝画在主枝后方。小图标省略细枝，以保留清楚的轮廓。
+  { d: 'M 212 250 L 110 210', width: 20, color: TWIG, delay: 0.7, dur: 0.36, minSize: 30 },
+  { d: 'M 304 225 L 388 194', width: 20, color: TWIG, delay: 0.8, dur: 0.36, minSize: 30 },
   // 主干：自下而上生长
-  { d: 'M 256 374 L 256 176', width: 52, opacity: 0.95, delay: 0.06, dur: 0.5 },
+  { d: 'M 256 374 L 256 176', width: 52, delay: 0.06, dur: 0.5 },
   // 一级分枝：向两侧展开
-  { d: 'M 256 300 L 162 192', width: 30, opacity: 0.82, delay: 0.42, dur: 0.42 },
-  { d: 'M 256 272 L 352 178', width: 30, opacity: 0.82, delay: 0.52, dur: 0.42 },
-  // 二级分枝：更细、更淡，角度更平（越低越趋水平，接近真树的枝序）；16px 级小图标下省略
-  { d: 'M 212 250 L 110 210', width: 18, opacity: 0.64, delay: 0.7, dur: 0.36, minSize: 30 },
-  { d: 'M 304 225 L 388 194', width: 18, opacity: 0.64, delay: 0.8, dur: 0.36, minSize: 30 }
+  { d: 'M 256 300 L 162 192', width: 32, delay: 0.42, dur: 0.42 },
+  { d: 'M 256 272 L 352 178', width: 32, delay: 0.52, dur: 0.42 }
 ]
 
 // 叶片：枝端结果；树冠最高处一片为品牌蓝（最后点亮）
 const LEAVES: Leaf[] = [
-  { cx: 162, cy: 192, r: 21, opacity: 0.86, delay: 1.02 },
-  { cx: 352, cy: 178, r: 21, opacity: 0.86, delay: 1.12 },
-  { cx: 110, cy: 210, r: 15, opacity: 0.68, delay: 1.2, minSize: 30 },
-  { cx: 388, cy: 194, r: 15, opacity: 0.68, delay: 1.28, minSize: 30 },
+  { cx: 162, cy: 192, r: 21, delay: 1.02 },
+  { cx: 352, cy: 178, r: 21, delay: 1.12 },
+  { cx: 110, cy: 210, r: 15, color: TWIG, delay: 1.2, minSize: 30 },
+  { cx: 388, cy: 194, r: 15, color: TWIG, delay: 1.28, minSize: 30 },
   { cx: 256, cy: 146, r: 30, blue: true, delay: 1.36 }
 ]
 
@@ -71,7 +73,7 @@ export default function Logo({ size = 20, animated = true }: { size?: number; an
         y="8"
         width="496"
         height="496"
-        rx="80"
+        rx="96"
         fill={`url(#${shell})`}
       />
 
@@ -83,8 +85,7 @@ export default function Logo({ size = 20, animated = true }: { size?: number; an
           d={s.d}
           pathLength={100}
           fill="none"
-          stroke="#FFFFFF"
-          strokeOpacity={s.opacity}
+          stroke={s.color ?? TREE}
           strokeWidth={s.width}
           strokeLinecap="round"
           style={
@@ -103,8 +104,7 @@ export default function Logo({ size = 20, animated = true }: { size?: number; an
           cx={l.cx}
           cy={l.cy}
           r={l.r}
-          fill={l.blue ? BLUE : '#FFFFFF'}
-          fillOpacity={l.blue ? 1 : l.opacity ?? 0.85}
+          fill={l.blue ? BLUE : l.color ?? TREE}
           style={
             animated && !l.blue
               ? ({ animationDelay: `${l.delay}s` } as CSSProperties)
