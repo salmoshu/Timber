@@ -232,8 +232,8 @@
 }
 
 .git-entire-entry {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  padding: 4px 9px; border-bottom: 1px solid var(--line); color: var(--ink2); font-size: 12px;
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 4px 9px; border-top: 1px solid var(--line); color: var(--ink2); font-size: 12px;
 }
 .entire-setup-trigger { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .entire-setup-dialog {

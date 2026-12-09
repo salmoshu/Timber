@@ -7,6 +7,7 @@ import type { DocNode, Project, RemoteConfig, SearchResponse } from '@shared/typ
 import Chevron from './Chevron'
 import ContextMenu, { type MenuItem } from './ContextMenu'
 import GitPanel from './GitPanel'
+import WorkspaceRevisionControl from './WorkspaceRevisionControl'
 import { HistoryList } from './HistoryView'
 import { IconClose, IconFolder, IconPagePreview, IconPin, IconPlus, IconRemote } from './icons'
 import { markdownExportItems } from './markdownExportItems'
@@ -541,7 +542,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
   const [requestedTab, setTab] = useState<TreeTab>('docs')
   const workspaceRevision = useStore(activeWorkspaceRevision)
   const snapshot = !!workspaceRevision
-  const tab = (requestedTab === 'git' && (!gitRefs || snapshot)) || (requestedTab === 'recent' && snapshot) ? 'docs' : requestedTab
+  const tab = requestedTab === 'git' && !gitRefs || requestedTab === 'recent' && snapshot ? 'docs' : requestedTab
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
   const [storeRev, setStoreRev] = useState(0) // 别名/屏蔽变更后强制重渲染
   // 重连中条目的 key：连接级占位为远程 id，项目级占位为「远程id:项目id」——
@@ -1286,7 +1287,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
             >
               最近
             </button>}
-            {!snapshot && (gitRefs || active.kind === 'file') && (
+            {(gitRefs || active.kind === 'file') && (
               <button className={tab === 'git' ? 'active' : ''} disabled={active.kind === 'file'} title={active.kind === 'file' ? 'Git 功能需要项目文件夹' : undefined} onClick={() => setTab('git')}>
                 Git
               </button>
@@ -1430,6 +1431,8 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
             </div>
           ) : (
             <div className="sb-tree git-tree">
+              <WorkspaceRevisionControl />
+              {snapshot && <div className="git-workspace-note">以下为当前工作区状态，返回工作区后可编辑或提交</div>}
               <GitPanel projectId={active.id} />
             </div>
           )}
