@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, ipcMain, nativeImage, net, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, ipcMain, nativeImage, net, session, shell, type NativeImage } from 'electron'
 import { cpSync, existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { delimiter, dirname, join, resolve, isAbsolute } from 'node:path'
@@ -14,12 +14,16 @@ import type { ApiInfo, UAViewerMode, UAViewerOpenOptions, UAViewerRemote } from 
 import type { CodeDocumentInput, CodeDocumentRef, CodeLanguageId, CodePosition } from '@shared/code'
 
 let mainWindow: BrowserWindow | null = null
+let applicationIcon: NativeImage | undefined
 let apiInfo: ApiInfo | null = null
 let startupError: string | null = null
 const updateService = new UpdateService()
 const pendingFiles: string[] = []
 
 declareUAViewerScheme()
+
+// Match the installer and existing Windows pins without creating a new group.
+if (process.platform === 'win32' && app.isPackaged) app.setAppUserModelId('com.winchell.timber')
 
 function queueFiles(paths: string[]): void {
   for (const path of paths) {
@@ -51,6 +55,15 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   app.whenReady().then(async () => {
+    // Use pixels from this build, not the shell's cached executable icon.
+    const logoFile = app.isPackaged
+      ? join(process.resourcesPath, 'app-icon.png')
+      : join(app.getAppPath(), 'build', 'icon.png')
+    const icon = nativeImage.createFromPath(logoFile)
+    if (!icon.isEmpty()) {
+      applicationIcon = icon
+      app.dock?.setIcon(icon)
+    }
     registerUAViewer(() => apiInfo)
     // userData 迁移：旧应用名 awesome-notes 的 sidecar-data 整体拷贝到新 userData
     const dataDir = app.getPath('userData')
@@ -98,19 +111,19 @@ if (!app.requestSingleInstanceLock()) {
   })
 }
 
-// 外部链接统一在应用内浮层打开（主窗口导航被拦截后经 'open-external-page' 通知渲染层）；
-// 浮层 webview 走独立 partition，监控其主文档 HTTP 状态以展示美化错误页
-function openInOverlay(url: string): void {
+// 外部链接统一在应用内标签打开（主窗口导航被拦截后经 'open-external-page' 通知渲染层）；
+// 标签 webview 走独立 partition，监控其主文档 HTTP 状态以展示美化错误页
+function openInAppTab(url: string): void {
   if (/^https?:/i.test(url)) mainWindow?.webContents.send('open-external-page', url)
 }
 
 app.on('web-contents-created', (_e, contents) => {
   contents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/i.test(url)) openInOverlay(url)
+    if (/^https?:/i.test(url)) openInAppTab(url)
     else if (/^(mailto|tel):/i.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
-  // 主窗口自身的导航（如 Markdown 链接误以 _self 打开）转浮层；webview 内导航放行
+  // 主窗口自身的导航（如 Markdown 链接误以 _self 打开）转应用内标签；webview 内导航放行
   contents.on('will-navigate', (e, url) => {
     if (mainWindow && contents.id === mainWindow.webContents.id) {
       const isAppUrl = process.env.ELECTRON_RENDERER_URL
@@ -118,7 +131,7 @@ app.on('web-contents-created', (_e, contents) => {
         : url.startsWith('file://')
       if (!isAppUrl) {
         e.preventDefault()
-        openInOverlay(url)
+        openInAppTab(url)
       }
     }
   })
@@ -150,6 +163,7 @@ function watchExternalPageStatus(): void {
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
+    icon: applicationIcon,
     width: 1440,
     height: 920,
     minWidth: 1080,
@@ -327,7 +341,7 @@ ipcMain.handle('clipboard:write-image', async (_e, src: string) => {
   clipboard.writeImage(image)
 })
 
-// 浮层「用系统浏览器打开」；仅放行 http(s)
+// 链接菜单和外链标签「用系统浏览器打开」；仅放行 http(s)
 ipcMain.handle('shell:open-external', (_e, url: string) => {
   if (!/^https?:/i.test(url)) throw new Error('仅支持 http(s) 链接')
   return shell.openExternal(url)
@@ -349,7 +363,7 @@ async function withExportWindow<T>(html: string, task: (win: BrowserWindow) => P
   let win: BrowserWindow | null = null
   try {
     writeFileSync(tmpHtml, html, 'utf-8')
-    win = new BrowserWindow({ show: false, width: 900, height: 1123, webPreferences: { sandbox: true, backgroundThrottling: false } })
+    win = new BrowserWindow({ icon: applicationIcon, show: false, width: 900, height: 1123, webPreferences: { sandbox: true, backgroundThrottling: false } })
     await win.loadFile(tmpHtml)
     await win.webContents.executeJavaScript(
       `(async () => {

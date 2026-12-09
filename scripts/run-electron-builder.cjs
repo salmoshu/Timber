@@ -43,6 +43,7 @@ function verifyBuildStamp() {
 if (process.platform !== 'win32' && process.platform !== 'darwin') {
   throw new Error('Timber installers are built on Windows and macOS hosts')
 }
+run(['scripts/gen-icon.mjs'])
 run(['scripts/build-sidecar.mjs'])
 run(['scripts/build-code-tools.mjs'])
 const vitePackage = require.resolve('electron-vite/package.json')

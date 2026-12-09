@@ -4,13 +4,14 @@ import { useStore } from '../store'
 interface Props {
   url: string
   onClose(): void
+  embedded?: boolean
 }
 
 /**
- * 应用内外链浮层：Electron 下用 <webview>（独立 partition，可后退/监控 HTTP 状态），
+ * 应用内外链页面：Electron 下用 <webview>（独立 partition，可后退/监控 HTTP 状态），
  * 纯 Web 预览回退 <iframe>。主文档返回 >=400 或加载失败时展示美化错误页。
  */
-export default function ExternalPage({ url: initialUrl, onClose }: Props) {
+export default function ExternalPage({ url: initialUrl, onClose, embedded = false }: Props) {
   const bridge = window.timber
   const webviewRef = useRef<WebviewTag | null>(null)
   const [url, setUrl] = useState(initialUrl)
@@ -26,7 +27,7 @@ export default function ExternalPage({ url: initialUrl, onClose }: Props) {
     setCanBack(false)
   }, [initialUrl])
 
-  // Esc 关闭浮层（capture 阶段，先于页面内 handler；作为 ✕ 按钮之外的保底关闭途径）
+  // Esc 关闭页面（capture 阶段，先于页面内 handler；作为 ✕ 按钮之外的保底关闭途径）
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
@@ -81,7 +82,7 @@ export default function ExternalPage({ url: initialUrl, onClose }: Props) {
   }
 
   return (
-    <div className="ext-page">
+    <div className={`ext-page${embedded ? ' ext-page-embedded' : ''}`}>
       <div className="ep-toolbar">
         <button className="ep-btn" onClick={goBack} disabled={!canBack} title="后退">
           ←

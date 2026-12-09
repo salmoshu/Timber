@@ -7,7 +7,7 @@ import {
   type IPreviewDiagramPayload, type ISerializedHistory, type TSelectionState, type TState
 } from '@muyajs/core'
 import type { Annotation } from '@shared/types'
-import { origProjectId, rawBaseFor, useStore } from '../store'
+import { rawBaseFor, rawProjectFileUrl, useStore } from '../store'
 import { isDarkTheme, type AppSettings } from '../utils/settings'
 import { useResolvedTheme } from '../utils/useResolvedTheme'
 import { collectText, findAnnotationRange, setTextHighlight } from '../utils/textRanges'
@@ -63,6 +63,11 @@ const LINKABLE_EXTS = [
   '.py', '.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.vue', '.go', '.rs', '.java', '.kt', '.swift',
   '.c', '.h', '.cpp', '.cs', '.rb', '.php', '.lua', '.css', '.scss', '.sh', '.ps1'
 ]
+
+function openSystemLink(href: string): void {
+  if (window.timber) void window.timber.openInSystemBrowser(href)
+  else window.open(href, '_blank', 'noopener,noreferrer')
+}
 
 function openLink(href: string): void {
   const state = useStore.getState()
@@ -135,7 +140,10 @@ function registerMuyaPlugins(): void {
   Muya.use(ImageToolBar)
   Muya.use(ImageResizeBar)
   Muya.use(CodeBlockLanguageSelector)
-  Muya.use(LinkTools, { jumpClick: (info: { href?: string } | null) => { if (info?.href) openLink(info.href) } })
+  Muya.use(LinkTools, {
+    jumpClick: (info: { href?: string } | null) => { if (info?.href) openLink(info.href) },
+    systemClick: (info: { href?: string } | null) => { if (info?.href) openSystemLink(info.href) }
+  })
   Muya.use(ParagraphFrontButton)
   Muya.use(ParagraphFrontMenu)
   Muya.use(TableChessboard)
@@ -369,7 +377,7 @@ function MarkdownView({ annotations, onSelectAnn }: Props) {
         if (!src || /^(?:https?:|data:|blob:)/i.test(src)) return src
         const resolved = resolveDocLink(docPath, src, project?.path)
         if (!resolved || !rawBase) return ''
-        return `${rawBase}/raw/${origProjectId(projectId)}/${resolved.split('/').map(encodeURIComponent).join('/')}`
+        return rawProjectFileUrl(rawBase, projectId, resolved, state.activeDoc?.revision)
       }
       const muya = initializing = new Muya(mount, {
           ...(parsed ? { json: parsed } : { markdown: saved?.draft ?? initialMarkdown }),
@@ -379,11 +387,12 @@ function MarkdownView({ annotations, onSelectAnn }: Props) {
           ...muyaAppearance(state.settings),
           ...muyaWritingOptions(),
           spellcheckEnabled: false,
+          readOnly: !!state.activeDoc?.readOnly,
           bulletListMarker: '-',
           orderListDelimiter: '.',
           frontmatterType: '-',
           mermaidTheme: dark ? 'dark' : 'default',
-          documentId: () => `${projectId}/${docPath}`,
+          documentId: () => `${projectId}/${state.activeDoc?.revision ?? 'worktree'}/${docPath}`,
           imageAction: persistImageForActiveDocument,
           resolveImageSrc: resolveImage,
           getPathForFile: () => ''
@@ -423,7 +432,7 @@ function MarkdownView({ annotations, onSelectAnn }: Props) {
       }
       const syncDraft = (): void => {
         const current = useStore.getState()
-        if (!isActive(current)) return
+        if (!isActive(current) || current.activeDoc?.readOnly) return
         const markdown = muya.getMarkdown()
         appliedDraft = markdown
         if (current.draft !== markdown) current.setDraft(markdown)
@@ -454,6 +463,7 @@ function MarkdownView({ annotations, onSelectAnn }: Props) {
       })
       const onCommand = (event: Event): void => executeMuyaCommand(muya, (event as CustomEvent<MarkdownCommandRequest>).detail)
       const onKeyDown = (event: KeyboardEvent): void => {
+        if (useStore.getState().activeDoc?.readOnly) return
         if (!event.isComposing && !event.altKey && (event.ctrlKey || event.metaKey)) {
           const key = event.key.toLowerCase()
           if (key === 'z' || key === 'y') {
@@ -477,6 +487,11 @@ function MarkdownView({ annotations, onSelectAnn }: Props) {
         }
       }
       const onBeforeInput = (event: InputEvent): void => {
+        if (useStore.getState().activeDoc?.readOnly) {
+          event.preventDefault()
+          event.stopImmediatePropagation()
+          return
+        }
         if (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo') return
         event.preventDefault(); event.stopImmediatePropagation()
         if (event.inputType === 'historyUndo') muya.undo()

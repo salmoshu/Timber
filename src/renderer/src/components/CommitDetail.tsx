@@ -146,6 +146,7 @@ export default function CommitDetail() {
   const ensureCommitImpact = useStore((s) => s.ensureCommitImpact)
   const impact = useStore((s) => (s.selectedSha ? s.commitImpactCache.get(s.selectedSha) : undefined))
   const openArchDelta = useStore((s) => s.openArchDelta)
+  const browseCommitFiles = useStore((s) => s.browseCommitFiles)
   const [fileQuery, setFileQuery] = useState('')
   const [expandedPath, setExpandedPath] = useState<string | null>(null)
   const [diffs, setDiffs] = useState<Record<string, { diff?: string; error?: string }>>({})
@@ -214,6 +215,7 @@ export default function CommitDetail() {
           <button type="button" className="cd-sha" onClick={copySha} title={c.sha} aria-label="复制完整提交 SHA">
             <IconCopy size={13} /> {c.short}
           </button>
+          <button type="button" className="btn-ghost sm cd-browse-files" onClick={() => void browseCommitFiles(c.sha)}>浏览此提交文件</button>
           {impact?.text && <div className="cd-impact" aria-label="架构影响">
             <span className="cd-impact-title">架构影响</span>
             <span className="cd-impact-summary">{impact.text}</span>

@@ -56,4 +56,16 @@ describe('inline raw HTML id (#5419)', () => {
         expect(el.id).toBe('a"b');
         expect(el.textContent).toBe('x');
     });
+
+    it('renders an empty anchor as blank while preserving its target and Markdown source', () => {
+        const source = 'before <a id="12-不借用流动站起点用三差解静态基线"></a> after';
+        const muya = boot(source);
+        const el = rawHtmlElement(muya);
+
+        expect(el.id).toBe('12-不借用流动站起点用三差解静态基线');
+        expect(el.textContent).toBe('');
+        expect(muya.domNode.textContent).not.toContain('<a');
+        expect(muya.domNode.textContent).not.toContain('</a>');
+        expect(muya.getMarkdown().trimEnd()).toBe(source);
+    });
 });

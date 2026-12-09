@@ -124,16 +124,17 @@ export default function ArchitectureView({
   if (active) projectRefs.current = liveRefs
   const refs = projectRefs.current
   const archDeltaRequest = useStore((s) => active && s.activeProjectId === projectId ? s.archDeltaRequest : null)
+  const workspaceRevision = useStore((s) => s.workspaceRevisions[projectId] ?? null)
 
   const [selectedMode, setMode] = useState<Mode>('snapshot')
-  const [selectedRef, setSnapRef] = useState('HEAD')
+  const [selectedRef, setSnapRef] = useState(() => useStore.getState().workspaceRevisions[projectId]?.sha ?? 'HEAD')
   const [uaToolbarHost, setUAToolbarHost] = useState<HTMLDivElement | null>(null)
   const [uaStatusHost, setUAStatusHost] = useState<HTMLDivElement | null>(null)
   const canCompare = Boolean(refs?.head)
   const mode = selectedMode === 'delta' && !canCompare ? 'snapshot' : selectedMode
   const snapRef = canCompare ? selectedRef : 'HEAD'
   const uaMode = mode === 'ua'
-  const uaUnavailable = uaMode && uaViewerUnavailableReason(projectId)
+  const uaUnavailable = uaMode && (workspaceRevision ? 'UA 图谱仅支持当前工作区' : uaViewerUnavailableReason(projectId))
   const changePresentation = useCallback((presenting: boolean) => onPresentationChange(projectId, presenting), [onPresentationChange, projectId])
   // 对比模式默认「选中提交 → HEAD」
   const [baseRef, setBaseRef] = useState(() => useStore.getState().selectedSha ?? 'HEAD~1')
@@ -172,8 +173,13 @@ export default function ArchitectureView({
     if (previousRevision.current === revision) return
     previousRevision.current = revision
     setMode('snapshot')
-    setSnapRef('HEAD')
-  }, [revision])
+    setSnapRef(workspaceRevision?.sha ?? 'HEAD')
+  }, [revision, workspaceRevision?.sha])
+
+  useEffect(() => {
+    setSnapRef(workspaceRevision?.sha ?? 'HEAD')
+    if (workspaceRevision) setMode((current) => current === 'ua' ? 'snapshot' : current)
+  }, [workspaceRevision?.sha])
 
   const location = useMemo(() => ({ mode, snapRef, baseRef, headRef, revision }), [mode, snapRef, baseRef, headRef, revision])
   const latestLocation = useRef(location)
@@ -427,7 +433,7 @@ export default function ArchitectureView({
       <div className={`arch-view${uaMode ? ' arch-view--ua' : ''}`}>
         <div className={uaMode ? 'av-toolbar av-ua-toolbar' : 'av-toolbar'}>
           <div className="av-mode seg">
-            <button className={mode === 'snapshot' ? 'active' : ''} onClick={() => { setMode('snapshot'); setSnapRef('HEAD') }}>
+            <button className={mode === 'snapshot' ? 'active' : ''} onClick={() => { setMode('snapshot'); setSnapRef(workspaceRevision?.sha ?? 'HEAD') }}>
               架构图
             </button>
             {canCompare && <button className={mode === 'delta' ? 'active' : ''} onClick={() => setMode('delta')}>
@@ -436,7 +442,8 @@ export default function ArchitectureView({
             <button className={mode === 'insights' ? 'active' : ''} onClick={() => setMode('insights')}>
               架构分析
             </button>
-            <button className={uaMode ? 'active' : ''} aria-pressed={uaMode} onClick={() => setMode('ua')}>
+            <button className={uaMode ? 'active' : ''} aria-pressed={uaMode} disabled={!!workspaceRevision}
+              title={workspaceRevision ? 'UA 图谱仅支持当前工作区，请返回工作区后使用' : undefined} onClick={() => setMode('ua')}>
               UA 图谱
             </button>
           </div>
@@ -470,10 +477,17 @@ export default function ArchitectureView({
           ) : canCompare ? (
             <label className="av-field">
               {mode === 'snapshot' ? '版本' : 'ref'}
-              <select value={snapRef} onChange={(e) => setSnapRef(e.target.value)}>
+              <select value={snapRef} onChange={(e) => {
+                const ref = e.target.value
+                const label = refOptions.find((option) => option.value === ref)?.label
+                void useStore.getState().setWorkspaceRevision(ref === 'HEAD' ? '' : ref, label)
+              }}>
                 {refOptions.map((o) => (
                   <option key={o.value} value={o.value}>{o.label}</option>
                 ))}
+                {!refOptions.some((option) => option.value === snapRef) && (
+                  <option value={snapRef}>{workspaceRevision ? `快照 ${workspaceRevision.label}` : snapRef.slice(0, 7)}</option>
+                )}
               </select>
             </label>
           ) : <span className="av-current-label">当前目录</span>}

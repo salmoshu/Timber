@@ -54,6 +54,7 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/projects/{id}/git/status", s.auth(s.handleGitStatus))
 	mux.HandleFunc("GET /api/projects/{id}/git/diff", s.auth(s.handleGitDiff))
 	mux.HandleFunc("GET /api/projects/{id}/git/log", s.auth(s.handleGitLog))
+	mux.HandleFunc("GET /api/projects/{id}/git/resolve", s.auth(s.handleGitResolve))
 	mux.HandleFunc("GET /api/projects/{id}/git/show/{sha}", s.auth(s.handleGitShow))
 	mux.HandleFunc("GET /api/projects/{id}/git/show/{sha}/diff", s.auth(s.handleGitShowDiff))
 	mux.HandleFunc("GET /api/projects/{id}/entire/checkpoint", s.auth(s.handleEntireCheckpoint))
@@ -90,9 +91,10 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects/{id}/git/sync", s.auth(s.handleGitSync))
 	mux.HandleFunc("POST /api/projects/{id}/fs", s.auth(s.handleFsOp))
 	mux.HandleFunc("POST /api/projects/{id}/images", s.auth(s.handleImageUpload))
-	// /raw/{id}/{path...}：项目内文件直读（HTML 文档以真实 URL 嵌入 iframe，
-	// 使相对路径资源与页内脚本可用）。iframe 无法携带请求头，故不走 token 校验，
-	// 但仅限已导入项目内的文件、仅监听 127.0.0.1。
+	// /raw/{id}/{path...} 直读工作区；/raw/{id}/git/{sha}/{path...} 直读不可变提交。
+	// HTML 以真实 URL 嵌入 iframe，使相对路径资源与页内脚本可用。iframe 无法携带
+	// 请求头，故不走 token 校验，但仅限已导入项目内的文件、仅监听 127.0.0.1。
+	mux.HandleFunc("GET /raw/{id}/git/{sha}/{path...}", s.handleGitSnapshotRaw)
 	mux.HandleFunc("GET /raw/{id}/{path...}", s.handleRawFile)
 }
 
@@ -219,6 +221,10 @@ func (s *server) handleTree(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := r.URL.Query()
+	if query.Get("ref") != "" {
+		s.handleGitSnapshotTree(w, r, p, query)
+		return
+	}
 	if query.Has("nameQuery") {
 		s.handleResourceTreeNames(w, r, p, query)
 		return
@@ -252,6 +258,10 @@ func (s *server) handleTree(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleReadDoc(w http.ResponseWriter, r *http.Request) {
 	p := s.project(w, r)
 	if p == nil {
+		return
+	}
+	if r.URL.Query().Get("ref") != "" {
+		s.handleGitSnapshotDoc(w, r, p)
 		return
 	}
 	query := r.URL.Query()

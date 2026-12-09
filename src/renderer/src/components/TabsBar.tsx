@@ -5,6 +5,14 @@ import { filterDocsForProject } from '../utils/settings'
 import { IconChevronRight, IconFocusLayout } from './icons'
 import { markdownExportItems } from './markdownExportItems'
 
+function tabDisplayName(tab: DocTab): string {
+  if (tab.externalUrl) {
+    try { return new URL(tab.externalUrl).hostname || tab.externalUrl }
+    catch { return tab.externalUrl }
+  }
+  return tab.path.split('/').pop() ?? tab.path
+}
+
 /** 文档标签栏（VSCode 语义：斜体 = 预览标签，随单击复用；双击固定）；
  *  children 渲染为行右端操作区（阅读模式|编辑模式 / 标签等）。
  *  多文档时仅 tab 区横向滚动（tab 先收缩到最小宽、再滚动），
@@ -19,11 +27,11 @@ export default function TabsBar({ children, afterFocus }: { children?: ReactNode
   const activeProjectId = useStore((s) => s.activeProjectId)
   const projects = useStore((s) => s.projects)
   const settings = useStore((s) => s.settings)
-  const canSave = useStore((s) => s.dirty && !s.saving && !!s.activeDoc)
+  const canSave = useStore((s) => s.dirty && !s.saving && !!s.activeDoc && !s.activeDoc.readOnly)
   const project = projects.find((p) => p.id === activeProjectId)
   // 文档过滤（项目级设置）开启时，非文档标签暂时隐藏但不关闭；关闭过滤后按原位置恢复（v0.8.1）
   const docsOnly = project ? filterDocsForProject(settings, project) : false
-  const visibleTabs = docsOnly ? tabs.filter((t) => isDocumentTabPath(t.path, settings)) : tabs
+  const visibleTabs = docsOnly ? tabs.filter((t) => t.externalUrl || isDocumentTabPath(t.path, settings)) : tabs
   const { activateTab, closeTab, closeOtherTabs, closeTabsToRight, closeAllTabs, pinTab, reorderTabs, toast } =
     useStore.getState()
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -80,6 +88,17 @@ export default function TabsBar({ children, afterFocus }: { children?: ReactNode
 
   /** tab 右键菜单项（VSCode 风格）；远程项目无本地文件路径，隐藏「在文件管理器中显示」 */
   const tabMenuItems = (t: DocTab): MenuItem[] => {
+    if (t.externalUrl) return [
+      { key: 'close', label: '关闭', onClick: () => closeTab(t.id) },
+      { key: 'close-others', label: '关闭其他标签', onClick: () => closeOtherTabs(t.id) },
+      { key: 'close-right', label: '关闭右侧标签', onClick: () => closeTabsToRight(t.id) },
+      { key: 'close-all', label: '关闭所有标签', onClick: () => void closeAllTabs() },
+      { key: 'copy-url', label: '复制链接', separatorBefore: true, onClick: () => {
+        navigator.clipboard.writeText(t.externalUrl!)
+        toast('ok', '链接已复制')
+      } },
+      { key: 'system-browser', label: '使用系统浏览器打开链接', onClick: () => void window.timber?.openInSystemBrowser(t.externalUrl!) }
+    ]
     const project = projects.find((p) => p.id === activeProjectId)
     const abs = project ? `${project.path}/${t.path}` : t.path
     const items: MenuItem[] = [
@@ -89,7 +108,7 @@ export default function TabsBar({ children, afterFocus }: { children?: ReactNode
       { key: 'close-all', label: '关闭所有标签', onClick: () => void closeAllTabs() },
       ...(project ? [{
         key: 'reveal-in-tree', label: '在文件树中显示', separatorBefore: true,
-        onClick: () => useStore.getState().revealResourceFile(project.id, t.path)
+        onClick: () => void activateTab(t.id).then(() => useStore.getState().revealResourceFile(project.id, t.path))
       }] : []),
       {
         key: 'copy-path',
@@ -110,7 +129,7 @@ export default function TabsBar({ children, afterFocus }: { children?: ReactNode
       }
     ]
     items.push(...markdownExportItems(t.path, () => activateTab(t.id)))
-    if (project && !project.remoteId) {
+    if (project && !project.remoteId && !t.revision) {
       items.push({
         key: 'reveal',
         label: '在文件管理器中显示',
@@ -186,9 +205,10 @@ export default function TabsBar({ children, afterFocus }: { children?: ReactNode
               e.preventDefault()
               setMenu({ x: e.clientX, y: e.clientY, tabId: t.id })
             }}
-            title={`${t.path}\n（双击固定标签，拖动调整顺序，右键更多操作）`}
+            title={`${t.externalUrl ?? t.path}${t.revision ? `\n只读快照 ${t.revision}` : ''}\n（双击固定标签，拖动调整顺序，右键更多操作）`}
           >
-            <span className="tab-name">{t.path.split('/').pop()}</span>
+            <span className="tab-name">{tabDisplayName(t)}</span>
+            {t.revision && <span className="tab-revision">{t.revision.slice(0, 7)}</span>}
             <button
               className={`tab-close ${t.dirty ? 'dirty' : ''}`}
               onClick={(e) => {

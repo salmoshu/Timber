@@ -1,6 +1,6 @@
 import { MarkdownToHtml, embeddedKatexCss } from '@muyajs/core'
 import hljs from 'highlight.js/lib/common'
-import { origProjectId, rawBaseFor, useStore } from '../store'
+import { rawBaseFor, rawProjectFileUrl, useStore } from '../store'
 import { resolveDocLink, wrapSoftBreaks } from '../components/MarkdownView'
 import { sanitizeRenderedHtml, upgradeInlineHtml } from './sanitizeHtml'
 import { applyImageMetas } from './imageSizes'
@@ -89,7 +89,9 @@ function escapeHtml(value: string): string {
 }
 
 export async function renderMarkdownForExport(markdown: string, docPath: string, projectId: string): Promise<string> {
-  const project = useStore.getState().projects.find((item) => item.id === projectId)
+  const state = useStore.getState()
+  const project = state.projects.find((item) => item.id === projectId)
+  const revision = state.activeProjectId === projectId && state.activeDoc?.path === docPath ? state.activeDoc.revision : undefined
   let body = await new MarkdownToHtml(markdown, undefined, {
     frontMatter: true,
     footnote: true,
@@ -121,13 +123,12 @@ export async function renderMarkdownForExport(markdown: string, docPath: string,
     }
   })
   const base = await rawBaseFor(projectId)
-  const pid = origProjectId(projectId)
   template.content.querySelectorAll('img').forEach((img) => {
     const src = img.getAttribute('src') ?? ''
     if (!src || /^(https?:|data:|blob:)/i.test(src)) return
     const resolved = resolveDocLink(docPath, src, project?.path)
     if (!resolved) return
-    img.setAttribute('src', `${base}/raw/${pid}/${resolved.split('/').map(encodeURIComponent).join('/')}`)
+    img.setAttribute('src', rawProjectFileUrl(base, projectId, resolved, revision))
   })
   return `<div class="prose">${template.innerHTML}</div>`
 }

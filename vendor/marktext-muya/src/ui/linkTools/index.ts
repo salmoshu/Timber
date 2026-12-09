@@ -20,6 +20,7 @@ interface ILinkInfo {
 
 interface ILinkToolsOptions extends IBaseOptions {
     jumpClick?: (linkInfo: ILinkInfo | null) => void;
+    systemClick?: (linkInfo: ILinkInfo | null) => void;
 }
 
 interface ILinkToolsEventPayload {
@@ -111,13 +112,24 @@ class LinkTools extends BaseFloat {
         // protocol, issue #4356) carries `href: null` — there is nothing to
         // jump to, so offer only "unlink" (the same nothing-to-act-on rule
         // that keeps unresolved reference links out of the popover entirely).
-        const icons = this._linkInfo?.href
-            ? this._icons
-            : this._icons.filter(icon => icon.type !== 'jump');
+        const href = this._linkInfo?.href;
+        const icons = this._icons.filter(icon =>
+            (icon.type !== 'unlink' || !this.muya.isReadOnly)
+            && (icon.type !== 'jump' || !!href)
+            && (icon.type !== 'system' || !!href && /^https?:/i.test(href)));
         const children = icons.map((i) => {
             let icon: VNode | undefined;
             let iconWrapperSelector: string | undefined;
-            if (i.icon) {
+            if (i.path) {
+                icon = h('svg', {
+                    attrs: {
+                        width: '18', height: '18', viewBox: '0 0 24 24', fill: 'none',
+                        stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round',
+                        'stroke-linejoin': 'round', 'aria-hidden': 'true',
+                    },
+                }, [h('path', { attrs: { d: i.path } })]);
+            }
+            else if (i.icon) {
                 // SVG icon Asset
                 iconWrapperSelector = 'div.icon-wrapper';
                 icon = h(
@@ -140,6 +152,7 @@ class LinkTools extends BaseFloat {
             return h(
                 itemSelector,
                 {
+                    attrs: { title: i.title, 'aria-label': i.title },
                     on: {
                         click: (event: Event) => {
                             this.selectItem(event, i);
@@ -179,6 +192,11 @@ class LinkTools extends BaseFloat {
 
             case 'jump':
                 this.options.jumpClick?.(this._linkInfo);
+                this.hide();
+                break;
+
+            case 'system':
+                this.options.systemClick?.(this._linkInfo);
                 this.hide();
                 break;
         }

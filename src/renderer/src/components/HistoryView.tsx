@@ -19,6 +19,7 @@ const historyViews: { mode: HistoryMode; label: string }[] = [
 
 function CommitRow({ commit }: { commit: CommitInfo }) {
   const selected = useStore((s) => s.selectedSha === commit.sha)
+  const browsing = useStore((s) => s.activeProjectId !== null && s.workspaceRevisions[s.activeProjectId]?.sha === commit.sha)
   const { selectCommit, setHistoryMode } = useStore.getState()
   const date = new Date(commit.time * 1000)
   return (
@@ -37,6 +38,7 @@ function CommitRow({ commit }: { commit: CommitInfo }) {
         <span className="hv-line1">
           <span className="hv-subject" title={commit.subject}>{commit.subject}</span>
           {commit.entireCheckpoint && <span className="hv-entire" title="含关联的 AI 会话">AI</span>}
+          {browsing && <span className="hv-browsing">浏览中</span>}
         </span>
         <span className="hv-line2">
           <span className="hv-author" title={commit.author}>{commit.author}</span>

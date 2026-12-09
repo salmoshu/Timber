@@ -42,6 +42,7 @@ type resourceTreePage struct {
 type resourceTreeNames struct {
 	Mode      string    `json:"mode"`
 	Matches   []DocNode `json:"matches"`
+	Revision  string    `json:"revision,omitempty"`
 	Truncated bool      `json:"truncated"`
 }
 

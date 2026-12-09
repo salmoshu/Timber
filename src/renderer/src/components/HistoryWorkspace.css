@@ -214,6 +214,8 @@
   border-color: var(--accent); background: var(--accent-soft);
 }
 .history-session-list button > span, .history-checkpoint-meta { color: var(--ink3); font-size: 10.5px; }
+.hv-browsing { flex: none; padding: 1px 5px; border-radius: 4px; color: var(--accent); background: var(--accent-soft); font-size: 10px; }
+.cd-browse-files { margin-left: 4px; white-space: nowrap; }
 .history-session-detail h3 { font-size: 14px; margin: 0 0 5px; overflow-wrap: anywhere; }
 .history-checkpoints { display: grid; gap: 4px; margin-top: 9px; max-height: 185px; overflow: auto; padding: 1px; }
 .history-checkpoint-meta { display: flex; flex-wrap: wrap; gap: 6px; overflow-wrap: anywhere; }

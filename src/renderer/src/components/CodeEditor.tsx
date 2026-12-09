@@ -33,8 +33,8 @@ function runEditorAction(editor: monaco.editor.IStandaloneCodeEditor, id: string
   }
 }
 
-function codeUri(projectId: string, path: string): monaco.Uri {
-  return monaco.Uri.from({ scheme: 'timber-code', authority: encodeURIComponent(projectId), path: `/${encodeURIComponent(path)}` })
+function codeUri(projectId: string, path: string, revision?: string): monaco.Uri {
+  return monaco.Uri.from({ scheme: 'timber-code', authority: encodeURIComponent(projectId), path: `/${encodeURIComponent(path)}`, query: revision ?? '' })
 }
 
 function codeLocationFromUri(resource: monaco.Uri, selection?: monaco.IRange | monaco.IPosition): CodeNavigationLocation | null {
@@ -121,7 +121,7 @@ export default function CodeEditor({ path }: Props) {
   const cppLanguage = usesClangd(languageId)
   const family = languageServiceFor(languageId)
   const serviceLabel = family === 'typescript' ? 'TS / JS' : family === 'local' ? '本地索引' : family
-  const rootPath = project && project.kind !== 'file' && !project.remoteId && projectId && !projectId.includes(':') ? project.path : null
+  const rootPath = !activeDoc?.readOnly && project && project.kind !== 'file' && !project.remoteId && projectId && !projectId.includes(':') ? project.path : null
 
   useEffect(() => {
     if (content === null || !projectId) return
@@ -154,12 +154,12 @@ export default function CodeEditor({ path }: Props) {
     if (!host || content === null || !projectId) return
     configureMonaco()
     let disposed = false
-    const model = monaco.editor.getModel(codeUri(projectId, path)) ?? monaco.editor.createModel(content, large ? 'plaintext' : monacoLanguageForPath(path), codeUri(projectId, path))
+    const model = monaco.editor.getModel(codeUri(projectId, path, activeDoc?.revision)) ?? monaco.editor.createModel(content, large ? 'plaintext' : monacoLanguageForPath(path), codeUri(projectId, path, activeDoc?.revision))
     const value = () => model.getValue(monaco.editor.EndOfLinePreference.TextDefined, true)
     if (value() !== content) model.setValue(content)
     const editor = monaco.editor.create(host, {
       model,
-      readOnly: false,
+      readOnly: !!activeDoc?.readOnly,
       automaticLayout: true,
       fontFamily: resolveFontStack(settings.codeFontFamily, true),
       fontSize: settings.codeFontSize,
@@ -179,13 +179,13 @@ export default function CodeEditor({ path }: Props) {
       theme: monacoTheme(isDarkTheme(resolvedTheme))
     })
     editorRef.current = editor
-    const viewKey = `${projectId}:${path}`
+    const viewKey = `${projectId}:${activeDoc?.revision ?? 'worktree'}:${path}`
     const viewState = viewStates.get(viewKey)
     if (viewState) editor.restoreViewState({ ...viewState, contributionsState: {} })
     const disposables: monaco.IDisposable[] = []
     disposables.push(editor.onDidChangeModelContent(() => {
       const state = useStore.getState()
-      if (!syncingModel.current && state.activeProjectId === projectId && state.activeDoc?.path === path) state.setDraft(value())
+      if (!syncingModel.current && state.activeProjectId === projectId && state.activeDoc?.path === path && !state.activeDoc.readOnly) state.setDraft(value())
     }))
     const revealPending = (): void => {
       const pending = consumePendingCodeLocation(projectId, path)
@@ -448,14 +448,14 @@ export default function CodeEditor({ path }: Props) {
                   ? '仅语法高亮'
                   : `${serviceLabel} 启动中`}
             </span>
-          ) : large ? '大文件 · 文本编辑' : '文本编辑'}
+          ) : activeDoc?.readOnly ? '只读快照' : large ? '大文件 · 文本编辑' : '文本编辑'}
           {dirty && <span className="code-editor-unsaved"> · 未保存</span>}
         </span>
       </div>
       <div className="code-editor-shell">
         {content === null ? (
           <div className={docLoading ? 'hv-loading' : 'hv-empty'}>{docLoading ? '加载中…' : `文件加载失败：${docError ?? '未知错误'}`}</div>
-        ) : <div className="code-editor-host" ref={hostRef} data-code-path={path} />}
+        ) : <div className="code-editor-host" ref={hostRef} data-code-path={path} data-read-only={activeDoc?.readOnly ? 'true' : undefined} />}
         {workspaceOpen && (
           <>
             <div className="code-symbol-backdrop" onClick={() => setWorkspaceOpen(false)} />

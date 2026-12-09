@@ -40,6 +40,7 @@ export default function EditorPane() {
     const isActive = (state: ReturnType<typeof useStore.getState>): boolean =>
       state.activeProjectId === projectId && state.activeTabId === tabId && state.activeDoc?.path === docPath
     const initialValue = useStore.getState().draft
+    const readOnly = !!useStore.getState().activeDoc?.readOnly
     const editorSettings = useStore.getState().settings
     const key = JSON.stringify([projectId, tabId, docPath])
     const saved = savedSessions.get(key)
@@ -52,7 +53,8 @@ export default function EditorPane() {
       lineWrapping: editorSettings.wrapCodeBlocks,
       viewportMargin: large ? 12 : Infinity,
       styleActiveLine: true,
-      autofocus: true,
+      autofocus: !readOnly,
+      readOnly,
       indentUnit: editorSettings.tabSize,
       tabSize: editorSettings.tabSize,
       inputStyle: 'textarea',
@@ -90,7 +92,7 @@ export default function EditorPane() {
     const onChange = (): void => {
       const state = useStore.getState()
       const value = cm.getValue()
-      if (isActive(state) && state.draft !== value) state.setDraft(value)
+      if (isActive(state) && !state.activeDoc?.readOnly && state.draft !== value) state.setDraft(value)
     }
     cm.on('change', onChange)
     let refreshFrame = 0
@@ -169,6 +171,7 @@ export default function EditorPane() {
     window.addEventListener(MARKDOWN_COMMAND_EVENT, onCommand)
 
     cm.on('keydown', (editor, event) => {
+      if (readOnly) return
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault()
         void useStore.getState().saveDoc()

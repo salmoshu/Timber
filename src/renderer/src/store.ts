@@ -62,7 +62,17 @@ const READER_EXTS = new Set(['md', 'markdown', 'mdown', 'mkd', 'txt', 'html', 'h
 const MARKDOWN_EXTS = new Set(['md', 'markdown', 'mdown', 'mkd'])
 
 function autoSaveDocument(doc: DocContent | null): boolean {
-  return !!doc && MARKDOWN_EXTS.has(doc.ext)
+  return !!doc && !doc.readOnly && MARKDOWN_EXTS.has(doc.ext)
+}
+
+export interface WorkspaceRevision {
+  ref: string
+  sha: string
+  label: string
+}
+
+export function activeWorkspaceRevision(s: Pick<State, 'activeProjectId' | 'workspaceRevisions'>): WorkspaceRevision | null {
+  return s.activeProjectId ? s.workspaceRevisions[s.activeProjectId] ?? null : null
 }
 
 export function isReaderPath(path: string): boolean {
@@ -79,6 +89,10 @@ export interface DocTab {
   id: string
   /** 相对项目根路径 */
   path: string
+  /** 完整 Git commit SHA；缺省表示当前工作区。 */
+  revision?: string
+  /** 外部网页标签；存在时 path 仅用于展示与持久化，不读取项目文件。 */
+  externalUrl?: string
   pinned: boolean
   mode: ViewMode
   /** 编辑草稿与脏状态随标签保留（切标签不丢） */
@@ -150,6 +164,8 @@ function loadProjectWorkspaces(): Map<string, ProjectWorkspace> {
         return [{
           id,
           path: tab.path,
+          revision: typeof tab.revision === 'string' && /^[0-9a-f]{40,64}$/i.test(tab.revision) ? tab.revision : undefined,
+          externalUrl: typeof tab.externalUrl === 'string' && /^https?:\/\//i.test(tab.externalUrl) ? tab.externalUrl : undefined,
           pinned: tab.pinned === true,
           mode: tab.mode === 'source' ? 'source' as const : 'read' as const,
           draft: typeof tab.draft === 'string' ? tab.draft : '',
@@ -176,6 +192,7 @@ const COMMIT_PAGE_SIZE = 100
 let historyRequest: AbortController | null = null
 let gitRefsRequest: AbortController | null = null
 let commitDetailRequest = 0
+let workspaceRevisionRequest = 0
 /** 架构影响懒算并发去重（sha 级） */
 const pendingImpacts = new Set<string>()
 
@@ -229,8 +246,9 @@ function normalizeDocText(s: string): string {
   return stripBom(s).replace(/\r\n?/g, '\n')
 }
 
-async function readTextDoc(projectId: string, path: string, cached?: DocContent, signal?: AbortSignal): Promise<DocContent | null> {
+async function readTextDoc(projectId: string, path: string, cached?: DocContent, signal?: AbortSignal, revision?: string): Promise<DocContent | null> {
   const query = new URLSearchParams({ path })
+  if (revision) query.set('ref', revision)
   if (cached?.mtime) {
     query.set('knownMtime', cached.mtime)
     query.set('knownSize', String(cached.size))
@@ -255,7 +273,7 @@ async function syncActiveDocument(): Promise<void> {
   const tabId = s.activeTabId
   const docSnapshot = s.activeDoc
   if (!projectId || !tabId || !docSnapshot || documentSyncing || document.hidden ||
-    tabRead || s.dirty || s.saving || s.docLoading || s.docError || BINARY_EXT_SET.has(docSnapshot.ext)) return
+    tabRead || s.dirty || s.saving || s.docLoading || s.docError || docSnapshot.readOnly || BINARY_EXT_SET.has(docSnapshot.ext)) return
   documentSyncing = true
   try {
     const doc = await readTextDoc(projectId, docSnapshot.path, docSnapshot).catch(() => null)
@@ -458,6 +476,8 @@ interface State {
   view: AppView
   /** Git 引用同时标记当前项目的历史能力，普通目录不需要 Git 即可打开架构。 */
   gitRefs: ArchRefs | null
+  /** 各项目正在浏览的只读 Git 快照；缺省为当前工作区。 */
+  workspaceRevisions: Record<string, WorkspaceRevision | undefined>
   historyMode: HistoryMode
   /** 提交历史列表（分页追加） */
   commits: CommitInfo[]
@@ -483,6 +503,10 @@ interface State {
 
   setView(v: AppView): void
   refreshGitRefs(): Promise<void>
+  /** 切换资源与架构快照的默认版本；空 ref 返回工作区。 */
+  setWorkspaceRevision(ref: string, label?: string): Promise<void>
+  /** 从历史提交进入只读资源快照。 */
+  browseCommitFiles(sha: string): Promise<void>
   setHistoryMode(mode: HistoryMode): void
   /** 重新加载提交列表（第一页） */
   loadCommits(query?: string, ref?: string): Promise<void>
@@ -520,6 +544,7 @@ interface State {
   /** 在已连接的远程上导入目录为项目 */
   importRemoteProject(remoteId: string, path: string): Promise<void>
   openExtPage(url: string): void
+  openExternalTab(url: string): Promise<void>
   closeExtPage(): void
   setPendingLocate(v: { path: string; keyword: string } | null): void
 
@@ -616,6 +641,11 @@ export async function rawBaseFor(projectId: string | null | undefined): Promise<
   return (await apiInfo()).base
 }
 
+export function rawProjectFileUrl(base: string, projectId: string, path: string, revision?: string): string {
+  const snapshot = revision ? `/git/${encodeURIComponent(revision)}` : ''
+  return `${base}/raw/${origProjectId(projectId)}${snapshot}/${path.split('/').map(encodeURIComponent).join('/')}`
+}
+
 /** 按项目路由的通用调用器（api.ts 的 gitLog/gitShow/archRefs/archSpec 注入用；远程项目走远端 timberd） */
 export function apiCallFor(projectId: string): ApiCall {
   return <T = unknown,>(method: string, path: string, body?: unknown, opts?: ApiOpts): Promise<T> =>
@@ -676,6 +706,7 @@ export const useStore = create<State>((set, get) => ({
 
   view: 'resources',
   gitRefs: null,
+  workspaceRevisions: {},
   resourceFocused: false,
   historyMode: 'commits',
   commits: [],
@@ -748,6 +779,59 @@ export const useStore = create<State>((set, get) => ({
     } finally {
       if (gitRefsRequest === request) gitRefsRequest = null
     }
+  },
+
+  async setWorkspaceRevision(ref, label) {
+    const id = get().activeProjectId
+    if (!id) return
+    const request = ++workspaceRevisionRequest
+    let revision: WorkspaceRevision | null = null
+    try {
+      if (ref) {
+        const result = await apiFor<{ ok: boolean; sha: string }>(id)('GET', `/api/projects/${id}/git/resolve?ref=${encodeURIComponent(ref)}`)
+        if (!result.ok || !/^[0-9a-f]{40,64}$/i.test(result.sha)) throw new Error('提交不存在')
+        revision = { ref, sha: result.sha, label: label?.trim() || ref }
+      }
+    } catch (error) {
+      if (request === workspaceRevisionRequest) get().toast('err', `无法打开历史版本：${error instanceof Error ? error.message : String(error)}`)
+      return
+    }
+    if (request !== workspaceRevisionRequest || get().activeProjectId !== id) return
+    flushMarkdownEditor()
+    const before = get()
+    if (before.dirty && autoSaveDocument(before.activeDoc)) await before.saveDoc({ silent: true })
+    const s = get()
+    if (request !== workspaceRevisionRequest || s.activeProjectId !== id) return
+    const workspaceRevisions = { ...s.workspaceRevisions }
+    if (revision) workspaceRevisions[id] = revision
+    else delete workspaceRevisions[id]
+    const sameRevision = (tab: DocTab): boolean => (tab.revision ?? null) === (revision?.sha ?? null)
+    const candidate = s.tabs.find((tab) => sameRevision(tab) && tab.path === s.activeDoc?.path) ?? s.tabs.find(sameRevision)
+    const tabs = s.tabs.map((tab) => tab.id === s.activeTabId ? { ...tab, mode: s.mode, draft: s.draft, dirty: s.dirty } : tab)
+    set({ workspaceRevisions, tabs })
+    if (candidate) {
+      if (candidate.id !== s.activeTabId) await get().activateTab(candidate.id)
+    } else {
+      tabRead?.abort()
+      tabRead = null
+      set({ activeTabId: null, activeDoc: null, docLoading: false, docError: null, draft: '', dirty: false,
+        annotations: [], composeQuote: null, resourceFocused: false })
+    }
+    if (ref.startsWith('refs/heads/')) {
+      set({ commitsRef: ref })
+      if (s.commitsProjectId === id) void get().loadCommits(s.commitsQuery, ref)
+    }
+  },
+
+  async browseCommitFiles(sha) {
+    if (!/^[0-9a-f]{4,64}$/i.test(sha)) return
+    await get().setWorkspaceRevision(sha, sha.slice(0, 7))
+    const id = get().activeProjectId
+    const revision = id ? get().workspaceRevisions[id] : undefined
+    if (!id || !revision || revision.ref !== sha && revision.sha !== sha) return
+    set({ selectedSha: revision.sha })
+    get().setView('resources')
+    void get().selectCommit(revision.sha)
   },
 
   setHistoryMode: (historyMode) => set({ historyMode }),
@@ -1026,7 +1110,26 @@ export const useStore = create<State>((set, get) => ({
   },
 
   openExtPage(url) {
-    set({ extPageUrl: url })
+    void get().openExternalTab(url)
+  },
+
+  async openExternalTab(url) {
+    if (!/^https?:\/\//i.test(url)) return
+    const existing = get().tabs.find((tab) => tab.externalUrl === url)
+    get().setView('resources')
+    if (existing) {
+      await get().activateTab(existing.id)
+      return
+    }
+    flushMarkdownEditor()
+    const before = get()
+    if (before.dirty && autoSaveDocument(before.activeDoc)) await before.saveDoc({ silent: true })
+    const tab: DocTab = {
+      id: newTabId(), path: url, externalUrl: url, pinned: true,
+      mode: 'read', draft: '', dirty: false, scrollTop: 0
+    }
+    set((s) => ({ tabs: [...s.tabs, tab] }))
+    await loadTabInto(tab, set, get)
   },
 
   closeExtPage() {
@@ -1301,7 +1404,8 @@ export const useStore = create<State>((set, get) => ({
     path = path.replace(/\\/g, '/')
     flushMarkdownEditor()
     const before = get()
-    if (before.dirty && autoSaveDocument(before.activeDoc) && before.activeDoc?.path !== path) {
+    if (before.dirty && autoSaveDocument(before.activeDoc) &&
+        (before.activeDoc?.path !== path || before.activeDoc?.revision !== before.workspaceRevisions[before.activeProjectId ?? '']?.sha)) {
       await before.saveDoc({ silent: true })
     }
     const s = get()
@@ -1309,11 +1413,12 @@ export const useStore = create<State>((set, get) => ({
     const projectId = s.activeProjectId
     if (!projectId) return
     const pinned = opts?.pinned === true
+    const revision = s.workspaceRevisions[projectId]?.sha
     const ext = (path.split('.').pop() ?? '').toLowerCase()
     const mode = MARKDOWN_EXTS.has(ext) || BINARY_EXT_SET.has(ext) ? 'read' : 'source'
 
-    // 已开同路径标签：激活（双击则顺带固定）
-    const existing = s.tabs.find((t) => t.path === path)
+    // 已开同路径、同版本标签：激活（双击则顺带固定）
+    const existing = s.tabs.find((t) => t.path === path && t.revision === revision)
     if (existing) {
       if (pinned && !existing.pinned) {
         set({ tabs: s.tabs.map((t) => (t.id === existing.id ? { ...t, pinned: true } : t)) })
@@ -1323,23 +1428,23 @@ export const useStore = create<State>((set, get) => ({
     }
 
     if (pinned) {
-      const tab: DocTab = { id: newTabId(), path, pinned: true, mode, draft: '', dirty: false, scrollTop: 0 }
+      const tab: DocTab = { id: newTabId(), path, revision, pinned: true, mode, draft: '', dirty: false, scrollTop: 0 }
       set({ tabs: [...s.tabs, tab] })
       await loadTabInto(tab, set, get)
       return
     }
 
     // 预览：复用现有预览标签（脏草稿需确认）
-    const preview = s.tabs.find((t) => !t.pinned)
+    const preview = s.tabs.find((t) => !t.pinned && t.revision === revision)
     if (preview) {
       if (preview.dirty && !await askConfirm('预览标签有未保存的修改，切换文档将丢弃。继续？')) return
       if (get().activeProjectId !== projectId || get().tabs !== s.tabs) return
-      const tab: DocTab = { ...preview, path, mode, draft: '', dirty: false, baseHash: undefined, scrollTop: 0, doc: undefined }
+      const tab: DocTab = { ...preview, path, revision, mode, draft: '', dirty: false, baseHash: undefined, scrollTop: 0, doc: undefined }
       set({ tabs: s.tabs.map((t) => (t.id === tab.id ? tab : t)) })
       await loadTabInto(tab, set, get)
       return
     }
-    const tab: DocTab = { id: newTabId(), path, pinned: false, mode, draft: '', dirty: false, scrollTop: 0 }
+    const tab: DocTab = { id: newTabId(), path, revision, pinned: false, mode, draft: '', dirty: false, scrollTop: 0 }
     set({ tabs: [...s.tabs, tab] })
     await loadTabInto(tab, set, get)
   },
@@ -1384,7 +1489,8 @@ export const useStore = create<State>((set, get) => ({
       set({ tabs })
       return
     }
-    const next = tabs[Math.min(idx, tabs.length - 1)]
+    const nearest = tabs[Math.min(idx, tabs.length - 1)]
+    const next = nearest?.revision === tab.revision ? nearest : tabs.find((item) => item.revision === tab.revision)
     set({ tabs, activeTabId: next?.id ?? null })
     if (next) {
       void loadTabInto(next, set, get)
@@ -1509,6 +1615,7 @@ export const useStore = create<State>((set, get) => ({
 
   setDraft(d) {
     const s = get()
+    if (s.activeDoc?.readOnly) return
     // 脏状态按规范化内容比较：BOM / 换行风格这类不可见差异不算修改（v0.6.3）
     const dirty = s.activeDoc !== null && normalizeDocText(d) !== normalizeDocText(s.activeDoc.content)
     const cur = s.tabs.find((t) => t.id === s.activeTabId)
@@ -1528,7 +1635,7 @@ export const useStore = create<State>((set, get) => ({
   async saveDoc(options) {
     flushMarkdownEditor()
     const s = get()
-    if (!s.activeDoc || !s.activeProjectId || !s.activeTabId || !s.dirty || s.saving) return
+    if (!s.activeDoc || s.activeDoc.readOnly || !s.activeProjectId || !s.activeTabId || !s.dirty || s.saving) return
     if (autoSaveTimer) {
       clearTimeout(autoSaveTimer)
       autoSaveTimer = null
@@ -1588,7 +1695,7 @@ export const useStore = create<State>((set, get) => ({
     if (s.dirty && !await askConfirm('当前有未保存的修改，刷新将丢弃。继续？')) return
     if (get().activeProjectId !== s.activeProjectId || get().activeTabId !== tabId || get().activeDoc?.path !== s.activeDoc.path || get().draft !== s.draft) return
     try {
-      const fresh = await readTextDoc(s.activeProjectId, s.activeDoc.path)
+      const fresh = await readTextDoc(s.activeProjectId, s.activeDoc.path, undefined, undefined, s.activeDoc.revision)
       // 等待响应期间可能已切换标签/项目：仅仍是同一标签时落地
       const current = get()
       if (!fresh || current.activeProjectId !== s.activeProjectId || current.activeTabId !== tabId ||
@@ -1606,6 +1713,10 @@ export const useStore = create<State>((set, get) => ({
   async loadAnnotations() {
     const s = get()
     if (!s.activeProjectId || !s.activeDoc) return
+    if (s.activeDoc.readOnly) {
+      set({ annotations: [], composeQuote: null })
+      return
+    }
     try {
       const r = await apiFor<{ annotations: Annotation[] }>(s.activeProjectId)(
         'GET',
@@ -1622,6 +1733,10 @@ export const useStore = create<State>((set, get) => ({
   async fsOp(op, args, opts) {
     const projectId = get().activeProjectId
     if (!projectId) return false
+    if (get().workspaceRevisions[projectId]) {
+      if (!opts?.silent) get().toast('info', '历史快照为只读，请先返回工作区')
+      return false
+    }
     try {
       await apiFor(projectId)('POST', `/api/projects/${projectId}/fs`, { op, ...args })
     } catch (err) {
@@ -1810,6 +1925,20 @@ async function loadTabInto(
 ): Promise<void> {
   const projectId = get().activeProjectId
   if (!projectId) return
+  if (tab.externalUrl) {
+    tabRead?.abort()
+    tabRead = null
+    set({ activeTabId: tab.id, activeDoc: null, docLoading: false, docError: null,
+      draft: '', dirty: false, annotations: [], composeQuote: null, mode: 'read', resourceFocused: false })
+    return
+  }
+  const selectedRevision = get().workspaceRevisions[projectId]
+  if ((selectedRevision?.sha ?? null) !== (tab.revision ?? null)) {
+    const workspaceRevisions = { ...get().workspaceRevisions }
+    if (tab.revision) workspaceRevisions[projectId] = selectedRevision ?? { ref: tab.revision, sha: tab.revision, label: tab.revision.slice(0, 7) }
+    else delete workspaceRevisions[projectId]
+    set({ workspaceRevisions })
+  }
   tabRead?.abort()
   tabRead = null
   if (autoSaveTimer) {
@@ -1819,7 +1948,7 @@ async function loadTabInto(
   const ext = (tab.path.split('.').pop() ?? '').toLowerCase()
   const isBinary = BINARY_EXT_SET.has(ext)
   const cached = isBinary
-    ? ({ path: tab.path, ext, content: '', size: 0, mtime: '' } as DocContent)
+    ? ({ path: tab.path, ext, content: '', size: 0, mtime: '', revision: tab.revision, readOnly: !!tab.revision } as DocContent)
     : tab.doc
 
   const controller = new AbortController()
@@ -1843,7 +1972,7 @@ async function loadTabInto(
 
   if (cached) {
     pushRecentFile(projectId, tab.path)
-    if (isBinary) return
+    if (isBinary || tab.revision) return
     void get().loadAnnotations()
     if (tab.dirty) {
       scheduleAutoSave()
@@ -1852,7 +1981,7 @@ async function loadTabInto(
   }
 
   try {
-    const doc = await readTextDoc(projectId, tab.path, cached, controller.signal)
+    const doc = await readTextDoc(projectId, tab.path, cached, controller.signal, tab.revision)
     if (!doc || !isCurrent()) return
     const current = get()
     if (cached && (current.dirty || current.saving || current.activeDoc !== cached ||
@@ -1866,7 +1995,7 @@ async function loadTabInto(
     if (dirty) scheduleAutoSave()
     if (!cached) {
       pushRecentFile(projectId, tab.path)
-      void get().loadAnnotations()
+      if (!tab.revision) void get().loadAnnotations()
     }
   } catch (err) {
     if (!cached && isCurrent()) {

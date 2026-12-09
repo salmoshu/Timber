@@ -1,5 +1,6 @@
 // Run against a freshly built timberd and installed Codex / Entire / Kimi Code.
-// The CLIs see isolated homes and Git config. No model or real account is used.
+// The CLIs see isolated homes and Git config. No external model or real account is used.
+// --managed tests Timber's installed-CLI lookup without Entire on the sidecar PATH.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -9,11 +10,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 
-const sidecar = process.argv[2]
-if (!sidecar) throw new Error('Usage: node scripts/test-entire-integration.mjs <timberd> [entire path] [kimi executable or empty] [codex executable]')
-const entire = process.argv[3] || 'entire'
-const kimiCli = process.argv[4]
-const codexCli = process.argv[5]
+const args = process.argv.slice(2)
+const managed = args.includes('--managed')
+const [sidecar, entire = 'entire', kimiCli, codexCli] = args.filter(arg => arg !== '--managed')
+if (!sidecar) throw new Error('Usage: node scripts/test-entire-integration.mjs <timberd> [entire path] [kimi executable or empty] [codex executable] [--managed]')
 const temporaryRoot = fs.realpathSync(os.tmpdir())
 const fixturePrefix = 'timber entire integration '
 const work = fs.realpathSync(fs.mkdtempSync(path.join(temporaryRoot, fixturePrefix)))
@@ -28,11 +28,45 @@ const env = {
   GIT_CONFIG_GLOBAL: path.join(work, 'gitconfig'),
   GIT_CONFIG_NOSYSTEM: '1'
 }
-if (path.isAbsolute(entire)) env.PATH = path.dirname(entire) + path.delimiter + env.PATH
-for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_CONFIG_COUNT', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR']) delete env[name]
+const originalPath = process.env.PATH ?? ''
+function setPath(target, value) {
+  for (const key of Object.keys(target)) if (key.toLowerCase() === 'path') delete target[key]
+  target.PATH = value
+}
+for (const name of [
+  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_CONFIG_COUNT', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR',
+  'ENTIRE_TOKEN', 'ENTIRE_API_KEY', 'OPENAI_API_KEY',
+]) delete env[name]
+const data = path.join(work, 'sidecar')
+const sidecarEnv = { ...env }
+let expectedVersion
+if (path.isAbsolute(entire)) {
+  const result = spawnSync(entire, ['--version'], { env, encoding: 'utf8', windowsHide: true })
+  assert.equal(result.status, 0, 'Cannot get the requested Entire version')
+  expectedVersion = /^Entire CLI (\S+)/.exec(result.stdout)?.[1]
+  assert.ok(expectedVersion, 'Unrecognized Entire version')
+  if (managed) {
+    const binary = process.platform === 'win32' ? 'entire.exe' : 'entire'
+    const installed = path.join(data, 'tools', 'entire', 'v' + expectedVersion)
+    fs.mkdirSync(installed, { recursive: true })
+    fs.copyFileSync(entire, path.join(installed, binary))
+    const withoutEntire = originalPath.split(path.delimiter).filter(dir =>
+      dir && !['entire', 'entire.exe', 'entire.cmd', 'entire.bat', 'entire.com'].some(name =>
+        fs.existsSync(path.join(dir.replace(/^"|"$/g, ''), name))))
+    setPath(sidecarEnv, withoutEntire.join(path.delimiter))
+    // Agent clients are independent of the app. Make the CLI discoverable
+    // for their actual capture test without changing the user's PATH.
+    setPath(env, [installed, ...withoutEntire].join(path.delimiter))
+  } else {
+    setPath(env, path.dirname(entire) + path.delimiter + originalPath)
+    setPath(sidecarEnv, env.PATH)
+  }
+} else if (managed) {
+  throw new Error('--managed needs the absolute path to the version Timber installs')
+}
 
 const token = 'test-entire-integration'
-const proc = spawn(path.resolve(sidecar), ['-data', path.join(work, 'sidecar'), '-token', token], { env })
+const proc = spawn(path.resolve(sidecar), ['-data', data, '-token', token], { env: sidecarEnv })
 const output = createInterface({ input: proc.stdout })
 let diagnostics = ''
 let passed = false
@@ -43,18 +77,60 @@ function command(executable, args, cwd, input) {
   return result.stdout.trim()
 }
 const git = (cwd, ...args) => command('git', args, cwd)
-async function runKimi(root, prompt) {
-  const child = spawn(kimiCli, ['--prompt', prompt], {
+async function withKimiTurn(root, prompt, use) {
+  // Keep the actual Kimi session open while committing. One-shot --prompt can
+  // exit before Windows finishes its Stop hook, independently of Entire setup.
+  const child = spawn(kimiCli, ['acp'], {
     cwd: root,
     env: { ...env, NO_PROXY: '127.0.0.1,localhost' },
     signal: AbortSignal.timeout(50_000), windowsHide: true
   })
+  const lines = createInterface({ input: child.stdout })
+  let nextId = 0
+  let pending
+  let failure
+  let errors = ''
   let output = ''
-  child.stdout.on('data', (data) => { output += data.toString() })
-  child.stderr.on('data', (data) => { output += data.toString() })
-  const [code] = await once(child, 'close')
-  assert.equal(code, 0, output)
-  return output
+  function fail(error) {
+    failure = error
+    pending?.reject(error)
+    pending = undefined
+  }
+  child.on('error', fail)
+  child.stdin.on('error', fail)
+  child.stderr.on('data', (data) => { errors = (errors + data).slice(-8000) })
+  const closed = once(child, 'close').catch(() => [])
+  child.on('close', (code) => fail(new Error(`Kimi stopped (${code}) ${errors}`)))
+  lines.on('line', (line) => {
+    const message = JSON.parse(line)
+    if (pending && message.id === pending.id) {
+      const { resolve, reject } = pending
+      pending = undefined
+      if (message.error) reject(new Error(JSON.stringify(message.error)))
+      else resolve(message.result)
+    }
+    const update = message.method === 'session/update' && message.params.update
+    if (update?.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') output += update.content.text
+  })
+  function rpc(method, params) {
+    if (failure) return Promise.reject(failure)
+    return new Promise((resolve, reject) => {
+      const id = ++nextId
+      pending = { id, resolve, reject }
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
+    })
+  }
+  try {
+    await rpc('initialize', { protocolVersion: 1, clientCapabilities: {} })
+    const { sessionId } = await rpc('session/new', { cwd: root, mcpServers: [] })
+    const turn = await rpc('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] })
+    assert.equal(turn.stopReason, 'end_turn', JSON.stringify(turn))
+    await use(output, sessionId)
+  } finally {
+    lines.close()
+    child.kill()
+    await closed
+  }
 }
 function createRepo(name) {
   const root = path.join(work, name)
@@ -181,6 +257,8 @@ async function withCodexFixtureModel(repo, config, answer, use) {
 try {
   fs.mkdirSync(env.CODEX_HOME)
   fs.mkdirSync(env.KIMI_CODE_HOME)
+  // Supply an identity to Entire in this isolated config. No sign-in is needed.
+  fs.writeFileSync(env.GIT_CONFIG_GLOBAL, '[user]\nname = Entire Test\nemail = entire-test@example.invalid\n')
   const timer = AbortSignal.timeout(10_000)
   const port = await new Promise((resolve, reject) => {
     timer.addEventListener('abort', () => reject(new Error('Timber sidecar did not become ready')), { once: true })
@@ -215,6 +293,8 @@ try {
   const route = `/${registered.id}/entire`
 
   const enabled = await api(`${route}/enable`, { agent: 'codex' })
+  if (expectedVersion) assert.equal(enabled.version, expectedVersion, 'Test must use the requested Entire version')
+  assert.equal(enabled.pushDisabled, true)
   assert.equal(enabled.codexState, 'review', JSON.stringify(enabled))
   assert.ok(enabled.codexReview.hooks.length >= 3)
   assert.equal(new Set(enabled.codexReview.hooks.map(({ event, command }) => event + '\0' + command)).size,
@@ -230,7 +310,8 @@ try {
   const reviewed = await api(`${route}/status`)
   assert.notEqual(reviewed.codexReview.receipt, enabled.codexReview.receipt)
   const approved = await api(`${route}/codex/approve`, { receipt: reviewed.codexReview.receipt })
-  assert.equal(approved.codexState, 'ready', JSON.stringify(approved))
+  const approvedState = managed ? 'path-needed' : 'ready'
+  assert.equal(approved.codexState, approvedState, JSON.stringify(approved))
   assert.equal(approved.codexReview, undefined)
   const keyCount = reviewed.codexReview.hooks.length * (reviewed.codexReview.windowsDriveAliases ? 2 : 1)
   assert.equal((fs.readFileSync(codexConfig, 'utf8').match(/trusted_hash/g) || []).length, keyCount)
@@ -243,7 +324,7 @@ try {
     assert.ok((await api(`${route}/status`)).codexActiveSessions > 0, 'A captured Codex session should be distinguishable from approval')
     git(repo, 'add', 'answer.txt')
     git(repo, 'commit', '-qm', 'normal Git commit after a real Codex turn')
-    assert.match(git(repo, 'log', '-1', '--format=%B'), /Entire-Checkpoint: [0-9a-f]+/)
+    assert.match(git(repo, 'log', '-1', '--format=%B'), /^Entire-Checkpoint: [0-9a-z]+$/mi)
     const catalog = await api(`${route}/sessions`)
     const codex = catalog.entries.find((entry) => entry.agent === 'Codex' || entry.agent === 'codex')
     assert.ok(codex, JSON.stringify(catalog))
@@ -260,8 +341,9 @@ try {
   await api(`${route}/enable`, { agent: 'kimi' }, 409)
   assert.equal(fs.readFileSync(kimiConfig, 'utf8'), originalKimi)
   const dual = await api(`${route}/enable`, { agent: 'kimi', receipt: kimiGrant.receipt })
-  assert.equal(dual.codexState, 'ready')
+  assert.equal(dual.codexState, approvedState)
   assert.equal(dual.kimiState, 'ready', JSON.stringify(dual))
+  assert.equal(dual.pushDisabled, true)
   const bridge = path.join(env.ENTIRE_PLUGIN_DIR, 'bin', 'entire-agent-timber-kimi' + (process.platform === 'win32' ? '.exe' : ''))
   assert.ok(fs.readFileSync(kimiConfig, 'utf8').startsWith(originalKimi))
   assert.equal(JSON.parse(command(bridge, ['info'], repo)).name, 'timber-kimi')
@@ -281,7 +363,7 @@ try {
   hook(repo, 'SessionEnd')
   git(repo, 'add', 'answer.txt')
   git(repo, 'commit', '-m', 'normal Git commit')
-  assert.match(git(repo, 'log', '-1', '--format=%B'), /Entire-Checkpoint: [0-9a-f]+/)
+  assert.match(git(repo, 'log', '-1', '--format=%B'), /^Entire-Checkpoint: [0-9a-z]+$/mi)
   const catalog = await api(`${route}/sessions`)
   const kimi = catalog.entries.find((entry) => entry.agent === 'Kimi Code')
   assert.ok(kimi && kimi.sessionId === 'timber_kimi_test', JSON.stringify(catalog))
@@ -289,6 +371,12 @@ try {
   const rendered = JSON.stringify(transcript)
   assert.match(rendered, /Update the test answer/)
   assert.match(rendered, /The test answer was updated/)
+  // Run the actual pre-push hook against a fixture-only local remote.
+  const localRemote = path.join(work, 'remote.git')
+  git(work, 'init', '--bare', '-q', localRemote)
+  git(repo, 'push', localRemote, 'HEAD:refs/heads/main')
+  assert.equal(git(localRemote, 'for-each-ref', '--format=%(refname)'), 'refs/heads/main',
+    'Pushing code must not send checkpoint refs with upload disabled')
 
   if (kimiCli) {
     const liveRepo = createRepo('live kimi')
@@ -328,17 +416,18 @@ try {
         '[models.timber-fixture]', 'provider = "fixture"', 'model = "timber-fixture"', 'max_context_size = 32768',
         existingKimi
       ].join('\n'))
-      const liveOutput = await runKimi(liveRepo, prompt)
-      assert.ok(liveOutput.includes(answer), liveOutput)
-      git(liveRepo, 'add', 'answer.txt')
-      git(liveRepo, 'commit', '-m', 'normal Git commit after a real Kimi turn')
-      assert.match(git(liveRepo, 'log', '-1', '--format=%B'), /Entire-Checkpoint: [0-9a-f]+/)
-      const liveCatalog = await api(`${liveRoute}/sessions`)
-      const entry = liveCatalog.entries.find((item) => item.agent === 'Kimi Code')
-      assert.ok(entry, JSON.stringify(liveCatalog))
-      const liveTranscript = await api(`${liveRoute}/transcript?id=${entry.checkpointId}&session=${entry.index}`)
-      assert.ok(JSON.stringify(liveTranscript).includes(prompt), JSON.stringify(liveTranscript))
-      assert.ok(JSON.stringify(liveTranscript).includes(answer), JSON.stringify(liveTranscript) + '\n' + liveOutput)
+      await withKimiTurn(liveRepo, prompt, async (liveOutput, sessionId) => {
+        assert.ok(liveOutput.includes(answer), liveOutput)
+        git(liveRepo, 'add', 'answer.txt')
+        git(liveRepo, 'commit', '-m', 'normal Git commit after a real Kimi turn')
+        assert.match(git(liveRepo, 'log', '-1', '--format=%B'), /^Entire-Checkpoint: [0-9a-z]+$/mi)
+        const liveCatalog = await api(`${liveRoute}/sessions`)
+        const entry = liveCatalog.entries.find((item) => item.agent === 'Kimi Code' && item.sessionId === sessionId)
+        assert.ok(entry, JSON.stringify(liveCatalog))
+        const liveTranscript = await api(`${liveRoute}/transcript?id=${entry.checkpointId}&session=${entry.index}`)
+        assert.ok(JSON.stringify(liveTranscript).includes(prompt), JSON.stringify(liveTranscript))
+        assert.ok(JSON.stringify(liveTranscript).includes(answer), JSON.stringify(liveTranscript) + '\n' + liveOutput)
+      })
     } finally {
       await new Promise((resolve) => model.close(resolve))
     }

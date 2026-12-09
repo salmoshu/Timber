@@ -58,6 +58,7 @@ function makeFakeMuya(): { muya: Muya; domNode: HTMLElement } {
 
 interface ILinkToolsTestOptions {
     jumpClick?: (linkInfo: unknown) => void;
+    systemClick?: (linkInfo: unknown) => void;
 }
 
 function bootLinkTools(options: ILinkToolsTestOptions = {}): ITestSession {
@@ -145,6 +146,19 @@ describe('linkTools.selectItem — dispatches to block.unlink / jumpClick', () =
         expect(jumpClick).toHaveBeenCalledTimes(1);
         expect(jumpClick).toHaveBeenCalledWith(linkInfo);
     });
+
+    it('system: routes to options.systemClick with the captured linkInfo', () => {
+        const systemClick = vi.fn();
+        const { tools } = bootLinkTools({ systemClick });
+
+        const linkInfo = { href: 'https://example.com' };
+        tools._linkInfo = linkInfo;
+
+        tools.selectItem(makeFakeEvent(), { type: 'system', icon: '' });
+
+        expect(systemClick).toHaveBeenCalledTimes(1);
+        expect(systemClick).toHaveBeenCalledWith(linkInfo);
+    });
 });
 
 describe('linkTools.render — jump visibility tracks linkInfo.href', () => {
@@ -163,6 +177,7 @@ describe('linkTools.render — jump visibility tracks linkInfo.href', () => {
         tools.render();
 
         expect(tools.container!.querySelectorAll('li.item.jump').length).toBe(0);
+        expect(tools.container!.querySelectorAll('li.item.system').length).toBe(0);
         expect(tools.container!.querySelectorAll('li.item.unlink').length).toBe(1);
     });
 
@@ -178,7 +193,10 @@ describe('linkTools.render — jump visibility tracks linkInfo.href', () => {
         tools.render();
 
         expect(tools.container!.querySelectorAll('li.item.jump').length).toBe(1);
+        expect(tools.container!.querySelectorAll('li.item.system').length).toBe(1);
         expect(tools.container!.querySelectorAll('li.item.unlink').length).toBe(1);
+        expect(tools.container!.querySelector('li.item.jump')?.getAttribute('aria-label')).toBe('在应用内打开链接');
+        expect(tools.container!.querySelector('li.item.system')?.getAttribute('aria-label')).toBe('使用系统浏览器打开链接');
     });
 });
 

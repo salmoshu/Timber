@@ -78,11 +78,17 @@ func isEntireCodexCommand(event, command string) bool {
 	const shCheck = "if ! command -v entire >/dev/null 2>&1"
 	const shVersionCheck = shCheck + " || ! entire --version >/dev/null 2>&1"
 	const windowsCheck = "where.exe entire >nul 2>nul & if errorlevel 1 "
+	// Entire 0.13.x runs the Windows PATH probe outside the checkout and
+	// restores the working directory before invoking the hook.
+	const windowsPathCheck = "set NoDefaultCurrentDirectoryInExePath=1& pushd %SystemRoot%& " + windowsCheck
+	const windowsShell = `cmd.exe /d /s /c "`
 	windowsSilent := windowsCheck + "(ver>nul) else (" + call + ")"
+	windowsPathSilent := windowsPathCheck + "(popd& ver>nul) else (popd& " + call + ")"
 	// Match whole commands, including the upstream guard. A command with an
 	// additional shell clause or a repository-controlled executable isn't ours.
 	if command == call || command == windowsSilent ||
-		command == `cmd.exe /d /s /c "`+windowsSilent+`"` ||
+		command == windowsShell+windowsSilent+`"` ||
+		command == windowsShell+windowsPathSilent+`"` ||
 		command == "sh -c '"+shCheck+"; then exit 0; fi; exec "+call+"'" ||
 		command == "sh -c '"+shVersionCheck+"; then exit 0; fi; exec "+call+"'" {
 		return true
@@ -97,8 +103,14 @@ func isEntireCodexCommand(event, command string) bool {
 	} {
 		payload := `{"systemMessage":"Entire CLI is enabled but not installed or not on PATH. Installation guide: ` + guide + `"}`
 		shWarning := fmt.Sprintf(`; then printf "%%s\n" %q; exit 0; fi; exec %s'`, payload, call)
-		winWarning := windowsCheck + "(echo " + strings.ReplaceAll(payload, `"`, `^"`) + ") else (" + call + ")"
-		if command == winWarning || command == "sh -c '"+shCheck+shWarning || command == "sh -c '"+shVersionCheck+shWarning {
+		failed := `{"systemMessage":"Entire CLI is enabled, but the entire command on PATH failed to run, so this session may not be captured. Check that entire --version works in this shell. Installation guide: ` + guide + `"}`
+		shProbedWarning := fmt.Sprintf(`sh -c '%s; then printf "%%s\n" %q; exit 0; fi; if ! entire --version </dev/null >/dev/null 2>&1; then printf "%%s\n" %q; exit 0; fi; exec %s'`,
+			shCheck, payload, failed, call)
+		windowsPayload := strings.ReplaceAll(payload, `"`, `^"`)
+		winWarning := windowsCheck + "(echo " + windowsPayload + ") else (" + call + ")"
+		winPathWarning := windowsPathCheck + "(popd& echo " + windowsPayload + ") else (popd& " + call + ")"
+		if command == winWarning || command == winPathWarning || command == shProbedWarning ||
+			command == "sh -c '"+shCheck+shWarning || command == "sh -c '"+shVersionCheck+shWarning {
 			return true
 		}
 	}

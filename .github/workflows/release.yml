@@ -106,6 +106,8 @@ jobs:
           pnpm test:code:ui
           pnpm test:app:ui
           pnpm test:resources:ui
+          pnpm test:snapshot:ui
+          pnpm test:links:ui
           pnpm test:editor-features:ui
           pnpm test:ua-viewer:remote
       - name: 验证 macOS 安装包与二进制

@@ -209,6 +209,21 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await wait(() => { win = BrowserWindow.getAllWindows()[0]; return !!win }, 'Main window was not created')
       win.webContents.on('console-message', (_event, level, message) => { if (level >= 3) consoleErrors.push(message) })
       await wait(() => evaluate("document.querySelector('.prose')?.textContent.includes('first-open')").catch(() => false), 'Cold-start Markdown argument was not opened')
+      const logoSource = fs.readFileSync(path.join(root, 'resources', 'logo.svg'), 'utf8')
+      check(await evaluate(`(async () => {
+        const expected = new DOMParser().parseFromString(${JSON.stringify(logoSource)}, 'image/svg+xml').documentElement
+        const titlebar = document.querySelector('.tb-wordmark > svg')
+        const drawing = node => [...node.querySelectorAll('rect, path, circle')].map(shape =>
+          [...shape.attributes].filter(attr => ['d', 'x', 'y', 'width', 'height', 'rx', 'cx', 'cy', 'r', 'stroke'].includes(attr.name))
+            .map(attr => [attr.name, attr.value]))
+        const favicon = document.querySelector('link[rel="icon"]')
+        if (!titlebar || !favicon || JSON.stringify(drawing(titlebar)) !== JSON.stringify(drawing(expected))) return false
+        const image = new Image()
+        image.src = favicon.href
+        await image.decode()
+        return image.naturalWidth === image.naturalHeight && image.naturalWidth > 0
+      })()`), 'Titlebar logo and packaged favicon must come from the current Timber artwork')
+      checks.push('current source artwork renders in the titlebar and packaged favicon')
       const readingSwitch = '.reader-mode-switch'
       await evaluate(`document.querySelector('${readingSwitch} > span:last-child svg')
         .dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))`)

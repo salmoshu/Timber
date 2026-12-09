@@ -169,6 +169,9 @@ export default function htmlTag(
             if (!closeTag) {
                 return [h(`span.${CLASS_NAMES.MU_HTML_TAG}`, openContent)];
             }
+            else if (tag === 'a' && !children?.length) {
+                return buildRawHtmlTag(token, tagClassName, [], [], '', h);
+            }
             else if (tag === 'ruby') {
                 return this.htmlRuby({
                     h,

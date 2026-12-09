@@ -18,6 +18,7 @@ export interface ResourceTreeOptions {
   docFormats: readonly string[]
   expanded: ReadonlySet<string>
   query: string
+  revision?: string
 }
 
 interface DirectoryPage {
@@ -33,6 +34,7 @@ interface DirectoryPage {
 interface NameResponse {
   mode: 'name-search'
   matches: DocNode[]
+  revision?: string
   truncated?: boolean
 }
 
@@ -95,7 +97,7 @@ class ResourceTreeSession {
   private checkCursor = 0
   private checkTimer?: ReturnType<typeof setInterval>
 
-  constructor(private readonly projectId: string | null | undefined, private readonly selectors: string, private readonly docsOnly: boolean) {}
+  constructor(private readonly projectId: string | null | undefined, private readonly selectors: string, private readonly docsOnly: boolean, private readonly revision?: string) {}
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -120,7 +122,7 @@ class ResourceTreeSession {
     this.active = true
     this.ensureVisible()
     if (this.query) this.scheduleNames()
-    this.checkTimer = setInterval(this.checkChanges, CHECK_INTERVAL_MS)
+    if (!this.revision) this.checkTimer = setInterval(this.checkChanges, CHECK_INTERVAL_MS)
     window.addEventListener('focus', this.checkChanges)
     document.addEventListener('visibilitychange', this.checkChanges)
     window.addEventListener(RESOURCE_TREE_INVALIDATED, this.onInvalidated)
@@ -239,6 +241,7 @@ class ResourceTreeSession {
   private params(): URLSearchParams {
     const params = new URLSearchParams({ exts: this.selectors })
     if (!this.docsOnly) params.set('all', '1')
+    if (this.revision) params.set('ref', this.revision)
     return params
   }
 
@@ -253,6 +256,7 @@ class ResourceTreeSession {
     try {
       const response = await apiFor<DirectoryPage | DocNode>(this.projectId)('GET', `${this.treeURL()}?${params}`, undefined, { signal: abort.signal })
       if (abort.signal.aborted || this.requests.get(path) !== request) return
+      if (this.revision && (!('mode' in response) || response.revision !== this.revision)) throw new Error('当前服务不支持 Git 快照，请更新 Timber 服务')
       const discovered = this.compatible === 'unknown'
       if ('mode' in response && response.mode === 'directory' && response.path === path && Array.isArray(response.children) &&
         typeof response.revision === 'string' && Number.isSafeInteger(response.offset) && Number.isSafeInteger(response.total)) {
@@ -323,7 +327,7 @@ class ResourceTreeSession {
 
   private onInvalidated = (event: Event): void => {
     const detail = (event as CustomEvent<ResourceTreeInvalidation>).detail
-    if (!this.active || detail?.projectId !== this.projectId) return
+    if (!this.active || this.revision || detail?.projectId !== this.projectId) return
     if (this.compatible === 'legacy') {
       void this.loadDirectory('', this.snapshot.directories['']?.offset ?? 0, true)
       return
@@ -341,7 +345,7 @@ class ResourceTreeSession {
   }
 
   private checkChanges = async (): Promise<void> => {
-    if (!this.active || !this.projectId || this.compatible !== 'lazy' || document.hidden || this.changeRequest || this.query) return
+    if (!this.active || !this.projectId || this.revision || this.compatible !== 'lazy' || document.hidden || this.changeRequest || this.query) return
     const available = Array.from(this.visible).filter((path) => !this.requests.has(path) && this.snapshot.directories[path]?.revision)
     const root = available.includes('') ? [''] : []
     const expanded = available.filter(Boolean)
@@ -405,6 +409,7 @@ class ResourceTreeSession {
     try {
       const response = await apiFor<NameResponse>(this.projectId)('GET', `${this.treeURL()}?${params}`, undefined, { signal: abort.signal })
       if (abort.signal.aborted || this.query !== query) return
+      if (this.revision && response.revision !== this.revision) throw new Error('当前服务不支持 Git 快照，请更新 Timber 服务')
       if (response.mode !== 'name-search' || !Array.isArray(response.matches)) throw new Error('无法查找文件，请重试')
       this.update({ query, names: { items: response.matches, loading: false, truncated: Boolean(response.truncated) } })
     } catch (error) {
@@ -416,11 +421,11 @@ class ResourceTreeSession {
   }
 }
 
-export function useResourceTree({ projectId, enabled, docsOnly, docFormats, expanded, query }: ResourceTreeOptions) {
+export function useResourceTree({ projectId, enabled, docsOnly, docFormats, expanded, query, revision }: ResourceTreeOptions) {
   const selectors = docsOnly
     ? DOC_FORMAT_GROUPS.filter((format) => docFormats.includes(format.key)).flatMap((format) => format.exts).join(',')
     : legacySelectors
-  const session = useMemo(() => new ResourceTreeSession(projectId, selectors, docsOnly), [projectId, selectors, docsOnly])
+  const session = useMemo(() => new ResourceTreeSession(projectId, selectors, docsOnly, revision), [projectId, selectors, docsOnly, revision])
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot)
   useEffect(() => enabled ? session.activate() : undefined, [enabled, session])
   useEffect(() => session.setExpanded(expanded), [expanded, session])

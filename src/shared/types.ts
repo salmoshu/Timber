@@ -121,6 +121,9 @@ export interface DocContent {
   content: string
   size: number
   mtime: string
+  /** 完整 Git commit SHA；缺省表示当前工作区。 */
+  revision?: string
+  readOnly?: boolean
 }
 
 export type AnnotationStatus = 'open' | 'done'
@@ -564,11 +567,11 @@ export interface TimberBridge {
   onUpdateStatus(cb: (e: UpdateStatusEvent) => void): () => void
   /** 读取 release-notes.md 中当前版本小节；找不到返回 null */
   getCurrentReleaseNotes(): Promise<string | null>
-  /** 应用内打开外部网页（浮层）。来自主窗口导航拦截 / window.open */
+  /** 应用内标签打开外部网页。来自主窗口导航拦截 / window.open */
   onOpenExternalPage(cb: (url: string) => void): () => void
-  /** 浮层页面主文档的 HTTP 状态（>=400 时用于展示美化错误页） */
+  /** 外链页面主文档的 HTTP 状态（>=400 时用于展示美化错误页） */
   onExtPageStatus(cb: (e: { url: string; code: number }) => void): () => void
-  /** 用系统浏览器打开（浮层右上角 ↗） */
+  /** 用系统浏览器打开（链接菜单或外链标签右上角 ↗） */
   openInSystemBrowser(url: string): Promise<void>
   /** 导出 PDF：渲染器产出分页后的独立文档 HTML，主进程隐藏窗口 printToPDF */
   exportPdf(payload: { html: string; path: string; overwrite: boolean }): Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>

@@ -1,7 +1,7 @@
 import { askConfirm, askInput } from '../utils/dialogs'
 import { memo, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { CODE_EXTS, apiFor, isDocumentTabPath, useStore } from '../store'
+import { CODE_EXTS, activeWorkspaceRevision, apiFor, isDocumentTabPath, useStore } from '../store'
 import { DOC_FORMAT_GROUPS } from '@shared/types'
 import type { DocNode, Project, RemoteConfig, SearchResponse } from '@shared/types'
 import Chevron from './Chevron'
@@ -126,6 +126,7 @@ type TreeEdit =
 
 interface TreeCtx {
   blocked: ReadonlySet<string>
+  readOnly?: boolean
   revealedPath?: string
   expanded: ReadonlySet<string>
   directories: ResourceDirectories
@@ -272,7 +273,7 @@ function TreeDirectoryStatus({ path, depth, ctx }: { path: string; depth: number
 }
 
 function TreeNode({ node, depth, ctx, nameResult = false }: { node: DocNode; depth: number; ctx: TreeCtx; nameResult?: boolean }) {
-  const active = useStore((s) => node.type === 'doc' && s.activeDoc?.path === node.path)
+  const active = useStore((s) => node.type === 'doc' && s.activeDoc?.path === node.path && !!s.activeDoc?.readOnly === !!ctx.readOnly)
   const open = ctx.expanded.has(node.path)
   const page = node.type === 'dir' ? ctx.directories[node.path] : undefined
   const blocked = isPathBlocked(ctx.blocked, node.path)
@@ -302,7 +303,7 @@ function TreeNode({ node, depth, ctx, nameResult = false }: { node: DocNode; dep
         data-resource-revealed={!nameResult && ctx.revealedPath === node.path ? 'true' : undefined}
         data-resource-name-result={nameResult ? node.path : undefined}
         style={{ paddingLeft: 10 + depth * 14 }}
-        draggable={!blocked}
+        draggable={!blocked && !ctx.readOnly}
         onDragStart={(e) => {
           dragNode = node
           e.dataTransfer.effectAllowed = 'move'
@@ -353,7 +354,7 @@ function TreeNode({ node, depth, ctx, nameResult = false }: { node: DocNode; dep
           data-resource-directory={node.path}
           aria-expanded={open && !blocked}
           style={{ paddingLeft: 10 + depth * 14 }}
-          draggable={!blocked}
+          draggable={!blocked && !ctx.readOnly}
           onDragStart={(e) => {
             dragNode = node
             e.dataTransfer.effectAllowed = 'move'
@@ -538,7 +539,9 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
   const [projCollapsed, setProjCollapsed] = useState(false)
   const [showHidden, setShowHidden] = useState(false)
   const [requestedTab, setTab] = useState<TreeTab>('docs')
-  const tab = requestedTab === 'git' && !gitRefs ? 'docs' : requestedTab
+  const workspaceRevision = useStore(activeWorkspaceRevision)
+  const snapshot = !!workspaceRevision
+  const tab = (requestedTab === 'git' && (!gitRefs || snapshot)) || (requestedTab === 'recent' && snapshot) ? 'docs' : requestedTab
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
   const [storeRev, setStoreRev] = useState(0) // 别名/屏蔽变更后强制重渲染
   // 重连中条目的 key：连接级占位为远程 id，项目级占位为「远程id:项目id」——
@@ -582,7 +585,8 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
     docsOnly,
     docFormats: settings.docFormats,
     expanded: expandedForTree,
-    query: kw
+    query: kw,
+    revision: workspaceRevision?.sha
   })
   const changeExpanded = (paths: string[], open = true): void => {
     if (!activeProjectId) return
@@ -600,6 +604,12 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
     setRevealed(null)
     setTab((current) => current === 'git' ? 'docs' : current)
   }, [activeProjectId])
+
+  useEffect(() => {
+    setTreeEdit(null)
+    setContentResult(null)
+    dragNode = null
+  }, [workspaceRevision?.sha])
 
   useEffect(() => {
     if (!reveal) return
@@ -647,7 +657,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
     return encodeURIComponent(exts.join(','))
   }, [docsOnly, settings.docFormats])
   useEffect(() => {
-    if (!resourceEnabled || !activeProjectId || !kw) {
+    if (!resourceEnabled || !activeProjectId || !kw || snapshot) {
       setContentResult(null)
       setContentLoading(false)
       setContentError(false)
@@ -679,7 +689,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [activeProjectId, contentSelectors, kw, projectBlocks, resourceEnabled])
+  }, [activeProjectId, contentSelectors, kw, projectBlocks, resourceEnabled, snapshot])
 
   const onReconnect = async (remoteId: string, projectId?: string, path?: string) => {
     const key = projectId ? `${remoteId}:${projectId}` : remoteId
@@ -930,7 +940,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
     const node = dragNode
     dragNode = null
     setDropTarget(null)
-    if (!node || !active) return
+    if (!node || !active || snapshot) return
     if (target === node.path || target.startsWith(node.path + '/')) {
       toast('info', '不能移动到自身或其子目录内')
       return
@@ -952,6 +962,18 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
     if (!active) return
     const abs = active.remoteId ? `${active.path.replace(/\/$/, '')}/${node.path}` : `${active.path}\\${node.path.replace(/\//g, '\\')}`
     const items: MenuItem[] = []
+    if (snapshot) {
+      if (node.type === 'doc') {
+        items.push({ key: 'open', label: '打开文档', onClick: () => void useStore.getState().openDoc(node.path) })
+        items.push(...markdownExportItems(node.path, () => useStore.getState().openTab(node.path, { pinned: true })))
+      }
+      items.push({ key: 'reldoc', label: '复制相对路径', onClick: () => {
+        navigator.clipboard.writeText(node.path)
+        toast('ok', '相对路径已复制')
+      } })
+      setMenu({ x: e.clientX, y: e.clientY, items })
+      return
+    }
     if (node.type === 'doc') {
       items.push({
         key: 'open',
@@ -1024,6 +1046,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
   const nameMatches = resourceTree.names.items.filter((item) => !isPathBlocked(projectBlocks, item.path))
   const treeCtx: TreeCtx = {
     blocked: projectBlocks,
+    readOnly: snapshot,
     revealedPath: revealed?.projectId === activeProjectId ? revealed?.path : undefined,
     expanded,
     directories: resourceTree.directories,
@@ -1195,7 +1218,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
           <div
             className={`sb-proj-head ${dropTarget === '' ? 'drag-over' : ''}`}
             onDragOver={(e) => {
-              if (!dragNode) return
+              if (!dragNode || snapshot) return
               e.preventDefault()
               e.dataTransfer.dropEffect = 'move'
               setDropTarget('')
@@ -1203,7 +1226,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
             onDragLeave={() => setDropTarget(null)}
             onDrop={(e) => {
               e.preventDefault()
-              void onDropInto('')
+              if (!snapshot) void onDropInto('')
             }}
           >
             <div className="sb-proj-name" title={active.path}>
@@ -1243,7 +1266,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
                 </svg>
               </button>
               <div className="sb-proj-ops">
-                <button onClick={() => void rescan()} title="重新扫描文件">⟳</button>
+                <button onClick={() => void rescan()} title={snapshot ? 'Git 快照不可变，无需重新扫描' : '重新扫描文件'} disabled={snapshot}>⟳</button>
                 <button onClick={() => void onRemove(active)} title="从列表移除">✕</button>
               </div>
             </div>
@@ -1256,14 +1279,14 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
             >
               文件
             </button>
-            <button
+            {!snapshot && <button
               className={tab === 'recent' ? 'active' : ''}
               onClick={() => setTab('recent')}
               title="最近打开的文件"
             >
               最近
-            </button>
-            {(gitRefs || active.kind === 'file') && (
+            </button>}
+            {!snapshot && (gitRefs || active.kind === 'file') && (
               <button className={tab === 'git' ? 'active' : ''} disabled={active.kind === 'file'} title={active.kind === 'file' ? 'Git 功能需要项目文件夹' : undefined} onClick={() => setTab('git')}>
                 Git
               </button>
@@ -1278,7 +1301,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
                     ref={filterInput}
                     value={filter}
                     onChange={(e) => setFilter(e.target.value)}
-                    placeholder="搜索文件与内容…"
+                    placeholder={snapshot ? '搜索此提交的文件名…' : '搜索文件与内容…'}
                     spellCheck={false}
                   />
                   {filter !== '' && (
@@ -1301,7 +1324,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
                 className="sb-tree"
                 ref={fileTree}
                 onContextMenu={(e) => {
-                  if (e.target !== e.currentTarget || kw || active.kind === 'file') return
+                  if (e.target !== e.currentTarget || kw || active.kind === 'file' || snapshot) return
                   e.preventDefault()
                   setMenu({
                     x: e.clientX,
@@ -1347,7 +1370,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
                     {resourceTree.names.truncated && <div className="sp-more">已显示部分匹配文件，请缩小搜索范围</div>}
                   </div>
                 )}
-                {kw && (
+                {kw && !snapshot && (
                   <div className="sb-content-hits">
                     {contentLoading && <div className="sb-empty">搜索内容中…</div>}
                     {!contentLoading && contentError && (

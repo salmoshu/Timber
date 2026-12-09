@@ -9,7 +9,7 @@ import FindBar from './FindBar'
 import PagedPreview from './PagedPreview'
 import ExcelView from './ExcelView'
 import { findTextRanges, scrollToRange, setTextHighlight } from '../utils/textRanges'
-import { rawBaseFor, origProjectId } from '../store'
+import { rawBaseFor, rawProjectFileUrl } from '../store'
 import { IconAnnotation, IconRead, IconSource, IconPagePreview } from './icons'
 import { MarkdownInsertPalette, WritingStatus } from './WritingTools'
 import { useWritingExperience } from '../utils/useWritingExperience'
@@ -120,7 +120,7 @@ export default function Reader() {
     const onKey = (e: KeyboardEvent): void => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'a') {
         const runtime = getMarkdownEditor()
-        if (!runtime || !(e.target instanceof Node) || !runtime.root.contains(e.target)) return
+        if (useStore.getState().activeDoc?.readOnly || !runtime || !(e.target instanceof Node) || !runtime.root.contains(e.target)) return
         e.preventDefault()
         if (runtime.kind === 'source') {
           const { start, end } = runtime.getSelectionOffsets() ?? { start: 0, end: 0 }
@@ -175,16 +175,12 @@ export default function Reader() {
   const isWord = activeDoc?.ext === 'docx'
   const isMd = activeDoc && ['md', 'markdown', 'mdown', 'mkd'].includes(activeDoc.ext)
   const isHtml = activeDoc && ['html', 'htm'].includes(activeDoc.ext)
-  const writingClass = useWritingExperience(!!isMd, paged)
+  const writingClass = useWritingExperience(!!isMd && !activeDoc?.readOnly, paged)
 
   // HTML、图片与 Excel 经 sidecar /raw 以真实 URL 加载（远程项目走远端 base）
-  const rawUrl =
-    activeDoc && rawBase
-      ? `${rawBase}/raw/${origProjectId(activeProjectId ?? '')}/${activeDoc.path
-          .split('/')
-          .map(encodeURIComponent)
-          .join('/')}`
-      : ''
+  const rawUrl = activeDoc && rawBase && activeProjectId
+    ? rawProjectFileUrl(rawBase, activeProjectId, activeDoc.path, activeDoc.revision)
+    : ''
 
   // HTML 直读失败时（文件被移动/重命名、路径越界等）展示错误卡片，
   // 而不是把服务端返回的 {"error":...} JSON 原文扔进 iframe
@@ -281,8 +277,8 @@ export default function Reader() {
 
   // 面包屑分段（VSCode 风格：目录 › 目录 › 文件）
   const crumbs = activeDoc.path.split('/')
-  const canAnnotate = isMd || activeDoc.ext === 'txt' || isHtml
-  const hasModeTools = canAnnotate || activeDoc.ext === 'svg'
+  const canAnnotate = !activeDoc.readOnly && (isMd || activeDoc.ext === 'txt' || isHtml)
+  const hasModeTools = isMd || activeDoc.ext === 'txt' || isHtml || activeDoc.ext === 'svg'
   const annotationButton = canAnnotate && (
     <div className="rt-tool-group">
       <button
@@ -338,8 +334,8 @@ export default function Reader() {
         ))}
       </div>
 
-      {isMd && !paged && <MarkdownInsertPalette />}
-      {findOpen && <FindBar replace={findReplace} onClose={() => setFindOpen(false)} />}
+      {isMd && !activeDoc.readOnly && !paged && <MarkdownInsertPalette />}
+      {findOpen && <FindBar replace={findReplace && !activeDoc.readOnly} onClose={() => setFindOpen(false)} />}
 
       <div className={`document-workspace ${isMd && (!paged || focused) ? 'with-outline' : ''}`}>
       {isMd && (!paged || focused) && <DocumentOutline focused={focused} paged={paged} />}
@@ -367,7 +363,7 @@ export default function Reader() {
                   docPath={activeDoc.path}
                   projectId={activeProjectId ?? ''}
                   editOn
-                  onToggleEdit={() => setPagedEdit(false)}
+                  onToggleEdit={activeDoc.readOnly ? undefined : () => setPagedEdit(false)}
                 />
               </div>
             </div>
@@ -376,7 +372,7 @@ export default function Reader() {
               docPath={activeDoc.path}
               projectId={activeProjectId ?? ''}
               editOn={false}
-              onToggleEdit={() => setPagedEdit(true)}
+              onToggleEdit={activeDoc.readOnly ? undefined : () => setPagedEdit(true)}
             />
           )
         ) : mode === 'source' && !isImage && !isExcel && !isWord ? (
@@ -423,7 +419,7 @@ export default function Reader() {
         )}
         </AfterTabPaint>
       </div>
-      <div
+      {!activeDoc.readOnly && <div
         className={`document-margin ${marginExpanded ? 'expanded' : ''} ${annotationsOpen ? '' : 'hidden'}`}
         style={{ '--document-ann-width': `${marginWidth}px` } as React.CSSProperties}
       >
@@ -431,9 +427,9 @@ export default function Reader() {
           key={activeDoc.path}
           onResizeStart={startMarginResize}
         />
+      </div>}
       </div>
-      </div>
-      {isMd && !paged && <WritingStatus />}
+      {isMd && !activeDoc.readOnly && !paged && <WritingStatus />}
     </div>
   )
 }
