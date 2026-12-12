@@ -77,6 +77,10 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     const clickText = (selector, label) => run(byText(selector, label) + '?.click(); undefined')
     const fill = (selector, value) => run('(() => { const input = document.querySelector(' + JSON.stringify(selector) + '); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ' + JSON.stringify(value) + '); input.dispatchEvent(new Event("input", {bubbles:true})); })()')
     const list = '[...document.querySelectorAll(".sb-proj-list .proj-name")].map(node => node.textContent)'
+    const waitForOrder = (names, reason) => wait(async () => {
+      const current = await run(list)
+      return current.length === names.length && names.every((name, index) => current[index] === name)
+    }, reason)
     await until('(' + list + ').length === 2', 'Initial projects not loaded')
     assert.deepEqual(await run(list), ['较新项目', '设备记录'])
     await clickText('.sb-proj-list .proj-name', '设备记录')
@@ -162,7 +166,9 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await paint('column', '整列字体色 · 蓝色')
     await until('[...document.querySelectorAll(".mu-table-cell")].filter(cell => cell.style.color === "rgb(53, 106, 197)").length === 3', 'Column text color did not cover header and all data rows')
     await wait(() => fs.readFileSync(path.join(folder, markdown), 'utf8').includes('timber-cell:#ffedc6,#356ac5'), 'Table colors did not save into the Markdown')
-    assert.equal((await run(list))[0], '设备记录', 'Saving Markdown did not move the changed project to the top')
+    // The file is durable before the renderer receives the save response
+    // and reorders the sidebar. Check both outcomes independently.
+    await waitForOrder(['设备记录', '较新项目'], 'Saving Markdown did not move the changed project to the top')
 
     const pinMenu = async (name, action) => {
       await run(byText('.sb-proj-list .proj-name', name) + '.closest("button").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 70, clientY: 150 })); undefined')
@@ -170,7 +176,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await clickText('.ctx-item', action)
     }
     await pinMenu('较新项目', '置顶项目')
-    assert.equal((await run(list))[0], '较新项目')
+    await waitForOrder(['较新项目', '设备记录'], 'Pinned project did not move to the top')
     await click('.proj-create')
     assert.equal(await run('document.querySelectorAll(".project-dialog :is(.project-dialog-close, .st-close)").length'), 1)
     await clickText('.rd-choice-name', '新建空白项目')
@@ -205,9 +211,9 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await click('.new-project-form button[type=submit]')
     await until('!document.querySelector(".project-dialog") && (' + list + ').length === 3', 'Blank project was not added')
     assert.deepEqual(fs.readdirSync(path.join(temp, blank)), [], 'Blank project created unexpected files')
-    assert.deepEqual(await run(list), ['较新项目', blank, '设备记录'])
+    await waitForOrder(['较新项目', blank, '设备记录'], 'Blank project did not appear below the pinned project')
     await pinMenu('较新项目', '取消置顶')
-    assert.deepEqual(await run(list), [blank, '设备记录', '较新项目'])
+    await waitForOrder([blank, '设备记录', '较新项目'], 'Unpinning did not restore activity order')
 
     await clickText('.sb-proj-list .proj-name', '设备记录')
     await open(markdown)
