@@ -467,13 +467,15 @@ input, textarea { user-select: text; }
 .resource-workspace-body { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .script-output { flex: none; background: var(--paper); border-top: 1px solid var(--line); min-width: 0; }
 .script-output-bar { display: flex; align-items: center; gap: 8px; padding: 4px 12px; color: var(--ink2); font-size: 12px; white-space: nowrap; }
+.script-output-bar button { display: inline-flex; align-items: center; justify-content: center; flex: none; height: 28px; }
+.script-output-bar .rt-btn { width: 40px; padding: 0; }
 .script-output-bar strong { font-weight: 600; }
 .script-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink3); }
 .script-state { color: var(--ink3); font-size: 11.5px; }
 .script-output[data-status="success"] .script-state { color: var(--Colors-PositiveGreen); }
 .script-output[data-status="running"] .script-state { color: var(--accent); }
 .script-output[data-status="failed"] .script-state, .script-stop { color: var(--danger); }
-.script-stop { font-size: 12px; border: 0; border-radius: 6px; padding: 4px 9px; background: var(--Others-LightRedBg); }
+.script-stop { font-size: 12px; border: 0; border-radius: 6px; padding: 0 9px; background: var(--Others-LightRedBg); }
 .script-output pre {
   height: clamp(92px, 20vh, 250px); margin: 0; padding: 10px 16px; overflow: auto; user-select: text;
   background: var(--Bg-Secondary); white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--font-mono);

@@ -210,6 +210,18 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     assert.equal(await run(`${search}.value`), '', 'The previous search hid the revealed item')
 
     const scriptAction = '[...document.querySelectorAll(".ctx-item")].find(item => item.textContent === "执行脚本")'
+    const checkOutputIcons = async (labels) => {
+      const icons = await run(`[...document.querySelectorAll('.script-output-bar button svg')].map(svg => {
+        const button = svg.closest('button')
+        const box = button.getBoundingClientRect()
+        const icon = svg.getBoundingClientRect()
+        return { label: button.ariaLabel, offset: (icon.top + icon.bottom - box.top - box.bottom) / 2 }
+      })`)
+      assert.deepEqual(icons.map(icon => icon.label), labels)
+      for (const { label, offset } of icons) {
+        assert.ok(Math.abs(offset) <= 0.5, `${label} icon is ${offset}px off center vertically`)
+      }
+    }
     const runMenu = async (target) => {
       await run(`${target}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 180 })); undefined`)
       await until(() => run(`!!(${scriptAction})`), 'Missing script action')
@@ -230,8 +242,12 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await runMenu(query('.doc-tab.active'))
     await click(query('.app-dialog .btn-primary'))
     await until(() => run('document.querySelector(".script-output pre")?.textContent.includes("started")'), 'Script did not stream its output')
+    await checkOutputIcons(['收起输出', '复制输出'])
     await click(query('.script-stop'))
     await until(() => run('document.querySelector(".script-output")?.dataset.status === "stopped"'), 'Stop did not cancel a running script')
+    await checkOutputIcons(['收起输出', '复制输出', '关闭输出'])
+    await click(query('.script-output [aria-label="收起输出"]'))
+    await checkOutputIcons(['展开输出', '复制输出', '关闭输出'])
     await click(query('.script-output [aria-label="关闭输出"]'))
     assert.equal(await run('!!document.querySelector(".script-output")'), false)
     await click(row('检查 & 输出.cjs'))
