@@ -32,7 +32,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   write('README.md', '# Snapshot old\n\n![icon](assets/icon.svg)\n')
   write('src/old.ts', "export const version = 'old'\n")
   write('src/module.ts', "export const moduleName = 'old-module'\n")
-  write('assets/icon.svg', '<svg xmlns="http://www.w3.org/2000/svg"><text>old-icon</text></svg>\n')
+  write('assets/icon.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="12"><text y="10">old-icon</text></svg>\n')
   git('add', '.')
   git('commit', '-qm', 'snapshot old')
   const oldSha = git('rev-parse', 'HEAD')
@@ -40,7 +40,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   write('README.md', '# Snapshot current\n\n![icon](assets/icon.svg)\n')
   write('src/new.ts', "export const version = 'new'\n")
   write('src/module.ts', "export const moduleName = 'new-module'\n")
-  write('assets/icon.svg', '<svg xmlns="http://www.w3.org/2000/svg"><text>new-icon</text></svg>\n')
+  write('assets/icon.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="12"><text y="10">new-icon</text></svg>\n')
   fs.rmSync(path.join(project, 'src/old.ts'))
   git('add', '-A')
   git('commit', '-qm', 'snapshot current')
@@ -71,7 +71,9 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   })
 
   let win
-  const run = source => win.webContents.executeJavaScript(source, true)
+  const run = source => win.webContents.executeJavaScript(source, true).catch(cause => {
+    throw new Error('Renderer check failed: ' + source, { cause })
+  })
   const wait = async (source, message) => {
     let lastError
     for (const end = Date.now() + 35_000; Date.now() < end;) {
@@ -99,7 +101,9 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await wait(`document.querySelector('.prose')?.textContent.includes(${JSON.stringify(expected)})`, 'README did not show ' + expected)
   }
   const selectSidebarTab = async label => {
-    await run(`[...document.querySelectorAll('.sb-tabs button')].find(button => button.textContent.trim() === ${JSON.stringify(label)}).click(); undefined`)
+    const control = `[...document.querySelectorAll('.sb-tabs button')].find(button => button.textContent.trim() === ${JSON.stringify(label)})`
+    await wait(`!!(${control})`, 'Sidebar tab is unavailable: ' + label)
+    await run(`${control}.click(); undefined`)
   }
   const sectionToggle = label => `.git-section-toggle[data-git-section=${JSON.stringify(label)}]`
   const openCommitHistory = async () => {
@@ -164,6 +168,15 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     assert.ok(imageUrl.includes(`/raw/snapshot-fixture/git/${oldSha}/assets/icon.svg`), imageUrl)
     assert.ok(imageBody.includes('old-icon'))
     console.log('snapshot smoke: image')
+
+    await run(`[...document.querySelectorAll('.sb-tree .tree-dir')].find(node => node.querySelector('.dir-name')?.textContent === 'assets').click(); undefined`)
+    await wait(`!!${query(treeFile('assets/icon.svg'))}`, 'SVG file is missing from the snapshot')
+    await click(treeFile('assets/icon.svg'))
+    await wait(`${query('.svg-preview-image:not([hidden])')}?.naturalWidth === 20`, 'SVG preview did not render the selected commit')
+    await click('.reader-mode-switch[aria-checked="false"]')
+    await wait(`${query('.code-editor-host')}?.dataset.readOnly === 'true' && ${query('.code-editor-host .view-lines')}?.textContent.includes('old-icon')`,
+      'SVG source did not show the read-only version from the selected commit')
+    assert.equal(await run(`!!${query('.resource-save-button')}`), false)
 
     await run(`[...document.querySelectorAll('.sb-tree .tree-dir')].find(node => node.querySelector('.dir-name')?.textContent === 'src').click(); undefined`)
     await wait(`!!${query(treeFile('src/old.ts'))}`, 'Deleted file is missing from the old snapshot')

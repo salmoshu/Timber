@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { isDocumentTabPath, useStore, type DocTab } from '../store'
 import ContextMenu, { type MenuItem } from './ContextMenu'
+import ReaderModeSwitch from './ReaderModeSwitch'
 import { filterDocsForProject } from '../utils/settings'
 import { IconChevronRight, IconFocusLayout } from './icons'
 import { markdownExportItems } from './markdownExportItems'
@@ -28,6 +29,8 @@ export default function TabsBar({ children, afterFocus }: { children?: ReactNode
   const projects = useStore((s) => s.projects)
   const settings = useStore((s) => s.settings)
   const canSave = useStore((s) => s.dirty && !s.saving && !!s.activeDoc && !s.activeDoc.readOnly)
+  const activeTab = tabs.find((tab) => tab.id === activeTabId)
+  const svgMode = activeTab && !activeTab.externalUrl && /\.svg$/i.test(activeTab.path) ? activeTab.mode : null
   const project = projects.find((p) => p.id === activeProjectId)
   // 文档过滤（项目级设置）开启时，非文档标签暂时隐藏但不关闭；关闭过滤后按原位置恢复（v0.8.1）
   const docsOnly = project ? filterDocsForProject(settings, project) : false
@@ -234,6 +237,12 @@ export default function TabsBar({ children, afterFocus }: { children?: ReactNode
         </div>
       )}
       <div className="tabs-actions">
+        {svgMode && (
+          <div className="rt-tool-group">
+            <ReaderModeSwitch mode={svgMode} readLabel="预览模式"
+              onToggle={() => useStore.getState().setMode(svgMode === 'source' ? 'read' : 'source')} />
+          </div>
+        )}
         {children}
         <div className="rt-tool-group">
           {canSave && <button type="button" className="rt-btn resource-save-button" aria-label="保存当前文件"

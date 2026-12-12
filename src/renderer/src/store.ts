@@ -1415,7 +1415,7 @@ export const useStore = create<State>((set, get) => ({
     const pinned = opts?.pinned === true
     const revision = s.workspaceRevisions[projectId]?.sha
     const ext = (path.split('.').pop() ?? '').toLowerCase()
-    const mode = MARKDOWN_EXTS.has(ext) || BINARY_EXT_SET.has(ext) ? 'read' : 'source'
+    const mode = MARKDOWN_EXTS.has(ext) || BINARY_EXT_SET.has(ext) || ext === 'svg' ? 'read' : 'source'
 
     // 已开同路径、同版本标签：激活（双击则顺带固定）
     const existing = s.tabs.find((t) => t.path === path && t.revision === revision)

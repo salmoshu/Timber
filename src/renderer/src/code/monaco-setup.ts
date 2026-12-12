@@ -74,7 +74,7 @@ export function monacoLanguageForPath(path: string): string {
     ex: 'elixir', exs: 'elixir', lua: 'lua', pl: 'perl', r: 'r', sh: 'shell', bash: 'shell', zsh: 'shell',
     ps1: 'powershell', bat: 'bat', cmd: 'bat', css: 'css', scss: 'scss', sass: 'sass', less: 'less',
     vue: 'html', svelte: 'html', astro: 'html', json: 'json', jsonl: 'json', yaml: 'yaml', yml: 'yaml',
-    toml: 'ini', ini: 'ini', cfg: 'ini', conf: 'ini', xml: 'xml', sql: 'sql', graphql: 'graphql', gql: 'graphql',
+    toml: 'ini', ini: 'ini', cfg: 'ini', conf: 'ini', xml: 'xml', svg: 'xml', sql: 'sql', graphql: 'graphql', gql: 'graphql',
     proto: 'protobuf', properties: 'ini', md: 'markdown', markdown: 'markdown', rst: 'restructuredtext'
   }
   return languages[ext ?? ''] ?? 'plaintext'

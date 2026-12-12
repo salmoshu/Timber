@@ -426,7 +426,7 @@ export default function CodeEditor({ path }: Props) {
 
   return (
     <div className="reader">
-      <TabsBar>{/\.(?:html?|svg)$/i.test(path) && <button className="rt-btn" type="button" title="预览已保存的文件" aria-label="预览已保存的文件"
+      <TabsBar>{/\.html?$/i.test(path) && <button className="rt-btn" type="button" title="预览已保存的文件" aria-label="预览已保存的文件"
         onClick={() => useStore.getState().setMode('read')}><IconRead /></button>}</TabsBar>
       <div className="rt-breadcrumb cv-head" title={path}>
         {path.split('/').map((part, index, parts) => (

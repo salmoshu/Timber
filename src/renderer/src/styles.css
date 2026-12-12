@@ -1239,6 +1239,16 @@ input[type='range'] { accent-color: var(--accent); width: 180px; }
   max-width: 100%; border-radius: var(--radius-input); box-shadow: var(--shadow);
   background: var(--paper);
 }
+.document-workspace > .reader-body:has(> .svg-preview) { padding: 0; overflow: hidden; }
+.svg-preview {
+  display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center;
+  height: 100%; padding: clamp(12px, 3vw, 28px); background: var(--bg);
+}
+.svg-preview-image {
+  max-width: 100%; max-height: 100%; object-fit: contain;
+  background: conic-gradient(#e8ebef 25%, #fafbfc 0 50%, #e8ebef 0 75%, #fafbfc 0) 0 0 / 16px 16px;
+  box-shadow: 0 0 0 1px var(--line);
+}
 
 /* ---- 批注批量操作 ---- */
 .ap-batch-ops {

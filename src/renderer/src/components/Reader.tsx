@@ -5,17 +5,19 @@ import MarkdownView, { selectionAnchor } from './MarkdownView'
 import EditorPane from './EditorPane'
 import Logo from './Logo'
 import TabsBar from './TabsBar'
+import ReaderModeSwitch from './ReaderModeSwitch'
 import FindBar from './FindBar'
 import PagedPreview from './PagedPreview'
 import ExcelView from './ExcelView'
+import SvgPreview from './SvgPreview'
 import { findTextRanges, scrollToRange, setTextHighlight } from '../utils/textRanges'
 import { rawBaseFor, rawProjectFileUrl } from '../store'
-import { IconAnnotation, IconRead, IconSource, IconPagePreview } from './icons'
+import { IconAnnotation, IconPagePreview } from './icons'
 import { MarkdownInsertPalette, WritingStatus } from './WritingTools'
 import { useWritingExperience } from '../utils/useWritingExperience'
 import { getMarkdownEditor } from '../utils/markdownEditorRuntime'
 
-const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'ico']
+const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico']
 const WordView = lazy(() => import('./WordView'))
 
 /** 模块级滚动记忆（tabId → scrollTop）：切视图（文档/代码/架构/历史）会卸载 Reader，
@@ -62,6 +64,7 @@ export default function Reader() {
   const [marginWidth, setMarginWidth] = useState(238)
   const composeQuote = useStore((s) => s.composeQuote)
   const activeDoc = useStore((s) => s.activeDoc)
+  const svgSource = useStore((s) => s.activeDoc?.ext === 'svg' ? s.draft : null)
   const docLoading = useStore((s) => s.docLoading)
   const docError = useStore((s) => s.docError)
   const mode = useStore((s) => s.mode)
@@ -278,7 +281,7 @@ export default function Reader() {
   // 面包屑分段（VSCode 风格：目录 › 目录 › 文件）
   const crumbs = activeDoc.path.split('/')
   const canAnnotate = !activeDoc.readOnly && (isMd || activeDoc.ext === 'txt' || isHtml)
-  const hasModeTools = isMd || activeDoc.ext === 'txt' || isHtml || activeDoc.ext === 'svg'
+  const hasModeTools = isMd || activeDoc.ext === 'txt' || isHtml
   const annotationButton = canAnnotate && (
     <div className="rt-tool-group">
       <button
@@ -302,13 +305,7 @@ export default function Reader() {
         {hasModeTools && (
           <div className="rt-tool-group">
             <div className="reader-mode-controls">
-              <button className={`reader-mode-switch ${mode === 'source' ? 'source' : ''}`}
-                role="switch" aria-label="源码模式" aria-checked={mode === 'source'}
-                title={mode === 'source' ? '切换到阅读模式' : '切换到源码模式'}
-                onClick={() => { setPaged(false); setMode(mode === 'source' ? 'read' : 'source') }}>
-                <span className="mode-switch-thumb" aria-hidden="true" />
-                <span><IconRead /></span><span><IconSource /></span>
-              </button>
+              <ReaderModeSwitch mode={mode} onToggle={() => { setPaged(false); setMode(mode === 'source' ? 'read' : 'source') }} />
               {isMd && (
                 <button
                   className={`reader-preview-button ${paged ? 'on' : ''}`}
@@ -375,6 +372,8 @@ export default function Reader() {
               onToggleEdit={activeDoc.readOnly ? undefined : () => setPagedEdit(true)}
             />
           )
+        ) : svgSource !== null ? (
+          <SvgPreview source={svgSource} name={crumbs[crumbs.length - 1]} />
         ) : mode === 'source' && !isImage && !isExcel && !isWord ? (
           <EditorPane />
         ) : isMd ? (
