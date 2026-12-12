@@ -1,12 +1,13 @@
-import { askConfirm, askInput, askPath } from '../utils/dialogs'
+import { askConfirm, askInput } from '../utils/dialogs'
 import { useEffect, useRef, useState } from 'react'
 import type { RemoteConfig, RemoteKind } from '@shared/types'
 import { useStore } from '../store'
 import { api } from '../api'
-import { fsList, type FsEntry, type LogLine } from '../utils/remote'
+import type { LogLine } from '../utils/remote'
+import PathPicker from './PathPicker'
 import { IconChevronRight, IconClose, IconFolder, IconFolderPlus, IconRemote, IconSource } from './icons'
 
-type Mode = 'choose' | 'blank' | 'kind' | 'config' | 'connecting' | 'browse'
+type Mode = 'choose' | 'blank' | 'kind' | 'config' | 'connecting' | 'browse' | 'local' | 'parent'
 
 const KIND_CARDS: Record<RemoteKind, { name: string; desc: string }> = {
   wsl: { name: 'WSL', desc: '在已安装的 Linux 发行版中打开项目' },
@@ -40,6 +41,7 @@ export default function AddProjectDialog() {
   const [createError, setCreateError] = useState('')
   const [creating, setCreating] = useState(false)
   const dialogRef = useRef<HTMLDivElement>(null)
+  const connectionId = useRef(0)
 
   // 通用表单
   const [name, setName] = useState('')
@@ -64,22 +66,16 @@ export default function AddProjectDialog() {
 
   // 目录浏览
   const [browseRemote, setBrowseRemote] = useState<RemoteConfig | null>(null)
-  const [cwd, setCwd] = useState('')
-  const [home, setHome] = useState('')
-  const [parent, setParent] = useState('')
-  const [entries, setEntries] = useState<FsEntry[]>([])
-  const [showHidden, setShowHidden] = useState(false)
-  const [browseLoading, setBrowseLoading] = useState(false)
   const [importing, setImporting] = useState(false)
 
   // 关闭时整体复位
   useEffect(() => {
     if (!addProjectOpen) {
+      ++connectionId.current
       setMode('choose')
       setLogs([])
       setConnErr(null)
       setBrowseRemote(null)
-      setShowHidden(false)
       setProjectName('')
       setProjectParent('')
       setCreateError('')
@@ -91,7 +87,6 @@ export default function AddProjectDialog() {
     const previous = document.activeElement as HTMLElement | null
     const background = [...document.querySelectorAll<HTMLElement>('.app-surface > .titlebar, .app-surface > .app-body')]
     background.forEach((element) => { element.inert = true })
-    dialogRef.current?.querySelector<HTMLElement>('.rd-choice')?.focus()
     return () => {
       background.forEach((element) => { element.inert = false })
       previous?.focus()
@@ -100,48 +95,51 @@ export default function AddProjectDialog() {
 
   // WSL：进入配置页时探测发行版
   useEffect(() => {
-    if (addProjectOpen && mode === 'config' && kind === 'wsl' && distros.length === 0 && !detecting) {
+    if (addProjectOpen && mode === 'config' && kind === 'wsl') {
+      let disposed = false
       setDetecting(true)
       api<{ distros: string[] }>('GET', '/api/wsl/distros')
         .then((r) => {
+          if (disposed) return
           const list = (r.distros ?? []).filter((d) => !d.startsWith('docker-'))
           setDistros(list)
-          if (list.length > 0) setDistro(list[0])
+          setDistro((prev) => list.includes(prev) ? prev : list[0] ?? '')
         })
-        .catch((err) => toast('err', `WSL 探测失败：${err}`))
-        .finally(() => setDetecting(false))
+        .catch((err) => { if (!disposed) toast('err', `WSL 探测失败：${err}`) })
+        .finally(() => { if (!disposed) setDetecting(false) })
+      return () => { disposed = true }
     }
-  }, [addProjectOpen, mode, kind, distros.length, detecting, toast])
+  }, [addProjectOpen, mode, kind, toast])
 
   // 日志自动滚底
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight })
   }, [logs])
 
+  const picking = mode === 'parent' || mode === 'local' || mode === 'browse'
+  const blocked = creating || importing
+  useEffect(() => {
+    if (!addProjectOpen) return
+    const dialog = dialogRef.current
+    if (!dialog) return
+    dialog.scrollTop = 0
+    const target = mode === 'parent' || mode === 'local' || mode === 'browse'
+      ? '.path-address input' : mode === 'config' ? '.rd-row input' : mode === 'blank' ? '.new-project-form input' : '.rd-choice'
+    dialog.querySelector<HTMLElement>(target)?.focus({ preventScroll: true })
+  }, [addProjectOpen, mode])
+
   if (!addProjectOpen) return null
-
-  const pushLog = (l: LogLine): void => setLogs((prev) => [...prev, l])
-
-  const loadDir = (remote: RemoteConfig, path: string, all = showHidden): void => {
-    setBrowseLoading(true)
-    fsList(remote, path, all)
-      .then((r) => {
-        setCwd(r.path)
-        setHome(r.home)
-        setParent(r.parent)
-        setEntries(r.entries)
-      })
-      .catch((err) => toast('err', `目录读取失败：${err}`))
-      .finally(() => setBrowseLoading(false))
-  }
 
   const openBrowse = (remote: RemoteConfig): void => {
     setBrowseRemote(remote)
     setMode('browse')
-    loadDir(remote, '')
   }
 
   const startConnect = async (): Promise<void> => {
+    const pending = ++connectionId.current
+    const pushLog = (line: LogLine): void => {
+      if (pending === connectionId.current) setLogs((prev) => [...prev, line])
+    }
     setLogs([])
     setConnErr(null)
     setMode('connecting')
@@ -171,6 +169,7 @@ export default function AddProjectDialog() {
           pushLog
         )
       }
+      if (pending !== connectionId.current) return
       const remote = useStore.getState().remotes.find((r) => r.id === id)
       if (remote) {
         pushLog({ level: 'ok', msg: '连接成功，请选择要导入的目录' })
@@ -179,33 +178,34 @@ export default function AddProjectDialog() {
         closeAddProject()
       }
     } catch {
-      setConnErr('连接失败，可返回修改配置后重试')
+      if (pending === connectionId.current) setConnErr('连接失败，可返回修改配置后重试')
     }
   }
 
-  const doImport = async (): Promise<void> => {
-    if (!browseRemote || importing) return
+  const pickDirectory = async (next: 'parent' | 'local'): Promise<void> => {
+    if (window.timber) { setMode(next); return }
+    const path = await askInput(next === 'local' ? '请输入项目目录的绝对路径' : '请输入保存位置的绝对路径', next === 'parent' ? projectParent : '')
+    if (path) await finishDirectory(path, next)
+  }
+
+  const finishDirectory = async (path: string | null, step: Mode): Promise<void> => {
+    if (importing) return
+    if (step === 'parent') {
+      if (path) { setProjectParent(path); setCreateError('') }
+      setMode('blank')
+      return
+    }
+    if (!path) { setMode(step === 'browse' ? 'kind' : 'choose'); return }
     setImporting(true)
     try {
-      await importRemoteProject(browseRemote.id, cwd)
+      if (step === 'browse') {
+        if (!browseRemote) return
+        await importRemoteProject(browseRemote.id, path)
+      } else if (!await importProject(path)) return
       closeAddProject()
     } catch {
-      /* toast 已提示 */
-    } finally {
-      setImporting(false)
-    }
-  }
-
-  const onPickLocal = async (): Promise<void> => {
-    const path = window.timber ? await askPath('folder') : await askInput('请输入项目目录的绝对路径')
-    if (path && await importProject(path)) closeAddProject()
-  }
-
-  const pickParent = async (): Promise<void> => {
-    const path = window.timber
-      ? await askPath('folder', '', undefined, { title: '选择保存位置', message: '新项目会建在此目录下。' })
-      : await askInput('请输入保存位置的绝对路径', projectParent, '选择保存位置')
-    if (path) { setProjectParent(path); setCreateError('') }
+      // importRemoteProject presents the server error and leaves the picker open.
+    } finally { setImporting(false) }
   }
   const trimmedName = projectName.trim()
   const validName = trimmedName.length > 0 && !/[\\/:*?"<>|]/.test(trimmedName) && !trimmedName.endsWith('.')
@@ -222,18 +222,33 @@ export default function AddProjectDialog() {
 
   const configValid =
     kind === 'wsl'
-      ? !!distro
+      ? !detecting && !!distro
       : kind === 'ssh'
         ? !!host.trim() && !!sshUser.trim() && (sshAuth === 'key' ? !!sshKeyPath.trim() : !!sshPassword)
         : !!host.trim()
 
+  const titles: Record<Mode, string> = {
+    choose: '添加项目', blank: '新建空白项目', local: '选择项目目录', parent: '选择保存位置',
+    kind: '远程连接', config: '连接 ' + KIND_CARDS[kind].name, connecting: connErr ? '连接失败' : '正在连接',
+    browse: '选择远程目录'
+  }
+  const subtitle = mode === 'browse' ? browseRemote?.name : mode === 'parent' && trimmedName ? '在所选目录下创建「' + trimmedName + '」' : ''
+  const HeaderIcon = mode === 'local' || mode === 'parent' ? IconFolder
+    : mode === 'choose' || mode === 'blank' ? IconFolderPlus : IconRemote
+
   return (
     <div className="settings-mask project-dialog-mask" onMouseDown={(event) => {
-      if (event.target === event.currentTarget && !creating) closeAddProject()
+      if (event.target === event.currentTarget && !blocked) closeAddProject()
     }}>
-      <div className={`remote-dialog project-dialog ${mode === 'browse' ? 'wide' : ''}`} ref={dialogRef}
+      <div className={`remote-dialog project-dialog ${picking ? 'wide' : ''}`} ref={dialogRef}
         role="dialog" aria-modal="true" aria-labelledby="project-dialog-title" onKeyDown={(event) => {
-          if (event.key === 'Escape' && !creating) { event.stopPropagation(); closeAddProject() }
+          if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+            event.stopPropagation()
+            if (blocked) return
+            if (picking) void finishDirectory(null, mode)
+            else closeAddProject()
+            return
+          }
           if (event.key !== 'Tab') return
           const controls = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled)')]
           if (!controls.length) return
@@ -244,30 +259,38 @@ export default function AddProjectDialog() {
           }
         }}>
         <header className="project-dialog-header">
-          <div className="project-dialog-symbol"><IconFolderPlus size={19} /></div>
-          <div><h2 id="project-dialog-title" className="rd-title">{mode === 'blank' ? '新建空白项目' : '添加项目'}</h2>
-            <p>{mode === 'blank' ? '选择保存位置，创建一个新的空目录。' : '从本机或远程打开已有项目，也可以从空白开始。'}</p></div>
-          <button type="button" className="project-dialog-close" aria-label="关闭" disabled={creating} onClick={closeAddProject}><IconClose size={18} /></button>
+          <div className="project-dialog-symbol"><HeaderIcon size={19} /></div>
+          <div className="project-dialog-title-group">
+            <h2 id="project-dialog-title" className="rd-title">{titles[mode]}</h2>
+            {subtitle && <p title={subtitle}>{subtitle}</p>}
+          </div>
+          <button type="button" className="project-dialog-close" aria-label="关闭" disabled={blocked} onClick={closeAddProject}><IconClose size={17} /></button>
         </header>
+
+        {picking && <PathPicker kind="folder" key={mode}
+          initialDirectory={mode === 'parent' && projectParent || undefined}
+          remote={mode === 'browse' ? browseRemote ?? undefined : undefined}
+          confirmLabel={mode === 'parent' ? '选择此目录' : '添加项目'}
+          submitting={importing} onFinish={(path) => void finishDirectory(path, mode)} />}
 
         {mode === 'choose' && (
           <div className="rd-choose">
             <button className="rd-choice" type="button" onClick={() => setMode('blank')}>
               <span className="rd-choice-icon"><IconFolderPlus size={19} /></span>
               <span className="rd-choice-name">新建空白项目</span>
-              <span className="rd-choice-desc">在指定位置创建一个空目录</span>
+              <span className="rd-choice-desc">选择保存位置，从空文件夹开始</span>
               <span className="rd-choice-arrow"><IconChevronRight /></span>
             </button>
-            <button className="rd-choice" onClick={() => void onPickLocal()}>
+            <button className="rd-choice" onClick={() => void pickDirectory('local')}>
               <span className="rd-choice-icon"><IconFolder size={19} /></span>
               <span className="rd-choice-name">本地文件夹</span>
-              <span className="rd-choice-desc">{supportsWsl ? '导入本机目录或粘贴 WSL / 网络路径' : '导入本机目录'}</span>
+              <span className="rd-choice-desc">{supportsWsl ? '打开已有目录，支持粘贴 WSL 或网络路径' : '导入本机目录'}</span>
               <span className="rd-choice-arrow"><IconChevronRight /></span>
             </button>
             <button className="rd-choice" onClick={() => setMode('kind')}>
               <span className="rd-choice-icon"><IconRemote size={19} /></span>
               <span className="rd-choice-name">远程连接</span>
-              <span className="rd-choice-desc">{supportsWsl ? 'WSL / SSH 自动接入，Docker / 自定义 timberd 直连' : 'SSH 自动接入，Docker / 自定义 timberd 直连'}</span>
+              <span className="rd-choice-desc">{supportsWsl ? '通过 WSL、SSH、Docker 或自定义地址打开' : '通过 SSH、Docker 或自定义地址打开'}</span>
               <span className="rd-choice-arrow"><IconChevronRight /></span>
             </button>
           </div>
@@ -279,10 +302,13 @@ export default function AddProjectDialog() {
           {projectName.trim() && !validName && <p className="new-project-error">名称不能包含路径分隔符、保留字符或以点结尾。</p>}
           <div className="new-project-location">
             <span className="new-project-label">保存位置</span>
-            <button type="button" className="new-project-picker" onClick={() => void pickParent()} disabled={creating}>
-              <IconFolder size={16} /><span title={projectParent}>{projectParent || '选择文件夹'}</span><IconChevronRight />
+            <button type="button" className="new-project-picker" onClick={() => void pickDirectory('parent')} disabled={creating}>
+              <IconFolder size={16} /><span title={projectParent}>{projectParent || '选择文件夹'}</span><span className="new-project-browse">浏览</span><IconChevronRight />
             </button>
           </div>
+          {projectParent && validName && <div className="new-project-preview">
+            <span>创建于</span><bdi>{projectParent.replace(/[\\/]+$/, '')}{projectParent.includes('\\') ? '\\' : '/'}<strong>{trimmedName}</strong></bdi>
+          </div>}
           {createError && <p role="alert" className="new-project-error">{createError}</p>}
           <div className="project-dialog-actions">
             <button type="button" className="btn-ghost" onClick={() => setMode('choose')} disabled={creating}>返回</button>
@@ -356,7 +382,7 @@ export default function AddProjectDialog() {
         {mode === 'config' && (
           <>
             <div className="rd-sub">
-              {KIND_CARDS[kind].name} · {KIND_CARDS[kind].desc}
+              {KIND_CARDS[kind].desc}
             </div>
             <form
               className="rd-form"
@@ -484,7 +510,6 @@ export default function AddProjectDialog() {
 
         {mode === 'connecting' && (
           <>
-            <div className="rd-sub">正在建立连接…</div>
             <div className="rd-log" ref={logRef}>
               {logs.map((l, i) => (
                 <div key={i} className={`rd-log-line ${l.level}`}>
@@ -505,59 +530,6 @@ export default function AddProjectDialog() {
           </>
         )}
 
-        {mode === 'browse' && browseRemote && (
-          <>
-            <div className="rd-sub">
-              {browseRemote.name} —— 选择要导入为项目的目录
-            </div>
-            <div className="rd-pathbar">
-              <button title="上级目录" disabled={!parent} onClick={() => loadDir(browseRemote, parent)}>
-                ↑
-              </button>
-              <button title="家目录" onClick={() => loadDir(browseRemote, home)}>
-                ⌂
-              </button>
-              <span className="rd-cwd" title={cwd}>
-                {cwd}
-              </span>
-              <label className="rd-hidden">
-                <input
-                  type="checkbox"
-                  checked={showHidden}
-                  onChange={(e) => {
-                    setShowHidden(e.target.checked)
-                    loadDir(browseRemote, cwd, e.target.checked)
-                  }}
-                />
-                隐藏目录
-              </label>
-            </div>
-            <div className="rd-dirs">
-              {browseLoading && <div className="rd-hint pad">加载中…</div>}
-              {!browseLoading && entries.length === 0 && <div className="rd-hint pad">（无子目录）</div>}
-              {!browseLoading &&
-                entries.map((e) => (
-                  <button key={e.path} className="rd-dir" onClick={() => loadDir(browseRemote, e.path)}>
-                    <span className="rd-dir-icon">📁</span>
-                    <span className="rd-dir-name">{e.name}</span>
-                    {e.hasDocs && <span className="rd-dir-badge">含文档</span>}
-                  </button>
-                ))}
-            </div>
-            <div className="rd-actions">
-              <button className="btn-primary" disabled={!cwd || importing} onClick={() => void doImport()}>
-                {importing ? '导入中…' : '导入该目录'}
-              </button>
-              <button className="rd-skip" onClick={closeAddProject}>
-                完成，稍后再选
-              </button>
-            </div>
-          </>
-        )}
-
-        <button className="st-close" onClick={closeAddProject} title="关闭">
-          ✕
-        </button>
       </div>
     </div>
   )

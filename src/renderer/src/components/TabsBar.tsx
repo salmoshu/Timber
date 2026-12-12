@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { isDocumentTabPath, useStore, type DocTab } from '../store'
-import ContextMenu, { type MenuItem } from './ContextMenu'
+import type { MenuItem } from './ContextMenu'
+import { ResourceContextMenu } from './ResourceScript'
 import ReaderModeSwitch from './ReaderModeSwitch'
 import { filterDocsForProject } from '../utils/settings'
 import { IconChevronRight, IconFocusLayout } from './icons'
@@ -264,7 +265,8 @@ export default function TabsBar({ children, afterFocus }: { children?: ReactNode
         {afterFocus}
       </div>
       {menu && menuTab && (
-        <ContextMenu x={menu.x} y={menu.y} items={tabMenuItems(menuTab)} onClose={() => setMenu(null)} />
+        <ResourceContextMenu x={menu.x} y={menu.y} items={tabMenuItems(menuTab)} onClose={() => setMenu(null)}
+          target={project && !menuTab.revision && !menuTab.externalUrl ? { projectId: project.id, path: menuTab.path } : undefined} />
       )}
     </div>
   )

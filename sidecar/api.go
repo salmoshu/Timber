@@ -90,6 +90,8 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects/{id}/git/commit", s.auth(s.handleGitCommit))
 	mux.HandleFunc("POST /api/projects/{id}/git/sync", s.auth(s.handleGitSync))
 	mux.HandleFunc("POST /api/projects/{id}/fs", s.auth(s.handleFsOp))
+	mux.HandleFunc("GET /api/projects/{id}/script", s.auth(s.handleScriptInfo))
+	mux.HandleFunc("POST /api/projects/{id}/script", s.auth(s.handleRunScript))
 	mux.HandleFunc("POST /api/projects/{id}/images", s.auth(s.handleImageUpload))
 	// /raw/{id}/{path...} 直读工作区；/raw/{id}/git/{sha}/{path...} 直读不可变提交。
 	// HTML 以真实 URL 嵌入 iframe，使相对路径资源与页内脚本可用。iframe 无法携带

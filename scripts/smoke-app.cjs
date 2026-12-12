@@ -351,13 +351,14 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
 
       await evaluate("document.querySelector('.proj-import').click()")
       await wait(() => evaluate("!!document.querySelector('.remote-dialog .rd-choice')"), 'Add-project choices did not open')
+      check(await evaluate("document.querySelectorAll('.project-dialog :is(.st-close, .project-dialog-close)').length === 1"), 'Add-project dialog should only have one close button')
       await evaluate("[...document.querySelectorAll('.remote-dialog .rd-choice')].find(button => button.querySelector('.rd-choice-name')?.textContent === '本地文件夹').click()")
-      await wait(() => evaluate("!!document.querySelector('.local-path-picker .path-selection')"), 'Local project directory picker did not open')
+      await wait(() => evaluate("!!document.querySelector('.local-path-picker .path-selection-path')?.title && !!document.querySelector('.path-folder-icon svg')"), 'Local project directory picker did not open')
       check(await evaluate("document.querySelector('.path-list-head')?.textContent.includes('子文件夹') && !!document.querySelector('.path-folder-icon svg') && !!document.querySelector('.path-selection-meta')"), 'Directory picker is missing its structured list, icons or selection metadata')
       await screenshot('project-directory-picker.png')
       await evaluate("document.querySelector('.local-path-picker [data-cancel]').click()")
       await wait(() => evaluate("!document.querySelector('.local-path-picker')"), 'Directory picker did not close')
-      await evaluate("document.querySelector('.remote-dialog .st-close')?.click()")
+      await evaluate("document.querySelector('.project-dialog-close').click()")
       await wait(() => evaluate("!document.querySelector('.remote-dialog')"), 'Add-project dialog did not close')
       checks.push('structured project directory picker with folder counts and current selection')
 
@@ -712,6 +713,8 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
           if (!body?.querySelector('h1')?.textContent.includes('Long document')) return
           if ([...body.querySelectorAll('h2')].some(h => h.textContent.includes('Continuation sentinel'))) return
           observe.firstBatch = body.getAttribute('aria-busy') === 'true' && body.querySelector('.prose').inert
+          observe.status = document.querySelector('.writing-status [role=status]')?.textContent
+          observe.inline = !!document.querySelector('.reader-body .markdown-progress')
           observer.disconnect()
           const smallTab = [...document.querySelectorAll('.doc-tab')].find(tab => tab.querySelector('.tab-name').textContent === 'second.markdown')
           smallTab.click()
@@ -724,6 +727,8 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       })()`)
       await wait(() => evaluate("window.__longRead?.switched && document.querySelector('.prose')?.textContent.includes('second-open')"), 'The reader could not switch away while a long document was still mounting')
       const observed = await evaluate("window.__longRead")
+      check(observed.status === '文档加载中...' && !observed.inline, 'Long document loading notice is missing from the status bar or is still in the body')
+      check(await evaluate("!document.querySelector('.markdown-progress')"), 'Switched tabs retained a loading notice')
       check(observed.firstBatch && observed.workerMessages === 1, 'The compact checklist did not use a real parser worker and a locked first batch: ' + JSON.stringify(observed))
       const selectTab = name => evaluate(`[...document.querySelectorAll('.doc-tab')].find(tab => tab.querySelector('.tab-name').textContent === ${JSON.stringify(name)}).click()`)
       await evaluate(`(() => {
@@ -737,6 +742,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await selectTab(longDoc)
       await wait(() => evaluate("document.querySelector('.markdown-editor[aria-busy=false] [data-editor=muya]')?.textContent.includes('Continuation sentinel')"), 'Remaining Markdown did not finish after returning to the long tab')
       check(await evaluate("window.__longRead.selectedBeforeBody"), 'The cached long tab did not activate before mounting its document')
+      check(await evaluate("!document.querySelector('.markdown-progress')"), 'Completed Markdown still shows a loading notice')
       check(await evaluate(`!!document.querySelector('.prose a[href="https://example.com/timber"]') && window.__longRead.workerMessages === 1`), 'Long Markdown lost a late reference or reparsed unchanged content on return')
       await evaluate("window.__restoreLongWorker()")
 

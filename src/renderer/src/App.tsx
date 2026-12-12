@@ -118,7 +118,7 @@ export default function App() {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing ||
           event.defaultPrevented || event.key.toLowerCase() !== 's' || hasDialog()) return
       const state = useStore.getState()
-      if (workspaceView(state) !== 'resources' || state.settingsOpen || !state.activeDoc) return
+      if (workspaceView(state) !== 'resources' || state.settingsOpen || state.addProjectOpen || !state.activeDoc) return
       event.preventDefault()
       void state.saveDoc()
     }
@@ -143,7 +143,7 @@ export default function App() {
   useEffect(
     () =>
       window.timber?.onTabShortcut((kind) => {
-        if (hasDialog() || document.querySelector('dialog[open]')) return
+        if (hasDialog() || document.querySelector('dialog[open], [aria-modal="true"]')) return
         const s = useStore.getState()
         if (kind === 'close' && s.activeTabId) s.closeTab(s.activeTabId)
         else if (kind === 'next' && s.tabs.length > 1) {

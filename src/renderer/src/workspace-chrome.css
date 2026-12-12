@@ -196,34 +196,10 @@
 .app-dialog-mask { backdrop-filter: none; }
 .app-dialog-mask, .kb-source-dialog::backdrop { background: var(--MaskBg-Base); }
 .app-dialog:not(:has(.local-path-picker)), .remote-dialog { padding: 18px 20px; }
-.app-dialog h2, .app-dialog:has(.local-path-picker) > h2, .rd-title, .kb-source-dialog h2 { font-size: 16px; font-weight: 650; }
+.app-dialog h2, .rd-title, .kb-source-dialog h2 { font-size: 16px; font-weight: 650; }
 .app-dialog p { line-height: 1.65; }
 .app-dialog-actions { gap: 6px; margin-top: 16px; }
 .app-dialog-actions button { min-height: 31px; padding: 4px 11px; border-radius: 6px; }
-.app-dialog:has(.local-path-picker) > h2 { padding: 16px 18px 0; }
-.app-dialog:has(.local-path-picker) > p { margin-bottom: 12px; padding-inline: 18px; }
-.local-path-picker { padding: 0 18px 16px; }
-.local-path-picker .path-address { gap: 3px; padding: 3px; border-radius: 7px; background: var(--ui-control, var(--Bg-Secondary)); border-color: var(--ui-stroke, var(--line)); }
-.local-path-picker .path-address:focus-within { border-color: var(--ui-accent, var(--accent)); }
-.local-path-picker .path-address input { height: 28px; min-height: 0; padding: 0 6px; border: 0; background: transparent; }
-.local-path-picker .path-address input:focus { box-shadow: none; outline: 0; }
-.local-path-picker :is(.path-up, .path-go) { height: 27px; min-width: 29px; padding-inline: 6px; border-radius: 4px; }
-.local-path-picker .path-go { background: var(--ui-panel, var(--paper)); box-shadow: inset 0 0 0 1px var(--ui-stroke, var(--line)); }
-.local-path-picker :is(.path-shortcut, .path-selection) { border-radius: 6px; }
-.local-path-picker .path-folders { height: clamp(120px, 38vh, 254px); border-color: var(--ui-stroke, var(--line)); border-radius: 7px; }
-.local-path-picker .path-list-head { padding-block: 6px; background: var(--ui-control, var(--Bg-Secondary)); }
-.local-path-picker .path-folder { height: 31px; border-radius: 5px; }
-.local-path-picker .path-folder:hover { background: var(--ui-hover, var(--Fills-F1)); }
-.local-path-picker .path-folder:hover .path-folder-name { color: var(--ink); }
-.local-path-picker .path-folder-icon { width: 23px; height: 23px; border-radius: 5px; }
-.remote-dialog .rd-choice, .remote-dialog :is(.rd-item, .rd-log, .rd-dirs, .rd-tip) { border-radius: 7px; border-color: var(--ui-stroke, var(--line)); }
-.remote-dialog .rd-choice { padding: 10px 12px; background: var(--ui-control, var(--paper)); }
-.remote-dialog .rd-choice:hover { background: var(--ui-hover, var(--Fills-F1)); box-shadow: none; }
-.remote-dialog .rd-choice:hover .rd-choice-icon { background: var(--ui-panel, var(--paper)); color: var(--ink); }
-.remote-dialog .rd-choice-icon { border-radius: 6px; }
-.remote-dialog .rd-choice-name { font-size: 13px; }
-.remote-dialog .rd-pathbar button { border-color: var(--ui-stroke, var(--line)); border-radius: 5px; min-height: 28px; }
-.remote-dialog .rd-dir:hover { background: var(--ui-hover, var(--Fills-F1)); }
 .kb-source-dialog .kb-source-toolbar { background: var(--ui-control, var(--bg)); }
 .kb-source-dialog header { border-color: var(--ui-stroke, var(--line)); }
 .kb-source-dialog .kb-button { min-height: 28px; border-radius: 5px; }

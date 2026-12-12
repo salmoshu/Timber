@@ -308,11 +308,13 @@ ipcMain.handle('arch:delta', (_e, base: string, head: string, key: string) =>
 )
 
 // 自定义文件夹选择器只通过桥读取目录，不调用系统原生弹窗。
-ipcMain.handle('files:browse', async (_e, input?: string) => {
-  const path = resolve(input?.trim() || homedir())
+ipcMain.handle('files:browse', async (_e, input?: string, showHidden = false) => {
+  const requested = input?.trim() || '~'
+  if (requested !== '~' && !isAbsolute(requested)) throw new Error('请输入完整的目录路径')
+  const path = requested === '~' ? homedir() : resolve(requested)
   if (!(await stat(path)).isDirectory()) throw new Error('该路径不是文件夹')
   const folders = (await readdir(path, { withFileTypes: true }))
-    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+    .filter((entry) => entry.isDirectory() && (showHidden || !entry.name.startsWith('.')))
     .map((entry) => ({ name: entry.name, path: join(path, entry.name) }))
     .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
   const roots = process.platform === 'win32'

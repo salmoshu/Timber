@@ -24,6 +24,8 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     ['README.md', '# Resource fixture\n'], ['config.yaml', 'project_name: fixture\n'], ['package.json', '{"name":"fixture"}\n'],
     ['src/main.ts', 'export const example = 42\n'], ['notes.custom', 'A project file without a built-in format selector\n'],
     ['RUNME', 'run the resource fixture\n'], ['node_modules/not-a-project-file.yaml', 'skip: true\n'],
+    ['检查 & 输出.cjs', 'console.log("脚本执行成功"); console.error("stderr-ok"); process.exitCode = 7\n'],
+    ['slow-script', '#!/usr/bin/env node\nconsole.log("started"); setTimeout(() => console.log("late"), 12000)\n'],
     ['unopened/deep/needle-target.conf', 'full_tree_lookup=true\n'],
     ...Array.from({ length: 205 }, (_, index) => [`unopened/deep/entry-${String(index).padStart(3, '0')}.txt`, 'data\n']),
     ...Array.from({ length: 435 }, (_, index) => [`dense/part-${String(index).padStart(3, '0')}.txt`, 'data\n'])
@@ -207,6 +209,46 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     assert.equal(await run(`${filter}.getAttribute('aria-pressed')`), 'false', 'Revealing a non-document did not make source files visible')
     assert.equal(await run(`${search}.value`), '', 'The previous search hid the revealed item')
 
+    const scriptAction = '[...document.querySelectorAll(".ctx-item")].find(item => item.textContent === "执行脚本")'
+    const runMenu = async (target) => {
+      await run(`${target}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 180 })); undefined`)
+      await until(() => run(`!!(${scriptAction})`), 'Missing script action')
+      await click(scriptAction)
+      await until(() => run('!!document.querySelector(".app-dialog .btn-primary")'), 'Script confirmation did not open')
+    }
+    assert.equal(requests.some(r => r.path.endsWith('/script') && r.method === 'POST'), false)
+    await runMenu(row('检查 & 输出.cjs'))
+    assert.match(await run('document.querySelector("#dialog-description").textContent'), /检查 & 输出\.cjs.*Node\.js/s)
+    await click(query('.app-dialog [data-cancel]'))
+    assert.equal(requests.some(r => r.path.endsWith('/script') && r.method === 'POST'), false, 'Cancelled script was executed')
+    await runMenu(row('检查 & 输出.cjs'))
+    await click(query('.app-dialog .btn-primary'))
+    await until(() => run('document.querySelector(".script-output")?.dataset.status === "failed"'), 'Nonzero exit status missing')
+    assert.match(await run('document.querySelector(".script-output").textContent'), /退出码 7.*脚本执行成功.*stderr-ok/s)
+    await click(row('slow-script'))
+    await until(() => run('document.querySelector(".doc-tab.active .tab-name")?.textContent === "slow-script" && !!document.querySelector(".code-editor-host")'), 'Extensionless script tab did not open')
+    await runMenu(query('.doc-tab.active'))
+    await click(query('.app-dialog .btn-primary'))
+    await until(() => run('document.querySelector(".script-output pre")?.textContent.includes("started")'), 'Script did not stream its output')
+    await click(query('.script-stop'))
+    await until(() => run('document.querySelector(".script-output")?.dataset.status === "stopped"'), 'Stop did not cancel a running script')
+    await click(query('.script-output [aria-label="关闭输出"]'))
+    assert.equal(await run('!!document.querySelector(".script-output")'), false)
+    await click(row('检查 & 输出.cjs'))
+    await until(() => run('document.querySelector(".code-editor-host")?.dataset.codePath === "检查 & 输出.cjs" && !!document.querySelector(".code-editor-host textarea")'), 'Script editor did not open')
+    win.webContents.focus()
+    await win.webContents.executeJavaScript('document.querySelector(".code-editor-host textarea").focus()', true)
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Home', modifiers: ['control'] })
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Home', modifiers: ['control'] })
+    await win.webContents.insertText('console.log("saved draft"); ')
+    await until(() => run('!!document.querySelector(".resource-save-button")'), 'Edited script was not dirty')
+    await runMenu(query('.doc-tab.active'))
+    assert.equal(await run('document.querySelector(".app-dialog .btn-primary").textContent'), '保存并执行')
+    await click(query('.app-dialog .btn-primary'))
+    await until(() => run('document.querySelector(".script-output pre")?.textContent.includes("saved draft")'), 'Run did not use the saved draft')
+    assert.match(fs.readFileSync(path.join(project, '检查 & 输出.cjs'), 'utf8'), /saved draft/)
+    assert.equal(requests.filter(r => r.path.endsWith('/script') && r.method === 'POST').length, 3)
+
     const brand = await run(`(async () => {
       const node = document.querySelector('.tb-name')
       const fonts = await document.fonts.load('500 14px "Inter Variable"', node.textContent)
@@ -232,7 +274,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await until(() => run(`!!document.querySelector('[data-resource-name-result="unopened/deep/needle-target.conf"]')`), 'Legacy filename search did not use the cached tree')
     assert.equal(treeGets().length, legacyCount, 'Legacy browsing downloaded the recursive tree again')
     assert.ok(!requests.some(item => item.params.nameQuery), 'Legacy search should not request another recursive tree')
-    console.log('PASS: lazy resource directories, bounded pages, deep filename search and clear, selective refresh, filters, tab and recent-file reveal, legacy support and title typography')
+    console.log('PASS: lazy resource directories, bounded pages, deep filename search and clear, selective refresh, filters, tab and recent-file reveal, script execution, streaming and cancellation, legacy support and title typography')
   }
 
   app.whenReady().then(() => import(pathToFileURL(path.join(root, 'out/main/index.js')).href)).then(test)

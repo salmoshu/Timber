@@ -5,7 +5,8 @@ import { CODE_EXTS, activeWorkspaceRevision, apiFor, isDocumentTabPath, useStore
 import { DOC_FORMAT_GROUPS } from '@shared/types'
 import type { DocNode, Project, RemoteConfig, SearchResponse } from '@shared/types'
 import Chevron from './Chevron'
-import ContextMenu, { type MenuItem } from './ContextMenu'
+import type { MenuItem } from './ContextMenu'
+import { ResourceContextMenu } from './ResourceScript'
 import GitPanel from './GitPanel'
 import WorkspaceRevisionControl from './WorkspaceRevisionControl'
 import { HistoryList } from './HistoryView'
@@ -543,7 +544,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
   const workspaceRevision = useStore(activeWorkspaceRevision)
   const snapshot = !!workspaceRevision
   const tab = requestedTab === 'git' && !gitRefs || requestedTab === 'recent' && snapshot ? 'docs' : requestedTab
-  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[]; target?: { projectId: string; path: string } } | null>(null)
   const [storeRev, setStoreRev] = useState(0) // 别名/屏蔽变更后强制重渲染
   // 重连中条目的 key：连接级占位为远程 id，项目级占位为「远程id:项目id」——
   // 同一远程下的多个项目互不串扰（v0.5.7 修复点一个项目、全部转圈的问题）
@@ -1040,7 +1041,8 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
         bump()
       }
     })
-    setMenu({ x: e.clientX, y: e.clientY, items })
+    const target = node.type === 'doc' && !exactBlocked ? { projectId: active.id, path: node.path } : undefined
+    setMenu({ x: e.clientX, y: e.clientY, items, target })
   }
 
   const rootPage = resourceTree.directories['']
@@ -1442,7 +1444,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
       {section === 'history' && <HistoryList key={active?.id} />}
 
       {menu && (
-        <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />
+        <ResourceContextMenu {...menu} onClose={() => setMenu(null)} />
       )}
     </aside>
   )

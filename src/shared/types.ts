@@ -546,7 +546,7 @@ export interface TimberBridge {
   codeDocumentSymbols(document: CodeDocumentRef): Promise<CodeSymbol[]>
   codeSwitchSourceHeader(document: CodeDocumentRef): Promise<CodeLocation | null>
   codeWorkspaceSymbols(rootPath: string, query: string, languageId?: CodeLanguageId): Promise<CodeSymbol[]>
-  browseLocal(path?: string): Promise<{ path: string; parent: string; home: string; roots: string[]; folders: { name: string; path: string }[] }>
+  browseLocal(path?: string, showHidden?: boolean): Promise<{ path: string; parent: string; home: string; roots: string[]; folders: { name: string; path: string }[] }>
   pathExists(path: string): Promise<boolean>
   revealPath(p: string): Promise<void>
   /** 将 HTTP(S) / data URL 图片复制到系统剪贴板 */

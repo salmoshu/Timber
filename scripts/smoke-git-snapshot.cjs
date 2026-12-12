@@ -186,7 +186,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     console.log('snapshot smoke: Monaco')
     await run(`${query(treeFile('README.md'))}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 120 })); undefined`)
     await wait(`!!${query('.ctx-menu')}`, 'Snapshot context menu did not open')
-    assert.equal(await run(`[...document.querySelectorAll('.ctx-item')].some(node => ['重命名', '删除…', '新建文件'].includes(node.textContent))`), false)
+    assert.equal(await run(`[...document.querySelectorAll('.ctx-item')].some(node => ['重命名', '删除…', '新建文件', '执行脚本'].includes(node.textContent))`), false)
     await run('document.body.click()')
     assert.equal(fs.readFileSync(path.join(project, 'README.md'), 'utf8'), '# Working tree\n\n![icon](assets/icon.svg)\n')
     console.log('snapshot smoke: resource checks passed')

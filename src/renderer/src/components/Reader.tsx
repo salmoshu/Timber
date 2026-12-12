@@ -25,7 +25,7 @@ const WordView = lazy(() => import('./WordView'))
 const scrollMem = new Map<string, number>()
 
 /** This mounts inside the keyed reader body, so every new tab gets a paint before editor setup. */
-function AfterTabPaint({ children }: { children: ReactNode }) {
+function AfterTabPaint({ children, quiet }: { children: ReactNode; quiet?: boolean }) {
   const [ready, setReady] = useState(false)
   useEffect(() => {
     let task = 0
@@ -43,7 +43,7 @@ function AfterTabPaint({ children }: { children: ReactNode }) {
       clearTimeout(fallback)
     }
   }, [])
-  return ready ? children : <div className="re-hint reader-preparing" role="status">正在准备正文…</div>
+  return ready ? children : <div className="re-hint reader-preparing" hidden={quiet} role="status">{!quiet && '正在准备正文…'}</div>
 }
 
 /** 在 .prose 内查找关键词首个出现处，滚动并短暂高亮 */
@@ -59,6 +59,7 @@ function locateKeyword(keyword: string): boolean {
 }
 
 export default function Reader() {
+  const [markdownLoading, setMarkdownLoading] = useState(false)
   const [marginExpanded, setMarginExpanded] = useState(false)
   const [marginHidden, setMarginHidden] = useState(false)
   const [marginWidth, setMarginWidth] = useState(238)
@@ -137,7 +138,7 @@ export default function Reader() {
         return
       }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && ['f', 'h'].includes(e.key.toLowerCase())) {
-        if (!useStore.getState().activeDoc || document.querySelector('.paged-preview')) return
+        if (!useStore.getState().activeDoc || document.querySelector('.paged-preview, [aria-modal="true"]')) return
         e.preventDefault()
         setFindReplace(e.key.toLowerCase() === 'h')
         setFindOpen(true)
@@ -341,13 +342,14 @@ export default function Reader() {
         ref={proseWrapRef}
         key={`${activeProjectId}/${activeTabId}/${activeDoc.path}`}
       >
-        <AfterTabPaint>
+        <AfterTabPaint quiet={!!isMd && mode === 'read'}>
         {paged && isMd ? (
           pagedEdit ? (
             // 对照编辑（v0.6.11）：左侧所见即所得编辑，右侧 A4 分页实时重排
             <div className="paged-split">
               <div className="paged-editor-col">
                 <MarkdownView
+                  onLoadingChange={setMarkdownLoading}
                   annotations={annotations}
                   onSelectAnn={() => {
                     setMarginExpanded(true)
@@ -378,6 +380,7 @@ export default function Reader() {
           <EditorPane />
         ) : isMd ? (
           <MarkdownView
+            onLoadingChange={setMarkdownLoading}
             annotations={annotations}
             onSelectAnn={() => {
               setMarginExpanded(true)
@@ -428,7 +431,7 @@ export default function Reader() {
         />
       </div>}
       </div>
-      {isMd && !activeDoc.readOnly && !paged && <WritingStatus />}
+      {isMd && <WritingStatus loading={markdownLoading && mode === 'read'} minimal={!!activeDoc.readOnly || paged} />}
     </div>
   )
 }

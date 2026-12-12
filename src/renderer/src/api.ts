@@ -27,7 +27,7 @@ export interface ApiOpts {
 }
 
 async function readNdjson<T>(response: Response, { onEvent, signal }: ApiOpts): Promise<T> {
-  if (!response.body) throw new Error('AI 服务未返回过程流')
+  if (!response.body) throw new Error('服务未返回过程流')
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
@@ -63,7 +63,7 @@ async function readNdjson<T>(response: Response, { onEvent, signal }: ApiOpts): 
         break
       }
     }
-    if (!hasResult) throw new Error('AI 服务连接中断，请重试')
+    if (!hasResult) throw new Error('服务连接中断，请重试')
     return result as T
   } finally {
     signal?.removeEventListener('abort', cancel)

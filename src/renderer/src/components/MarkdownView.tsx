@@ -21,6 +21,7 @@ import { isLongDocument, MARKDOWN_PARSE_OPTIONS, parseLongMarkdown } from '../ut
 interface Props {
   annotations: Annotation[]
   onSelectAnn: (id: string) => void
+  onLoadingChange: (loading: boolean) => void
 }
 
 const normSlashes = (path: string): string => path.replace(/\\/g, '/')
@@ -302,7 +303,7 @@ function muyaWritingOptions() {
   return { autoPairBracket: preferences.autoPairBracket, autoPairQuote: preferences.autoPairQuote, autoPairMarkdownSyntax: preferences.autoPairMarkdownSyntax }
 }
 
-function MarkdownView({ annotations, onSelectAnn }: Props) {
+function MarkdownView({ annotations, onSelectAnn, onLoadingChange }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const refreshRef = useRef<() => void>(() => undefined)
   const annotationsRef = useRef(annotations)
@@ -312,7 +313,6 @@ function MarkdownView({ annotations, onSelectAnn }: Props) {
   const [diagram, setDiagram] = useState<IPreviewDiagramPayload | null>(null)
   const [codeViewer, setCodeViewer] = useState<CodeViewerInfo | null>(null)
   const [error, setError] = useState('')
-  const [progressive, setProgressive] = useState(false)
   const docPath = useStore((state) => state.activeDoc?.path)
   const projectId = useStore((state) => state.activeProjectId)
   const tabId = useStore((state) => state.activeTabId)
@@ -350,7 +350,7 @@ function MarkdownView({ annotations, onSelectAnn }: Props) {
     const before = useStore.getState()
     // When returning from source mode with edits, keep its single undo boundary.
     const shouldBatch = (draft: string): boolean => isLongDocument(draft) && (!saved || saved.draft === draft)
-    setProgressive(shouldBatch(before.draft))
+    onLoadingChange(shouldBatch(before.draft))
     host.setAttribute('aria-busy', 'true')
     void rawBaseFor(projectId).then(async (rawBase) => {
       if (disposed || !isActive(useStore.getState())) return
@@ -417,7 +417,7 @@ function MarkdownView({ annotations, onSelectAnn }: Props) {
       if (appliedDraft !== initialMarkdown) muya.setContent(appliedDraft)
       host.setAttribute('aria-busy', 'false')
       delete host.dataset.loadingStage
-      setProgressive(false)
+      onLoadingChange(false)
       const runtime = createMuyaRuntime(muya)
       registerMarkdownEditor(runtime)
       let frame = 0
@@ -595,21 +595,21 @@ function MarkdownView({ annotations, onSelectAnn }: Props) {
       initializing = null
       host.setAttribute('aria-busy', 'false')
       delete host.dataset.loadingStage
-      setProgressive(false)
+      onLoadingChange(false)
       setError(cause instanceof Error ? cause.message : String(cause))
     })
     return () => {
       disposed = true
+      onLoadingChange(false)
       controller.abort()
       initializing?.destroy()
       disposeEditor?.()
       host.replaceChildren()
     }
-  }, [docPath, projectId, tabId, dark])
+  }, [docPath, projectId, tabId, dark, onLoadingChange])
 
   const closeOverlays = useCallback(() => { setLightbox(null); setDiagram(null) }, [])
   return <>
-    {progressive && <div className="markdown-progress" role="status">正在加载长文档，可继续切换标签</div>}
     <div className="markdown-editor" ref={hostRef}>
       {error && <div className="re-error timber-editor-error">
         <div className="re-error-icon">⚠</div>

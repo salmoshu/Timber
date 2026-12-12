@@ -28,7 +28,7 @@ export default function ContextMenu({ x, y, items, onClose }: Props) {
     const nx = Math.min(x, window.innerWidth - r.width - 8)
     const ny = y + r.height > window.innerHeight - 8 ? Math.max(8, y - r.height - 22) : y
     setPos({ x: Math.max(8, nx), y: ny })
-  }, [x, y])
+  }, [x, y, items.length])
 
   useEffect(() => {
     const onDoc = (e: MouseEvent) => {

@@ -92,7 +92,15 @@ export function MarkdownInsertPalette() {
   </>
 }
 
-export function WritingStatus() {
+export function WritingStatus({ loading, minimal }: { loading: boolean; minimal: boolean }) {
+  if (minimal && !loading) return null
+  return <div className="writing-status" aria-label="文档状态">
+    {!minimal && <WritingStats loading={loading} />}
+    {loading && <span className="markdown-progress" role="status">文档加载中...</span>}
+  </div>
+}
+
+function WritingStats({ loading }: { loading: boolean }) {
   const draft = useStore((s) => s.draft)
   const deferred = useDeferredValue(draft)
   const stats = useMemo(() => documentStats(deferred), [deferred])
@@ -126,13 +134,13 @@ export function WritingStatus() {
     }
   }, [])
   const selected = useMemo(() => selection ? documentStats(selection) : null, [selection])
-  return <div className="writing-status" aria-label="文档统计">
+  return <>
     <span>{mode === 'source' ? `第 ${cursor.line} 行，第 ${cursor.column} 列` : 'Markdown'}</span>
     <span title="中日韩文字按字统计，其他文字按词统计">{selected ? `选中 ${selected.words} / ` : ''}{stats.words.toLocaleString()} 字词</span>
     <span>{stats.characters.toLocaleString()} 字符</span>
     <span>约 {stats.minutes} 分钟</span>
     {stats.tasks > 0 && <span>任务 {stats.completed}/{stats.tasks}</span>}
     <span className="writing-toolbar-spacer" />
-    <span className={dirty ? 'writing-unsaved' : ''}>{saving ? '保存中…' : dirty ? '未保存' : '已保存'}</span>
-  </div>
+    {!loading && <span className={dirty ? 'writing-unsaved' : ''}>{saving ? '保存中…' : dirty ? '未保存' : '已保存'}</span>}
+  </>
 }
