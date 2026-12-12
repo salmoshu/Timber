@@ -357,6 +357,9 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       checks.push('non-Markdown drafts stay local until manual save, and survive switching tabs')
 
       const svgMode = "document.querySelector('.reader-mode-switch')"
+      // Monaco may soft-wrap this single XML line on a narrow CI display.
+      // Repaint also happens after Timber has already marked the draft dirty.
+      const svgSource = () => evaluate("document.querySelector('.code-editor-host .view-lines')?.textContent.replace(/\\u00a0/g, ' ')")
       const svgRendered = width => evaluate(`(() => {
         const image = document.querySelector('.svg-preview-image')
         return image?.naturalWidth === ${width} && !image.hidden && image.src.startsWith('blob:')
@@ -366,7 +369,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       check(await evaluate(`${svgMode}.getAttribute('aria-checked') === 'false'`), 'SVG preview mode was not marked active')
       await evaluate(`${svgMode}.click()`)
       await waitCodePath('image.SVG')
-      await wait(() => evaluate("document.querySelector('.code-editor-host .view-line')?.textContent.includes('图标')"), 'SVG source did not display UTF-8 XML')
+      await wait(async () => await svgSource() === svg, 'SVG source did not display the complete UTF-8 XML')
       check(await evaluate(`${svgMode}.getAttribute('aria-checked') === 'true'`), 'SVG source mode was not marked active')
       const edited = svg.replace('width="12" height="12"', 'width="24" height="12"')
       await evaluate("document.querySelector('.code-editor-host textarea').focus()")
@@ -377,14 +380,13 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       key('Right', ['shift'])
       await win.webContents.insertText('24')
       await wait(() => evaluate("!!document.querySelector('.resource-save-button')"), 'Editing SVG did not mark the tab as dirty')
-      const editorSvg = await evaluate("document.querySelector('.code-editor-host .view-lines').textContent.replace(/\\u00a0/g, ' ')")
-      check(editorSvg === edited, 'SVG edit fixture did not replace the source: ' + JSON.stringify(editorSvg))
+      await wait(async () => await svgSource() === edited, 'SVG edit did not update the displayed XML')
       await evaluate(`${svgMode}.click()`)
       await wait(() => svgRendered(24), 'SVG preview did not use the unsaved draft')
       check(fs.readFileSync(svgFile, 'utf8') === svg, 'Previewing SVG saved changes without asking')
       await evaluate(`${svgMode}.click()`)
       await waitCodePath('image.SVG')
-      await wait(() => evaluate(`document.querySelector('.code-editor-host .view-line')?.textContent.includes('width="24"')`), 'Returning to SVG source lost the draft')
+      await wait(async () => await svgSource() === edited, 'Returning to SVG source lost the draft')
       await evaluate("document.querySelector('.resource-save-button').click()")
       await wait(() => fs.readFileSync(svgFile, 'utf8') === edited, 'Manual SVG save did not write the draft')
       check(await openFile('broken.svg'), 'Malformed SVG was not in the tree')
