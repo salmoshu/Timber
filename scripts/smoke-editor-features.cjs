@@ -109,19 +109,31 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await cellEvent(1, 1, 'mouseover')
       await until(`[...document.querySelectorAll(".mu-table-drag-container")].filter(n=>n.style.opacity==="1").length===2`, 'Did not see both row and column handles')
     }
-    const clickGrip = async axis => {
-      await new Promise(r => setTimeout(r, 180))
-      const point = await run(`(() => {
-        const rect = document.querySelector('${grip(axis)}').getBoundingClientRect()
-        return {x: Math.round(rect.left+rect.width/2), y: Math.round(rect.top+rect.height/2)}
-      })()`)
+    const clickGrip = async (axis, location) => {
+      let point
+      await wait(async () => {
+        point = await run(`(() => {
+          const handle = document.querySelector('${grip(axis)}')
+          const rect = handle.getBoundingClientRect()
+          const x = Math.round(rect.left + rect.width / 2)
+          const y = Math.round(rect.top + rect.height / 2)
+          return handle.contains(document.elementFromPoint(x, y)) ? {x, y} : null
+        })()`)
+        return !!point
+      }, 'No clickable table handle at ' + axis)
       for (const type of ['mouseMove','mouseDown','mouseUp'])
         win.webContents.sendInputEvent({type, ...point, button:'left', clickCount:1})
+      // The hidden cell menu retains both row and column actions while the
+      // native mouse events are queued. Only interact with the visible grip menu.
+      const item = '.mu-float-wrapper.mu-table-bar-tools [data-location="' + location + '"]'
+      await until(`(() => {
+        const action = document.querySelector('${item}')
+        return action?.closest('.mu-float-wrapper').style.opacity === '1' && !action.closest('.mu-cell-actions')
+      })()`, 'Table handle menu missing for ' + axis)
+      await click(item)
     }
     await hover()
-    await clickGrip('right')
-    await until('!!document.querySelector(\'.mu-table-bar-tools [data-target="row"]\')', 'Row handle menu missing')
-    await click('.mu-table-bar-tools [data-location="next"]')
+    await clickGrip('right', 'next')
     await until('document.querySelectorAll(".mu-table-cell").length===8', 'Insert row via handle failed')
     await cellEvent(2, 1, 'contextmenu', 2)
     await until('document.querySelectorAll(".mu-cell-actions li.item").length===6', 'Row or column actions missing from cell menu')
@@ -129,9 +141,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await click('.mu-cell-actions [data-target="row"][data-label="remove"]')
     await until('document.querySelectorAll(".mu-table-cell").length===6', 'Remove row failed')
     await hover()
-    await clickGrip('bottom')
-    await until('!!document.querySelector(\'.mu-table-bar-tools [data-location="right"]\')', 'Column handle menu missing')
-    await click('.mu-table-bar-tools [data-location="right"]')
+    await clickGrip('bottom', 'right')
     await until('document.querySelectorAll(".mu-table-cell").length===9', 'Insert column via handle failed')
     await cellEvent(2, 2, 'contextmenu', 2)
     await click('.mu-cell-actions [data-target="column"][data-label="remove"]')
