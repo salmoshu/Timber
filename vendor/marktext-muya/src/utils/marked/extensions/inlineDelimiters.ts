@@ -2,6 +2,7 @@ import type { MarkedExtension, Token, Tokens } from 'marked';
 import type { IDelimiterRun, IDelimiterSpan } from '../../delimiters';
 import { Lexer, Tokenizer } from 'marked';
 import { codePointBefore, codePointCharAt, delimiterFlanking, isCjkLabelCloser, pairDelimiters } from '../../delimiters';
+import { generateGithubSlug, readSectionLink } from '../../slug';
 
 interface IBoundaryChars {
     before: string;
@@ -166,6 +167,17 @@ export default function inlineDelimitersExtension(cjkEmphasis = true): MarkedExt
             link(src) {
                 if (src[0] !== '[' && !src.startsWith('!['))
                     return undefined;
+                const section = src.startsWith('[[') && readSectionLink(src);
+                if (section) {
+                    return {
+                        type: 'link',
+                        raw: section.raw,
+                        href: '#' + (generateGithubSlug(section.heading) || 'heading'),
+                        title: null,
+                        text: section.text,
+                        tokens: withLabelEdges(this.lexer, () => this.lexer.inlineTokens(section.text)),
+                    };
+                }
                 return withLabelEdges(this.lexer, () => Tokenizer.prototype.link.call(this, src));
             },
             reflink(src, links) {

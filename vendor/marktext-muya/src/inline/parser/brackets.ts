@@ -4,6 +4,7 @@ import type { ILinkTail } from './linkDestination';
 import type { InlineRules } from './rules';
 import type { IInlineFeatures } from './types';
 import { isPunctuationEscape } from '../../utils/markdownEscape';
+import { readSectionLink } from '../../utils/slug';
 import { normalizeReferenceLabel } from '../referenceLabel';
 import { atomicExtensionLength } from './atomicExtension';
 import { CodeSpanScanner } from './codeSpan';
@@ -20,7 +21,12 @@ interface IBracketContent {
     backlash: { first: string; second: string };
 }
 
-type InlineMatch = IBracketContent & { srcAndTitle: string; tail: ILinkTail } & ({ type: 'image' } | { type: 'link' });
+type InlineMatch = IBracketContent & {
+    srcAndTitle: string;
+    tail: ILinkTail;
+    sectionPrefix?: string;
+    view?: 'card' | 'preview';
+} & ({ type: 'image' } | { type: 'link' });
 type ReferenceMatch = IBracketContent & { label: string; isFullLink: boolean } & ({ type: 'reference_image' } | { type: 'reference_link' });
 export type BracketMatch = InlineMatch | ReferenceMatch;
 export type ImageMatch = BracketMatch & { type: 'image' | 'reference_image' };
@@ -46,6 +52,21 @@ function splitBackslashes(source: string) {
 }
 
 function readTail(source: string, opener: IOpener, end: number, labels: Labels): BracketMatch | null {
+    // Only a complete outer pair can become a section reference. Backticks,
+    // escaped openers and images are already handled by the bracket scanner.
+    if (!opener.image && source[opener.start] === '[' && source[end - 1] === ']' && source[end + 1] !== '(') {
+        const match = readSectionLink(source.slice(opener.index, end + 1));
+        if (match && match.raw.length === end + 1 - opener.index) {
+            const description = match.text;
+            const href = '#' + match.heading;
+            return {
+                type: 'link', raw: match.raw,
+                description, alt: description, backlash: { first: '', second: '' },
+                sectionPrefix: source.slice(opener.index, end - 1 - description.length),
+                tail: { src: href, title: '', length: 0 }, srcAndTitle: href,
+            };
+        }
+    }
     if (source[end + 1] !== '(' && labels.size === 0)
         return null;
     const description = source.slice(opener.start, end);
@@ -134,6 +155,13 @@ export class BracketScanner {
                     continue;
                 const match = readTail(source, opener, i, labels);
                 if (match) {
+                    if (match.type === 'link') {
+                        const suffix = /^<!--timber-link:(card|preview)-->/.exec(source.slice(opener.index + match.raw.length));
+                        if (suffix) {
+                            match.view = suffix[1] as 'card' | 'preview';
+                            match.raw += suffix[0];
+                        }
+                    }
                     this._matches.set(window.absolute(opener.index), match);
                     this._tails.set(window.absolute(i), window.absolute(opener.index + match.raw.length));
                     i = opener.index + match.raw.length - 1;

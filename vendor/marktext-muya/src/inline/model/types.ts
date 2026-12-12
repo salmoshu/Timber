@@ -163,6 +163,7 @@ export type ImageToken = IBaseToken & {
 export type LinkToken = IBaseToken & {
     type: 'link';
     marker: string;
+    view?: 'card' | 'preview';
     hrefAndTitle: string;
     href: string;
     title: string;

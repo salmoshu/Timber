@@ -48,7 +48,7 @@ export interface ResourceTreeInvalidation {
   paths?: string[]
 }
 
-function invalidateResourceTree(projectId: string, paths?: string[]): void {
+export function invalidateResourceTree(projectId: string, paths?: string[]): void {
   window.dispatchEvent(new CustomEvent<ResourceTreeInvalidation>(RESOURCE_TREE_INVALIDATED, { detail: { projectId, paths } }))
 }
 

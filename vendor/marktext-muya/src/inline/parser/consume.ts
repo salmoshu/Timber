@@ -230,6 +230,7 @@ export function consumeImage(state: ILexState, match: ImageMatch): void {
 }
 
 export function consumeLink(state: ILexState, match: LinkMatch): void {
+    const marker = match.type === 'link' && match.sectionPrefix || '[';
     const common = {
         raw: match.raw,
         parent: state.tokens,
@@ -238,7 +239,7 @@ export function consumeLink(state: ILexState, match: LinkMatch): void {
         children: state.parseFrame(match.description, {
             profile: BLOCK_PROFILES.inline,
             inlineRules: state.inlineRules,
-            pos: state.pos + 1,
+            pos: state.pos + marker.length,
             top: false,
             labels: state.labels,
             options: state.options,
@@ -253,7 +254,8 @@ export function consumeLink(state: ILexState, match: LinkMatch): void {
         state.tokens.push({
             ...common,
             type: 'link',
-            marker: '[',
+            marker,
+            ...(match.view ? { view: match.view } : {}),
             hrefAndTitle: match.srcAndTitle + match.backlash.second,
             href: match.tail.src,
             title: match.tail.title,

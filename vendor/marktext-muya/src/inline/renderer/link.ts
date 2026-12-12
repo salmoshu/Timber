@@ -23,6 +23,25 @@ export default function link(
             ? className
             : CLASS_NAMES.MU_LINK_IN_BRACKET;
     const { start, end } = token.range;
+    if (token.marker.startsWith('[[') || token.view) {
+        // Keep the original source in the DOM so caret offsets, undo and
+        // copy/paste stay in sync even when only the alias is visible.
+        const labelStart = start + token.marker.length;
+        const labelEnd = labelStart + token.anchor.length;
+        const view = token.view;
+        return [
+            h(`span.${className}.${CLASS_NAMES.MU_REMOVE}`, this.highlight(h, block, start, labelStart, token)),
+            h(`span.${CLASS_NAMES.MU_INLINE_RULE}.${CLASS_NAMES.MU_LINK}`, {
+                props: hyperlinkProps(token.href, token.title),
+                dataset: sourceDataset(token),
+                attrs: view ? { 'data-link-view': view, 'data-destination': token.href } : {},
+            }, [
+                ...childNodes(token.children),
+                ...(view === 'preview' ? [h('span.timber-link-preview', { attrs: { contenteditable: 'false' } })] : []),
+            ]),
+            h(`span.${className}.${CLASS_NAMES.MU_REMOVE}`, this.highlight(h, block, labelEnd, end, token)),
+        ];
+    }
     const firstMiddleBracket = this.highlight(h, block, start, start + 3, token);
 
     const firstBracket = this.highlight(h, block, start, start + 1, token);
@@ -79,6 +98,7 @@ export default function link(
                     `a.${CLASS_NAMES.MU_NO_TEXT_LINK}.${CLASS_NAMES.MU_INLINE_RULE}`,
                     {
                         props: hyperlinkProps(token.href + encodeURI(token.backlash.second), token.title, '_blank'),
+                        dataset: sourceDataset(token),
                     },
                     [
                         ...hrefContent,

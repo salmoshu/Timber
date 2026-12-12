@@ -1,11 +1,31 @@
 .mu-table-bar-tools {
-    min-width: 160px;
+    min-width: 232px;
+    border-radius: 9px;
 }
+
+.mu-table-bar-tools > .mu-table-bar-tools { max-height: min(450px, 80vh); overflow-y: auto; }
+.mu-table-bar-tools ul.mu-cell-actions {
+    display: grid;
+    grid-template-rows: repeat(3, auto);
+    grid-auto-flow: column;
+    gap: 2px 5px;
+    padding: 2px 6px 7px;
+}
+.mu-table-bar-tools .mu-cell-actions li.item {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 5px;
+    line-height: 28px;
+}
+.mu-table-bar-tools .mu-cell-actions li.item[data-label='remove'] { margin-top: 0; color: var(--danger, #c64155); }
+.mu-table-bar-tools .mu-cell-actions li.item[data-label='remove']::before { display: none; }
+.mu-table-bar-tools .mu-table-paint-palette { justify-content: space-between; }
 
 .mu-table-bar-tools ul,
 .mu-table-bar-tools li {
     margin: 0;
     padding: 0;
+    list-style: none;
 }
 
 .mu-table-bar-tools ul {
@@ -66,6 +86,7 @@
 .mu-table-bar-tools li.mu-table-paint-switch { display: flex; margin: 1px 8px 0; gap: 3px; }
 .mu-table-paint-switch button {
     flex: 1;
+    white-space: nowrap;
     padding: 4px 6px;
     color: var(--editor-color);
     background: transparent;

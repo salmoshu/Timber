@@ -12,7 +12,7 @@ import { useStore } from '../store'
 import { indentMarkdown, pairMarkdown, smartEnter } from '../utils/markdownEditing'
 import { formattingShortcut, MARKDOWN_COMMAND_EVENT, type MarkdownCommandRequest } from '../utils/markdownCommands'
 import { useWritingPreferences } from '../utils/writingPreferences'
-import { clipboardImageFiles, saveMarkdownImages } from '../utils/markdownImages'
+import { clipboardFiles, saveMarkdownFiles } from '../utils/markdownImages'
 import { applyCodeMirrorCommand, applyCodeMirrorEdit, createSourceRuntime } from '../utils/sourceEditorRuntime'
 import { getMarkdownEditor, registerMarkdownEditor } from '../utils/markdownEditorRuntime'
 import { isLongDocument } from '../utils/parseLongMarkdown'
@@ -119,45 +119,45 @@ export default function EditorPane() {
       }
     })
 
-    const insertImages = async (files: File[]): Promise<void> => {
+    const insertFiles = async (files: File[]): Promise<void> => {
       const state = useStore.getState()
-      if (!state.activeProjectId || !state.activeDoc) return
+      if (!isMarkdown || readOnly || !state.activeProjectId || !state.activeDoc) return
       const value = cm.getValue()
       const start = cm.indexFromPos(cm.getCursor('from'))
       const end = cm.indexFromPos(cm.getCursor('to'))
       const currentTab = state.activeTabId
       try {
-        const markdown = await saveMarkdownImages(files, state.activeProjectId, state.activeDoc.path)
+        const markdown = await saveMarkdownFiles(files, state.activeProjectId, state.activeDoc.path)
         if (cmRef.current !== cm || useStore.getState().activeTabId !== currentTab || cm.getValue() !== value) {
-          state.toast('info', '图片已保存到文档旁的 assets 目录；编辑位置已变化，请从目录插入')
+          state.toast('info', '编辑位置已变化，附件已保存到文档旁的 resources 目录')
           return
         }
         applyCodeMirrorEdit(cm, { start, end, text: markdown, selectionStart: start + markdown.length, selectionEnd: start + markdown.length })
       } catch (error) {
-        state.toast('err', `图片插入失败：${error instanceof Error ? error.message : error}`)
+        state.toast('err', `附件插入失败：${error instanceof Error ? error.message : error}`)
       }
     }
 
-    const onImages = (event: Event): void => { void insertImages((event as CustomEvent<File[]>).detail) }
+    const onImages = (event: Event): void => { void insertFiles((event as CustomEvent<File[]>).detail) }
     const onCommand = (event: Event): void => {
       if (isMarkdown) applyCodeMirrorCommand(cm, (event as CustomEvent<MarkdownCommandRequest>).detail)
     }
     const onPaste = (event: ClipboardEvent): void => {
       if (!isMarkdown) return
-      const files = clipboardImageFiles(event.clipboardData)
+      const files = clipboardFiles(event.clipboardData)
       if (files.length) {
         event.preventDefault()
         event.stopPropagation()
-        void insertImages(files)
+        void insertFiles(files)
       }
     }
     const onDrop = (event: DragEvent): void => {
       if (!isMarkdown) return
-      const files = Array.from(event.dataTransfer?.files ?? []).filter((file) => file.type.startsWith('image/'))
+      const files = clipboardFiles(event.dataTransfer)
       if (files.length) {
         event.preventDefault()
         event.stopPropagation()
-        void insertImages(files)
+        void insertFiles(files)
       }
     }
     const onDragOver = (event: DragEvent): void => {

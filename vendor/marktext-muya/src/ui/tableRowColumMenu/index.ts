@@ -1,6 +1,7 @@
 import type { VNode } from 'snabbdom';
 import type TableBodyCell from '../../block/gfm/table/cell';
 import type TableInner from '../../block/gfm/table/table';
+import type { ITableSelectionRange } from '../../selection/types';
 import type { TableCellPaint } from '../../state/tableCellPaint';
 
 import type { Muya } from '../../index';
@@ -39,7 +40,8 @@ export class TableRowColumMenu extends BaseFloat {
     private _oldVNode: VNode | null = null;
     private _tableInfo: ITableInfo | null = null;
     private _block: TableBodyCell | null = null;
-    private _paintScope: 'row' | 'column' = 'row';
+    private _paintScope: 'cell' | 'row' | 'column' = 'cell';
+    private _selection: ITableSelectionRange | null = null;
     private _tableBarContainer: HTMLDivElement = document.createElement('div');
 
     constructor(muya: Muya, options = {}) {
@@ -55,6 +57,7 @@ export class TableRowColumMenu extends BaseFloat {
     override listen() {
         super.listen();
         const { eventCenter, domNode } = this.muya;
+        eventCenter.attachDOMEvent(this.container!, 'mousedown', event => event.preventDefault());
         eventCenter.attachDOMEvent(domNode, 'contextmenu', (event) => {
             if (!this.muya.canMutate || !(event instanceof MouseEvent) || !(event.target instanceof Element))
                 return;
@@ -66,7 +69,15 @@ export class TableRowColumMenu extends BaseFloat {
             event.stopPropagation();
             this._block = block;
             this._tableInfo = { barType: 'cell' };
-            this._paintScope = 'row';
+            this.muya.ui.hideAllFloatTools();
+            this._paintScope = 'cell';
+            const selection = this.muya.getSelection();
+            const range = selection?.kind === 'table' && selection.context.table === block.table
+                ? selection.context.range : null;
+            this._selection = range && block.rowOffset >= range.startRow && block.rowOffset <= range.endRow
+                && block.columnOffset >= range.startColumn && block.columnOffset <= range.endColumn ? range : null;
+            if (!this._selection)
+                this.muya.editor.selection.table.clear();
             this.show({
                 contextElement: cell,
                 getBoundingClientRect: () => event.clientX || event.clientY
@@ -80,6 +91,8 @@ export class TableRowColumMenu extends BaseFloat {
                 if (reference) {
                     this._tableInfo = tableInfo;
                     this._block = block;
+                    this._selection = null;
+                    this._paintScope = tableInfo.barType === 'right' ? 'row' : 'column';
                     this.show(reference);
                     this.render();
                 }
@@ -94,7 +107,7 @@ export class TableRowColumMenu extends BaseFloat {
         const { _tableInfo: tableInfo, _oldVNode: oldVNode, _tableBarContainer: tableBarContainer } = this;
         const { i18n } = this.muya;
         const barType = tableInfo!.barType;
-        const renderArray: MenuItem[] = barType === 'cell' ? [] : toolList[barType];
+        const renderArray: MenuItem[] = barType === 'cell' ? [...toolList.right, ...toolList.bottom] : toolList[barType];
         const children = renderArray.map((item) => {
             const { label } = item;
 
@@ -105,6 +118,8 @@ export class TableRowColumMenu extends BaseFloat {
                 {
                     dataset: {
                         label: item.action,
+                        target: item.target,
+                        location: item.location,
                     },
                     on: {
                         click: (event) => {
@@ -116,18 +131,26 @@ export class TableRowColumMenu extends BaseFloat {
             );
         });
 
-        const row = barType === 'right' || barType === 'cell' && this._paintScope === 'row';
-        const scope = row ? 'row' : 'column';
+        const scope = this._paintScope;
         const paintControls = (property: keyof TableCellPaint) => {
             const name = i18n.t(property === 'background'
-                ? row ? 'Row Background' : 'Column Background'
-                : row ? 'Row Text Color' : 'Column Text Color');
+                ? scope === 'cell' ? 'Cell Background' : scope === 'row' ? 'Row Background' : 'Column Background'
+                : scope === 'cell' ? 'Cell Text Color' : scope === 'row' ? 'Row Text Color' : 'Column Text Color');
             const choose = (event: Event, color?: string) => {
                 event.preventDefault();
                 event.stopPropagation();
                 const cell = this._block;
                 if (cell?.outMostBlock) {
-                    cell.table.paintBand(scope, row ? cell.rowOffset : cell.columnOffset, property, color);
+                    const range = this._selection ?? {
+                        startRow: cell.rowOffset, endRow: cell.rowOffset,
+                        startColumn: cell.columnOffset, endColumn: cell.columnOffset,
+                    };
+                    const target = scope === 'row'
+                        ? { ...range, startColumn: 0, endColumn: cell.table.columnCount - 1 }
+                        : scope === 'column'
+                            ? { ...range, startRow: 0, endRow: cell.table.rowCount - 1 }
+                            : range;
+                    cell.table.paintCells(target, property, color);
                 }
                 this.hide();
             };
@@ -147,16 +170,19 @@ export class TableRowColumMenu extends BaseFloat {
                 ]),
             ]);
         };
-        const switches = barType === 'cell' ? [h('li.mu-table-paint-switch', ['row', 'column'].map((target) =>
+        const switches = barType === 'cell' ? [h('li.mu-table-paint-switch', (['cell', 'row', 'column'] as const).map((target) =>
             h('button', {
                 attrs: { type: 'button', 'aria-pressed': String(target === scope), 'data-paint-scope': target },
                 on: { click: (event) => {
                     event.stopPropagation();
-                    this._paintScope = target === 'row' ? 'row' : 'column';
+                    this._paintScope = target;
                     this.render();
                 } },
-            }, i18n.t(target === 'row' ? 'Entire Row' : 'Entire Column'))))] : [];
-        const vnode = h('ul', [...children, ...switches, paintControls('background'), paintControls('foreground')]);
+            }, i18n.t(target === 'cell' ? 'Selected Cells' : target === 'row' ? 'Entire Row' : 'Entire Column'))))] : [];
+        const actions = barType === 'cell'
+            ? [h('li', [h('ul.mu-cell-actions', children)])]
+            : children;
+        const vnode = h('ul', [...actions, ...switches, paintControls('background'), paintControls('foreground')]);
 
         if (oldVNode)
             patch(oldVNode, vnode);

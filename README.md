@@ -47,6 +47,8 @@ Timber 默认在启动时检查更新，发现新版本就提示。Windows 可�
 
 在工作区的文件树、最近文件或标签页中，右键受支持的脚本并选择「执行脚本」。确认文件、解释器和工作目录后，Timber 会在项目所在的本机、WSL 或远程环境中运行，并在下方显示输出和停止按钮。未保存的修改需先确认「保存并执行」。请仅运行可信脚本，项目所在环境需已安装对应解释器。Git 历史快照保持只读。
 
+在 Markdown 中写 `[[#章节名|显示文字]]` 即可跳到同一篇文档的章节。悬停网页链接可编辑链接或切换标题、卡片和预览视图。右键表格选区能单独为选中单元格着色。粘贴或拖入的图片和文档分别保存在当前 Markdown 旁的 `./resources/imgs/` 与 `./resources/docs/`。
+
 Markdown 支持所见即所得、源码、表格、公式、Mermaid、批注和 A4 分页。可导出 HTML、PDF、Word 或长图。代码编辑器默认提供本地符号跳转、引用与补全，覆盖 Go、Rust、Python、C/C++、JS/TS、React、Vue、Svelte、Astro 等常用语言和框架。JS/TS 与 C/C++ 随应用提供语义服务。Go、Rust、Python 可在「设置 → 工具与集成」查看可选语义语言服务。 [Markdown 写作指南](docs/markdown-writing.md)
 
 ![资源工作区。中间正在阅读 Timber 接手指南，右侧显示项目文档和目录。](docs/timber-resources.png)

@@ -208,7 +208,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     }
 
     {
-      const markdown = '# Icon controls\n\nPreview content.\n'
+      const markdown = '# Icon controls\n\n[[#九、接下来 90 天|90 天行动清单]]\n\n' + 'Preview content.\n\n'.repeat(42) + '## 九、接下来 90 天\n'
       await documentWith(markdown, 'read')
       const mode = document.querySelector('[aria-label="源码模式"]')
       const preview = document.querySelector('[aria-label="分页预览"]')
@@ -216,6 +216,9 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       check(preview?.querySelector('svg') && !preview.textContent.trim() && preview.hasAttribute('aria-pressed'), 'page preview is not an accessible icon button')
       preview.click()
       await wait(() => !!document.querySelector('.paged-preview') && preview.getAttribute('aria-pressed') === 'true', 'preview icon did not open paginated preview')
+      await wait(() => !!document.querySelector('.paged-preview[data-ready="true"] a[href]'), 'Missing section link in paginated preview')
+      document.querySelector('.paged-preview a[href]').click()
+      await wait(() => document.querySelector('.paged-preview')?.scrollTop > 50, 'Chapter jump failed inside paginated preview')
       preview.click()
       await wait(() => runtime()?.kind === 'muya' && preview.getAttribute('aria-pressed') === 'false', 'preview icon did not return to the reader')
       check(window.__writer.draft() === markdown && !window.__writer.dirty(), 'preview icon changed the pristine document')
@@ -521,7 +524,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     selectSource(source)
     let clipboard = new DataTransfer(); clipboard.items.add(file)
     input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: clipboard, bubbles: true, cancelable: true }))
-    await wait(() => /!\[screenshot\]\(assets\/image-[a-f0-9]+\.png\)/.test(value()), 'clipboard image did not save as a relative source link')
+    await wait(() => /!\[screenshot\]\(\.\/resources\/imgs\/image-[a-f0-9]+\.png\)/.test(value()), 'clipboard image did not save as a relative source link')
     const imageMarkdown = value()
     prose = await documentWith(imageMarkdown + '\n再次粘贴\n', 'read')
     await wait(() => {
@@ -532,12 +535,26 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     selectText(prose, '再次粘贴')
     clipboard = new DataTransfer(); clipboard.items.add(file)
     prose.dispatchEvent(new ClipboardEvent('paste', { clipboardData: clipboard, bubbles: true, cancelable: true }))
-    await wait(() => (value().match(/assets\/image-/g) || []).length === 2, 'WYSIWYG image insertion failed: ' + value())
+    await wait(() => (value().match(/\.\/resources\/imgs\/image-/g) || []).length === 2, 'WYSIWYG image insertion failed: ' + value())
     clipboard = new DataTransfer(); clipboard.items.add(file)
     prose.dispatchEvent(new DragEvent('drop', { dataTransfer: clipboard, bubbles: true, cancelable: true }))
-    await wait(() => (value().match(/assets\/image-/g) || []).length === 3, 'WYSIWYG image drop failed: ' + value())
-    checks.push('source paste, WYSIWYG paste/drop and raw-only display image URLs')
+    await wait(() => (value().match(/\.\/resources\/imgs\/image-/g) || []).length === 3, 'WYSIWYG image drop failed: ' + value())
+    const pdf = new File(['%PDF-1.4\nfixture'], 'report (1).pdf', { type: 'application/pdf' })
+    clipboard = new DataTransfer(); clipboard.items.add(pdf)
+    prose.dispatchEvent(new ClipboardEvent('paste', { clipboardData: clipboard, bubbles: true, cancelable: true }))
+    await wait(() => value().includes('[report (1).pdf](./resources/docs/report%20%281%29-'), 'Pasted PDF link missing: ' + value())
+    source = await documentWith('附件：\n')
+    selectSource(source)
+    clipboard = new DataTransfer(); clipboard.items.add(new File(['word sample'], '记录.docx'))
+    window.__writer.sourceInput().dispatchEvent(new ClipboardEvent('paste', { clipboardData: clipboard, bubbles: true, cancelable: true }))
+    await wait(() => value().includes('[记录.docx](./resources/docs/'), 'Source attachment missing')
+    checks.push('source and WYSIWYG paste, image drop, relative images, PDF and Word attachments')
 
+    const linksHtml = await window.__writer.exportHtml('[[#五、创业方向与第一笔订单|创业方向]]\n\n## 五、创业方向与第一笔订单\n\n`[[#代码]]`', '跳转')
+    const exported = new DOMParser().parseFromString(linksHtml, 'text/html')
+    const jump = exported.querySelector('a[href^="#"]')
+    check(jump?.textContent === '创业方向' && exported.getElementById(decodeURIComponent(jump.hash.slice(1)))?.tagName === 'H2', 'Invalid section link in exported HTML')
+    check(exported.querySelector('code')?.textContent === '[[#代码]]', 'Export converted a code example to a link')
     const exportSource = '---\ntitle: 导出元信息\n---\n\n' + imageMarkdown + '\n```mermaid\nflowchart LR\n  A[Start] --> B[End]\n```\n\n$$\nE=mc^2\n$$\n\n脚注[^n]\n\n[^n]: 内容\n'
     const html = await window.__writer.exportHtml(exportSource, 'HTML <标题>')
     check(html.includes('data:image/png;base64,'), 'HTML did not embed local images')
@@ -694,7 +711,9 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       win.webContents.on('console-message', (_event, level, message, line, sourceId) => { if (level >= 3) failures.push(`${message} (${sourceId}:${line})`) })
       await win.loadFile(generated[0])
       const checks = await win.webContents.executeJavaScript('(' + runBrowserChecks.toString() + ')()', true)
-      const imageFiles = fs.readdirSync(path.join(projectDir, 'assets')).length
+      const imageFiles = fs.readdirSync(path.join(projectDir, 'resources', 'imgs')).length
+      const docs = fs.readdirSync(path.join(projectDir, 'resources', 'docs'))
+      if (docs.length !== 2 || !docs.some(d => d.endsWith('.pdf')) || !docs.some(d => d.endsWith('.docx'))) throw new Error('Missing document attachments')
       if (imageFiles !== 3) throw new Error('expected three independently saved images, got ' + imageFiles)
       for (const theme of Object.keys(await win.webContents.executeJavaScript('window.__writer.palettes'))) {
         await win.webContents.executeJavaScript(`(async () => {

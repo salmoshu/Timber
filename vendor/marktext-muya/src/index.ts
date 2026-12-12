@@ -7,6 +7,7 @@ export type { ILocale } from './i18n/types';
 
 export { de, en, es, fr, it, ja, ko, nl, pt, ru, tr, zhCN, zhTW } from './locales';
 export { Muya } from './muya';
+export { editorLinkAt } from './editor/linkMouseEvents';
 export type { IMatch, IReplaceOption, ISearchOption } from './search/types';
 export type { IIndexCursor } from './selection/offsetCursor';
 export { SelectionDirection, SelectionType } from './selection/types';
@@ -50,7 +51,7 @@ export { PreviewToolBar } from './ui/previewToolBar';
 export type { IPreviewDiagramPayload } from './ui/previewToolBar';
 export { default as TableChessboard } from './ui/tableChessboard';
 export { TableColumnToolbar } from './ui/tableColumnToolbar';
-export { TableDragBar } from './ui/tableDragBar';
+export { TableDragBar, TableRowDragBar } from './ui/tableDragBar';
 export { TableRowColumMenu } from './ui/tableRowColumMenu';
 export type { IKeyboardShortcutOptions, IShortcutHintOptions } from './ui/types';
 export { renderDiagramForExport } from './utils/diagram/render';

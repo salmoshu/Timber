@@ -97,6 +97,55 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
 
     await open(markdown)
     await until('document.querySelectorAll(".mu-table-cell").length === 6', 'Markdown table did not open')
+    const cellAt = (row, column) => `document.querySelector(".mu-table-cell").closest("table").rows[${row}].cells[${column}]`
+    const cellEvent = (row, column, type, button = 0) => run(
+      `${cellAt(row, column)}.dispatchEvent(new MouseEvent("${type}", {bubbles:true, cancelable:true, button:${button}, buttons:${type==='mousemove'?1:0}, clientX:420, clientY:200})); undefined`)
+    const grip = axis => `.mu-table-drag-bar[data-drag="${axis}"]`
+    const hover = async () => {
+      await cellEvent(1, 1, 'mouseover')
+      await until(`[...document.querySelectorAll(".mu-table-drag-container")].filter(n=>n.style.opacity==="1").length===2`, 'Did not see both row and column handles')
+    }
+    const clickGrip = async axis => {
+      await new Promise(r => setTimeout(r, 180))
+      const point = await run(`(() => {
+        const rect = document.querySelector('${grip(axis)}').getBoundingClientRect()
+        return {x: Math.round(rect.left+rect.width/2), y: Math.round(rect.top+rect.height/2)}
+      })()`)
+      for (const type of ['mouseMove','mouseDown','mouseUp'])
+        win.webContents.sendInputEvent({type, ...point, button:'left', clickCount:1})
+    }
+    await hover()
+    await clickGrip('right')
+    await until('!!document.querySelector(\'.mu-table-bar-tools [data-target="row"]\')', 'Row handle menu missing')
+    await click('.mu-table-bar-tools [data-location="next"]')
+    await until('document.querySelectorAll(".mu-table-cell").length===8', 'Insert row via handle failed')
+    await cellEvent(2, 1, 'contextmenu', 2)
+    await until('document.querySelectorAll(".mu-cell-actions li.item").length===6', 'Row or column actions missing from cell menu')
+    assert.equal(await run('Array.from(document.querySelectorAll(".mu-table-bar-tools")).every(el=>el.scrollWidth<=el.clientWidth+1)'), true, 'Table actions clipped horizontally')
+    await click('.mu-cell-actions [data-target="row"][data-label="remove"]')
+    await until('document.querySelectorAll(".mu-table-cell").length===6', 'Remove row failed')
+    await hover()
+    await clickGrip('bottom')
+    await until('!!document.querySelector(\'.mu-table-bar-tools [data-location="right"]\')', 'Column handle menu missing')
+    await click('.mu-table-bar-tools [data-location="right"]')
+    await until('document.querySelectorAll(".mu-table-cell").length===9', 'Insert column via handle failed')
+    await cellEvent(2, 2, 'contextmenu', 2)
+    await click('.mu-cell-actions [data-target="column"][data-label="remove"]')
+    await until('document.querySelectorAll(".mu-table-cell").length===6', 'Remove column failed')
+    const fillCell = (color) => click(`.mu-table-paint-color[aria-label="单元格背景色 · ${color}"]`)
+    await cellEvent(1, 1, 'contextmenu', 2)
+    await fillCell('玫瑰')
+    const countFilled = '[...document.querySelectorAll(".mu-table-cell")].filter(cell=>cell.style.backgroundColor).length'
+    await until(countFilled+'===1', 'Single-cell paint leaked to its neighbours')
+    await cellEvent(1, 0, 'mousedown')
+    await cellEvent(1, 1, 'mousemove')
+    await cellEvent(1, 1, 'mouseup')
+    await until('document.querySelectorAll(".mu-table-cell-selected").length===2', 'Rectangle selection failed')
+    await cellEvent(1, 1, 'contextmenu', 2)
+    await fillCell('紫色')
+    await until(`[...document.querySelectorAll(".mu-table-cell")].filter(cell=>cell.style.backgroundColor==='rgb(238, 228, 255)').length===2`, 'Selected cells did not get painted together')
+    await cellEvent(2, 0, 'mousedown')
+    await cellEvent(2, 0, 'mouseup')
     const paint = async (scope, color) => {
       await run('(() => { const table = document.querySelector(".mu-table-cell").closest("table"); const cell = ' +
         (scope === 'row' ? 'table.rows[1].cells[1]' : 'table.rows[2].cells[0]') +

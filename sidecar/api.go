@@ -93,6 +93,7 @@ func (s *server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/projects/{id}/script", s.auth(s.handleScriptInfo))
 	mux.HandleFunc("POST /api/projects/{id}/script", s.auth(s.handleRunScript))
 	mux.HandleFunc("POST /api/projects/{id}/images", s.auth(s.handleImageUpload))
+	mux.HandleFunc("POST /api/projects/{id}/attachments", s.auth(s.handleAttachmentUpload))
 	// /raw/{id}/{path...} 直读工作区；/raw/{id}/git/{sha}/{path...} 直读不可变提交。
 	// HTML 以真实 URL 嵌入 iframe，使相对路径资源与页内脚本可用。iframe 无法携带
 	// 请求头，故不走 token 校验，但仅限已导入项目内的文件、仅监听 127.0.0.1。

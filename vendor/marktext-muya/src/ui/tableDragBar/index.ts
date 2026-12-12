@@ -5,7 +5,8 @@ import type { Muya } from '../../index';
 
 import { ScrollPage } from '../../block/scrollPage';
 import { BLOCK_DOM_PROPERTY } from '../../config';
-import { isMouseEvent, throttle } from '../../utils';
+import { isMouseEvent } from '../../utils';
+import { findScrollContainer } from '../../utils/dom';
 import BaseFloat from '../baseFloat';
 import './index.css';
 
@@ -77,8 +78,6 @@ function getDragCells(tableBlock: Table, barType: BarType, index: number) {
 
     return dragCells as HTMLTableCellElement[];
 }
-
-const OFFSET = 20;
 
 const rightOptions = {
     placement: 'right' as const,
@@ -162,15 +161,19 @@ export class TableDragBar extends BaseFloat {
     private _mouseTimer: ReturnType<typeof setTimeout> | null = null;
     private _dragEventIds: string[] = [];
     private _isDragTableBar: boolean = false;
-    private _barType: 'bottom' | 'right' | null = null;
+    private _barType: BarType;
+    private _leaveTimer?: ReturnType<typeof setTimeout>;
     private _dragInfo: IDragInfo | null = null;
 
-    constructor(muya: Muya, options = {}) {
+    constructor(muya: Muya, options = {}, barType: BarType = 'bottom') {
         const name = 'mu-table-drag-bar';
-        const opts = Object.assign({}, bottomOptions, options);
+        const opts = Object.assign({}, barType === 'right' ? rightOptions : bottomOptions, options);
         super(muya, name, opts);
 
+        this._barType = barType;
         this.floatBox!.classList.add('mu-table-drag-container');
+        this.container!.dataset.drag = barType;
+        this.container!.setAttribute('role', 'button');
         this.listen();
     }
 
@@ -179,55 +182,60 @@ export class TableDragBar extends BaseFloat {
         const { container } = this;
         super.listen();
 
-        const handler = throttle((event: Event) => {
-            if (!isMouseEvent(event))
+        const { domNode } = this.muya;
+        const boundary = findScrollContainer(domNode);
+        const leave = () => {
+            clearTimeout(this._leaveTimer);
+            this._leaveTimer = setTimeout(() => {
+                if (!this._mouseTimer && !this._isDragTableBar)
+                    this.hide();
+            }, 160);
+        };
+        const hold = () => clearTimeout(this._leaveTimer);
+        eventCenter.attachDOMEvent(domNode, 'mouseover', (event) => {
+            if (!isMouseEvent(event) || !this.muya.canMutate || event.buttons || this._isDragTableBar)
                 return;
-
-            const { x, y } = event;
-            const els = [...document.elementsFromPoint(x, y)];
-            const aboveEls = [...document.elementsFromPoint(x, y - OFFSET)];
-            const leftEls = [...document.elementsFromPoint(x - OFFSET, y)];
-
-            const hasTableCell = (els: Element[]) =>
-                els.some(
-                    ele =>
-                        ele[BLOCK_DOM_PROPERTY]
-                        && ele[BLOCK_DOM_PROPERTY].blockName === 'table.cell',
-                );
-
-            if (
-                !this._isDragTableBar
-                && !hasTableCell(els)
-                && (hasTableCell(aboveEls) || hasTableCell(leftEls))
-            ) {
-                const tableCellEl = [...aboveEls, ...leftEls].find(
-                    ele =>
-                        ele[BLOCK_DOM_PROPERTY]
-                        && ele[BLOCK_DOM_PROPERTY].blockName === 'table.cell',
-                );
-                const cellBlock = tableCellEl![BLOCK_DOM_PROPERTY] as TableBodyCell;
-                const barType = hasTableCell(aboveEls) ? 'bottom' : 'right';
-
-                this.options = Object.assign(
-                    {},
-                    barType === 'right' ? rightOptions : bottomOptions,
-                );
-                this._barType = barType;
-                this._block = cellBlock;
-                this.show(tableCellEl!);
-                this._render(barType);
-            }
-            else {
-                this.hide();
-            }
+            const cell = event.target instanceof Element ? event.target.closest<HTMLTableCellElement>('td.mu-table-cell') : null;
+            const block = cell?.[BLOCK_DOM_PROPERTY] as TableBodyCell | undefined;
+            const table = cell?.closest('table');
+            if (!cell || !table || !block || !domNode.contains(cell))
+                return;
+            hold();
+            if (this.status && this._block === block)
+                return;
+            this._block = block;
+            this.container!.setAttribute('aria-label', this.muya.i18n.t(this._barType === 'right' ? 'Entire Row' : 'Entire Column'));
+            // Anchor both handles to the visible table edges, even in a long
+            // or horizontally scrolling table. Keep the original drag target.
+            this.show({
+                contextElement: cell,
+                getBoundingClientRect: () => {
+                    const current = cell.getBoundingClientRect();
+                    const grid = table.getBoundingClientRect();
+                    const viewport = boundary.getBoundingClientRect();
+                    return this._barType === 'right'
+                        ? new DOMRect(Math.min(grid.right, viewport.right - 24), current.y, 0, current.height)
+                        : new DOMRect(current.x, Math.min(grid.bottom, viewport.bottom - 19), current.width, 0);
+                },
+            });
         });
-
-        eventCenter.attachDOMEvent(document.body, 'mousemove', handler);
+        eventCenter.attachDOMEvent(domNode, 'mouseout', event => {
+            if (event.target instanceof Element && event.target.closest('td.mu-table-cell'))
+                leave();
+        });
+        eventCenter.attachDOMEvent(container!, 'mouseenter', hold);
+        eventCenter.attachDOMEvent(container!, 'mouseleave', leave);
         eventCenter.attachDOMEvent(container!, 'mousedown', this._mousedown);
         eventCenter.attachDOMEvent(container!, 'mouseup', this._mouseup);
+        eventCenter.attachDOMEvent(container!, 'click', event => {
+            if (isMouseEvent(event) && event.detail === 0)
+                this._openMenu();
+        });
     }
 
     private _mousedown = (event: Event) => {
+        if (!isMouseEvent(event) || event.button !== 0 || !this.muya.canMutate)
+            return;
         event.preventDefault();
         event.stopPropagation();
         this._mouseTimer = setTimeout(() => {
@@ -239,25 +247,24 @@ export class TableDragBar extends BaseFloat {
     private _mouseup = (event: Event) => {
         event.preventDefault();
         event.stopPropagation();
-        const { container, _barType: barType } = this;
-        const { eventCenter } = this.muya;
-
         if (this._mouseTimer) {
             clearTimeout(this._mouseTimer);
             this._mouseTimer = null;
-            if (barType && this._block) {
-                eventCenter.emit('muya-table-bar', {
-                    reference: {
-                        getBoundingClientRect: () => container!.getBoundingClientRect(),
-                    },
-                    tableInfo: {
-                        barType,
-                    },
-                    block: this._block,
-                });
-            }
+            this._openMenu();
         }
     };
+
+    private _openMenu() {
+        if (!this._block?.outMostBlock || !this.muya.canMutate)
+            return;
+        const bounds = this.container!.getBoundingClientRect();
+        this.muya.ui.hideAllFloatTools();
+        this.muya.eventCenter.emit('muya-table-bar', {
+            reference: { getBoundingClientRect: () => bounds },
+            tableInfo: { barType: this._barType },
+            block: this._block,
+        });
+    }
 
     private _startDrag(event: Event) {
         event.preventDefault();
@@ -525,7 +532,17 @@ export class TableDragBar extends BaseFloat {
         this._isDragTableBar = false;
     };
 
-    private _render(barType: BarType) {
-        this.container!.dataset.drag = barType;
+    override destroy() {
+        clearTimeout(this._mouseTimer ?? undefined);
+        clearTimeout(this._leaveTimer);
+        super.destroy();
+    }
+}
+
+export class TableRowDragBar extends TableDragBar {
+    static override pluginName = 'tableRowDragBar';
+
+    constructor(muya: Muya, options = {}) {
+        super(muya, options, 'right');
     }
 }

@@ -1,4 +1,5 @@
 import type { Muya } from '../../../muya';
+import type { ITableSelectionRange } from '../../../selection/types';
 import type { ITableRowState, ITableState } from '../../../state/types';
 import { normalizeTableColor, type TableCellPaint } from '../../../state/tableCellPaint';
 import type { Nullable } from '../../../types';
@@ -254,20 +255,25 @@ class Table extends Parent {
         });
     }
 
-    paintBand(scope: 'row' | 'column', offset: number, property: keyof TableCellPaint, color?: string): void {
+    paintCells(range: ITableSelectionRange, property: keyof TableCellPaint, color?: string): void {
         if (!this.muya.canMutate)
             return;
         const value = normalizeTableColor(color);
-        const count = scope === 'row' ? this.columnCount : this.rowCount;
-        for (let index = 0; index < count; index++) {
-            const cell = scope === 'row' ? this.cellAt(offset, index) : this.cellAt(index, offset);
-            if (!cell)
-                continue;
-            const paint = { ...cell.meta.paint };
-            if (value) paint[property] = value;
-            else delete paint[property];
-            cell.setPaint(paint);
-        }
+        this.muya.transact(() => {
+            for (let row = range.startRow; row <= range.endRow; row++) {
+                for (let column = range.startColumn; column <= range.endColumn; column++) {
+                    const cell = this.cellAt(row, column);
+                    if (!cell)
+                        continue;
+                    const paint = { ...cell.meta.paint };
+                    if (value)
+                        paint[property] = value;
+                    else
+                        delete paint[property];
+                    cell.setPaint(paint);
+                }
+            }
+        });
     }
 
     // Zero-based row/column lookup; return null outside the table.

@@ -443,6 +443,12 @@ export class Editor {
             }
 
             if (!isSelectionInSameBlock || !anchorBlock) {
+                // Blurring an inline block can rebuild the DOM at the end of a
+                // native drag selection before the browser dispatches "copy".
+                if (selectionResult && event instanceof KeyboardEvent
+                    && (['Control', 'Meta', 'Shift', 'Alt'].includes(event.key)
+                        || ((event.ctrlKey || event.metaKey) && /^(c|insert)$/i.test(event.key))))
+                    return;
                 this.activeContentBlock = null;
                 if (event.type === 'keyup' && selectionResult) {
                     const { anchor, focus } = selectionResult;

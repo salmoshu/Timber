@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
+import { followMarkdownLink } from './MarkdownLinks'
+import { openFileLink } from './MarkdownView'
 import { EXPORT_PAGE_CSS, PAGED_SCREEN_CSS, renderMarkdownForExport, waitForHtmlImages } from '../utils/documentExport'
 
 const A4_WIDTH = 794
@@ -36,6 +38,7 @@ export default function PagedPreview({ docPath, projectId, editOn = false, onTog
 
   useEffect(() => {
     let cancelled = false
+    let removeStyles: (() => void) | undefined
     // 草稿变化后立即作废旧页：导出等待逻辑不能在新分页完成前读到上一版结果。
     setPages(0)
     // 对照编辑时每次击键静止后都会整篇重新分页，防抖稍长以减少重排闪烁
@@ -51,10 +54,20 @@ export default function PagedPreview({ docPath, projectId, editOn = false, onTog
         if (cancelled) return
         const slot = document.createElement('div')
         root.replaceChildren(slot)
-        const result = await new Previewer().preview(body, [
-          { [window.location.href]: `${EXPORT_PAGE_CSS}\n${PAGED_SCREEN_CSS}` }
-        ], slot)
-        if (!cancelled) setPages(result.total)
+        // Paged.js inserts the print styles into document.head. Remove only
+        // this preview's styles after it settles, including a cancelled run.
+        const previewer = new Previewer()
+        try {
+          const result = await previewer.preview(body, [
+            { [window.location.href]: `${EXPORT_PAGE_CSS}\n${PAGED_SCREEN_CSS}` }
+          ], slot)
+          if (!cancelled) {
+            removeStyles = () => previewer.polisher.destroy()
+            setPages(result.total)
+          }
+        } finally {
+          if (!removeStyles) previewer.polisher.destroy()
+        }
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : String(err))
       }
@@ -62,6 +75,7 @@ export default function PagedPreview({ docPath, projectId, editOn = false, onTog
     return () => {
       cancelled = true
       window.clearTimeout(timer)
+      removeStyles?.()
     }
   }, [markdown, docPath, projectId, editOn])
 
@@ -84,7 +98,12 @@ export default function PagedPreview({ docPath, projectId, editOn = false, onTog
         </div>
       ) : (
         <div className="paged-preview-zoom" style={{ zoom: scale }}>
-          <div ref={hostRef} className="paged-preview-pages" />
+          <div ref={hostRef} className="paged-preview-pages" onClick={event => {
+            const href = event.target instanceof Element ? event.target.closest('a[href]')?.getAttribute('href') : null
+            if (!href) return
+            event.preventDefault()
+            followMarkdownLink(event.currentTarget, href, event.ctrlKey || event.metaKey, openFileLink)
+          }} />
         </div>
       )}
     </div>

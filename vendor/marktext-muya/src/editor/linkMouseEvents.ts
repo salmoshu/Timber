@@ -49,6 +49,38 @@ export const LINK_SELECTOR = [
 // open a tab without this guard).
 const ANCHOR_CLICK_SELECTOR = `a.${CLASS_NAMES.MU_INLINE_RULE}`;
 
+/** Resolve the source range in its own block, including repeated URLs. */
+export function editorLinkAt(target: EventTarget | null) {
+    if (!(target instanceof Element) || target.closest('.mu-diagram-preview'))
+        return null;
+    const element = target.closest<HTMLElement>(`${LINK_SELECTOR}, a[href]`);
+    if (!element)
+        return null;
+    const info = getLinkInfo(element);
+    const href = info?.href || element.getAttribute('href');
+    if (!href)
+        return null;
+    const block = findContentDOM(element)?.[BLOCK_DOM_PROPERTY] as Format | undefined;
+    const raw = info?.raw ?? '';
+    const range = info?.range;
+    const editable = !!(block && range && block.text.slice(range.start, range.end) === raw);
+    return {
+        element, href, raw, text: element.innerText.trim() || info?.text || href, editable,
+        replace(source: string) {
+            if (!editable || !range || !block?.outMostBlock || !element.isConnected
+                || block.text.slice(range.start, range.end) !== raw || !block.muya.canMutate)
+                return false;
+            block.muya.transact(() => {
+                block.text = block.text.slice(0, range.start) + source + block.text.slice(range.end);
+                block.update();
+                const caret = range.start + source.length;
+                block.setCursor(caret, caret);
+            });
+            return true;
+        },
+    };
+}
+
 function findLinkWrapper(target: EventTarget | null): HTMLElement | null {
     if (!(target instanceof HTMLElement))
         return null;

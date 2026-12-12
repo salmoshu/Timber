@@ -2,8 +2,8 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   CodeBlockLanguageSelector, EmojiSelector, FootnoteTool, ImageEditTool, ImageResizeBar, ImageToolBar,
-  InlineFormatToolbar, LinkTools, Muya, ParagraphFrontButton, ParagraphFrontMenu, ParagraphQuickInsertMenu,
-  PreviewToolBar, TableChessboard, TableColumnToolbar, TableDragBar, TableRowColumMenu, zhCN,
+  InlineFormatToolbar, Muya, ParagraphFrontButton, ParagraphFrontMenu, ParagraphQuickInsertMenu,
+  PreviewToolBar, TableChessboard, TableColumnToolbar, TableDragBar, TableRowDragBar, TableRowColumMenu, zhCN,
   type IPreviewDiagramPayload, type ISerializedHistory, type TSelectionState, type TState
 } from '@muyajs/core'
 import type { Annotation } from '@shared/types'
@@ -12,10 +12,11 @@ import { isDarkTheme, type AppSettings } from '../utils/settings'
 import { useResolvedTheme } from '../utils/useResolvedTheme'
 import { collectText, findAnnotationRange, setTextHighlight } from '../utils/textRanges'
 import { formattingShortcut, MARKDOWN_COMMAND_EVENT, type MarkdownCommandRequest } from '../utils/markdownCommands'
-import { saveMarkdownImages, saveMarkdownImageSource } from '../utils/markdownImages'
+import { clipboardFiles, saveMarkdownFiles, saveMarkdownImageSource } from '../utils/markdownImages'
 import { createMuyaRuntime, executeMuyaCommand, insertMarkdownInMuya } from '../utils/muyaRuntime'
 import { getMarkdownEditor, registerMarkdownEditor } from '../utils/markdownEditorRuntime'
 import { useWritingPreferences } from '../utils/writingPreferences'
+import { MarkdownLinks } from './MarkdownLinks'
 import { isLongDocument, MARKDOWN_PARSE_OPTIONS, parseLongMarkdown } from '../utils/parseLongMarkdown'
 
 interface Props {
@@ -58,30 +59,29 @@ export function resolveDocLink(fromPath: string, href: string, projectPath?: str
 }
 
 const LINKABLE_EXTS = [
-  '.md', '.markdown', '.mdown', '.mkd', '.mdx', '.rst', '.html', '.htm', '.txt',
+  '.docx', '.xlsx', '.xls', '.md', '.markdown', '.mdown', '.mkd', '.mdx', '.rst', '.html', '.htm', '.txt',
   '.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.bmp', '.ico',
   '.json', '.jsonl', '.yaml', '.yml', '.toml', '.ini', '.cfg', '.conf', '.xml', '.log', '.csv', '.tsv', '.sql',
   '.py', '.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.vue', '.go', '.rs', '.java', '.kt', '.swift',
   '.c', '.h', '.cpp', '.cs', '.rb', '.php', '.lua', '.css', '.scss', '.sh', '.ps1'
 ]
 
-function openSystemLink(href: string): void {
-  if (window.timber) void window.timber.openInSystemBrowser(href)
-  else window.open(href, '_blank', 'noopener,noreferrer')
-}
-
-function openLink(href: string): void {
+export function openFileLink(href: string): void {
   const state = useStore.getState()
-  if (/^https?:/i.test(href)) {
-    state.openExtPage(href)
-    return
-  }
   const isDrivePath = /^[a-zA-Z]:[\\/]/.test(href)
   if (!href || href.startsWith('#') || (/^[a-z][a-z0-9+.-]*:/i.test(href) && !isDrivePath) || !state.activeDoc) return
   const project = state.projects.find((item) => item.id === state.activeProjectId)
   const resolved = resolveDocLink(state.activeDoc.path, href, project?.path)
   if (!resolved) state.toast('info', `无法解析链接目标：${href}（不在当前项目内）`)
-  else if (!LINKABLE_EXTS.some((ext) => resolved.toLowerCase().endsWith(ext))) state.toast('info', '暂不支持预览该类型文件')
+  else if (/\.pdf$/i.test(resolved) && state.activeProjectId) {
+    const id = state.activeProjectId
+    void rawBaseFor(id).then(base => {
+      if (base && useStore.getState().activeTabId === state.activeTabId) state.openExtPage(rawProjectFileUrl(base, id, resolved, state.activeDoc?.revision))
+    })
+  } else if (!LINKABLE_EXTS.some((ext) => resolved.toLowerCase().endsWith(ext))) {
+    if (state.activeProjectId) state.revealResourceFile(state.activeProjectId, resolved)
+    state.toast('info', '暂不支持预览该类型文件，已在文件树中定位')
+  }
   else void state.openDoc(resolved)
 }
 
@@ -141,16 +141,13 @@ function registerMuyaPlugins(): void {
   Muya.use(ImageToolBar)
   Muya.use(ImageResizeBar)
   Muya.use(CodeBlockLanguageSelector)
-  Muya.use(LinkTools, {
-    jumpClick: (info: { href?: string } | null) => { if (info?.href) openLink(info.href) },
-    systemClick: (info: { href?: string } | null) => { if (info?.href) openSystemLink(info.href) }
-  })
   Muya.use(ParagraphFrontButton)
   Muya.use(ParagraphFrontMenu)
   Muya.use(TableChessboard)
   Muya.use(TableColumnToolbar)
   Muya.use(ParagraphQuickInsertMenu, { keyboardShortcuts: false })
   Muya.use(TableDragBar)
+  Muya.use(TableRowDragBar)
   Muya.use(TableRowColumMenu)
   Muya.use(PreviewToolBar)
 }
@@ -309,6 +306,7 @@ function MarkdownView({ annotations, onSelectAnn, onLoadingChange }: Props) {
   const annotationsRef = useRef(annotations)
   const selectAnnRef = useRef(onSelectAnn)
   selectAnnRef.current = onSelectAnn
+  const [editor, setEditor] = useState<Muya | null>(null)
   const [lightbox, setLightbox] = useState<LightboxInfo | null>(null)
   const [diagram, setDiagram] = useState<IPreviewDiagramPayload | null>(null)
   const [codeViewer, setCodeViewer] = useState<CodeViewerInfo | null>(null)
@@ -420,6 +418,7 @@ function MarkdownView({ annotations, onSelectAnn, onLoadingChange }: Props) {
       onLoadingChange(false)
       const runtime = createMuyaRuntime(muya)
       registerMarkdownEditor(runtime)
+      setEditor(muya)
       let frame = 0
       const rendered = (): void => {
         cancelAnimationFrame(frame)
@@ -500,11 +499,6 @@ function MarkdownView({ annotations, onSelectAnn, onLoadingChange }: Props) {
       }
       const onClick = (event: MouseEvent): void => {
         const target = event.target as Element
-        const link = target.closest<HTMLAnchorElement>('a[href]')
-        if (link && (event.ctrlKey || event.metaKey)) {
-          event.preventDefault(); openLink(link.getAttribute('href') ?? '')
-          return
-        }
         const image = target.closest<HTMLImageElement>('.mu-inline-image img')
         if (image && event.detail > 1) {
           const raw = image.closest<HTMLElement>('.mu-inline-image')?.dataset.raw ?? ''
@@ -523,23 +517,23 @@ function MarkdownView({ annotations, onSelectAnn, onLoadingChange }: Props) {
           break
         }
       }
-      const insertImages = async (files: File[]): Promise<void> => {
+      const insertFiles = async (files: File[]): Promise<void> => {
         if (!files.length) return
         const current = useStore.getState()
-        if (!current.activeProjectId || !current.activeDoc) return
+        if (!current.activeProjectId || !current.activeDoc || current.activeDoc.readOnly) return
         try {
-          const markdown = await saveMarkdownImages(files, current.activeProjectId, current.activeDoc.path)
+          const markdown = await saveMarkdownFiles(files, current.activeProjectId, current.activeDoc.path)
           if (!disposed && isActive(useStore.getState())) insertMarkdownInMuya(muya, markdown)
         } catch (cause) {
-          current.toast('err', `图片插入失败：${cause instanceof Error ? cause.message : cause}`)
+          current.toast('err', `附件插入失败：${cause instanceof Error ? cause.message : cause}`)
         }
       }
-      const onImages = (event: Event): void => { void insertImages((event as CustomEvent<File[]>).detail) }
-      const onDrop = (event: DragEvent): void => {
-        const files = Array.from(event.dataTransfer?.files ?? []).filter((file) => file.type.startsWith('image/'))
+      const onImages = (event: Event): void => { void insertFiles((event as CustomEvent<File[]>).detail) }
+      const onTransfer = (event: ClipboardEvent | DragEvent): void => {
+        const files = clipboardFiles('clipboardData' in event ? event.clipboardData : event.dataTransfer)
         if (!files.length) return
         event.preventDefault(); event.stopPropagation()
-        void insertImages(files)
+        void insertFiles(files)
       }
       const onCodeMousedown = (event: MouseEvent): void => {
         if ((event.target as Element).closest('[data-code-expand]')) event.preventDefault()
@@ -565,7 +559,8 @@ function MarkdownView({ annotations, onSelectAnn, onLoadingChange }: Props) {
       muya.domNode.addEventListener('click', onClick)
       muya.domNode.addEventListener('mousedown', onCodeMousedown, true)
       muya.domNode.addEventListener('click', onCodeClick, true)
-      muya.domNode.addEventListener('drop', onDrop, true)
+      muya.domNode.addEventListener('paste', onTransfer, true)
+      muya.domNode.addEventListener('drop', onTransfer, true)
       muya.domNode.addEventListener('dragover', onDragOver)
       window.addEventListener(MARKDOWN_COMMAND_EVENT, onCommand)
       window.addEventListener('timber:insert-images', onImages)
@@ -587,6 +582,7 @@ function MarkdownView({ annotations, onSelectAnn, onLoadingChange }: Props) {
         setTextHighlight('ann-open', [])
         setTextHighlight('ann-done', [])
         setTextHighlight('ann-flash', [])
+        setEditor(null)
         muya.destroy()
       }
     }).catch((cause) => {
@@ -618,6 +614,7 @@ function MarkdownView({ annotations, onSelectAnn, onLoadingChange }: Props) {
         <button className="btn-primary sm" onClick={() => useStore.getState().setMode('source')}>切换到源码模式</button>
       </div>}
     </div>
+    {editor && <MarkdownLinks editor={editor} openFile={openFileLink} />}
     {lightbox && createPortal(<ImageLightbox info={lightbox} onClose={closeOverlays} />, document.body)}
     {diagram && createPortal(<DiagramLightbox payload={diagram} onClose={closeOverlays} />, document.body)}
     {codeViewer && <CodeFullscreen info={codeViewer} onClose={() => setCodeViewer(null)} />}
