@@ -15,12 +15,15 @@ export const MARKDOWN_PARSE_OPTIONS = {
 
 export type MarkdownParseOptions = typeof MARKDOWN_PARSE_OPTIONS
 
-// A compact checklist can create as many editor blocks as much longer prose.
+// Compact checklists and tables can create as many editor blocks as much longer prose.
 export function isLongDocument(text: string): boolean {
   if (text.length >= 32 * 1024) return true
   let offset = -1
+  let tableLines = 0
   for (let line = 1; line < 400; line++) {
-    offset = text.indexOf('\n', offset + 1)
+    const start = offset + 1
+    offset = text.indexOf('\n', start)
+    if (text[start] === '|' && ++tableLines >= 32) return true
     if (offset === -1) return false
   }
   return true

@@ -160,6 +160,7 @@ export class Muya {
     public i18n: I18n;
 
     private _uiPlugins: Record<string, unknown> = {};
+    private _detachedPluginNodes: HTMLElement[] = [];
     private _documentUpdateDepth = 0;
     private _cancelReadingLink: () => void;
 
@@ -263,6 +264,24 @@ export class Muya {
             for (const { plugin: Plugin, options: opts } of Muya.plugins)
                 this._uiPlugins[Plugin.pluginName] = new Plugin(this, opts);
         }
+    }
+
+    suspend() {
+        this.hideAllFloatTools();
+        for (const plugin of Object.values(this._uiPlugins)) {
+            const chrome = plugin as { floatBox?: HTMLElement | null; _container?: HTMLElement };
+            const node = chrome.floatBox ?? chrome._container;
+            if (!node?.parentNode)
+                continue;
+            this._detachedPluginNodes.push(node);
+            node.remove();
+        }
+    }
+
+    resume() {
+        for (const node of this._detachedPluginNodes)
+            document.body.appendChild(node);
+        this._detachedPluginNodes = [];
     }
 
     /** Repaint host-owned shortcut hints without changing document or selection state. */

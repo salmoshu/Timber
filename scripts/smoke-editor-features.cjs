@@ -70,7 +70,10 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   async function verify() {
     let win
     await wait(() => !!(win = BrowserWindow.getAllWindows()[0]), 'No Timber window')
-    const run = script => win.webContents.executeJavaScript(script, true)
+    const run = async script => {
+      try { return await win.webContents.executeJavaScript(script, true) }
+      catch (error) { throw new Error('Renderer evaluation failed: ' + script.slice(0, 240), { cause: error }) }
+    }
     const until = (script, message) => wait(() => run(script), message)
     const click = selector => run('document.querySelector(' + JSON.stringify(selector) + ').click(); undefined')
     const byText = (selector, label) => '[...document.querySelectorAll(' + JSON.stringify(selector) + ')].find(el => el.textContent.trim() === ' + JSON.stringify(label) + ')'
@@ -83,6 +86,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     }, reason)
     await until('(' + list + ').length === 2', 'Initial projects not loaded')
     assert.deepEqual(await run(list), ['较新项目', '设备记录'])
+    assert.equal(await run('document.querySelectorAll(".sb-proj-list .proj-item[title]").length'), 0, 'Project rows still expose path or context-menu hover hints')
     await clickText('.sb-proj-list .proj-name', '设备记录')
 
     const open = async name => {
@@ -131,6 +135,61 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
         return action?.closest('.mu-float-wrapper').style.opacity === '1' && !action.closest('.mu-cell-actions')
       })()`, 'Table handle menu missing for ' + axis)
       await click(item)
+    }
+    const nativeDrag = async (axis, row, column, targetRow, targetColumn) => {
+      await cellEvent(row, column, 'mouseover')
+      await until(`[...document.querySelectorAll(".mu-table-drag-container")].filter(n=>n.style.opacity==="1").length===2`, 'Did not see both handles before native drag')
+      const points = await run(`(() => {
+        const handle = document.querySelector('${grip(axis)}')
+        const start = handle.getBoundingClientRect()
+        const end = ${cellAt(targetRow, targetColumn)}.getBoundingClientRect()
+        return { start: {x: Math.round(start.left + start.width / 2), y: Math.round(start.top + start.height / 2)}, end: {x: Math.round(end.left + end.width / 2), y: Math.round(end.top + end.height / 2)} }
+      })()`)
+      const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
+      // Electron's sendInputEvent does not preserve MouseEvent.buttons for a
+      // held drag on every Windows display scale. CDP does, while still using
+      // Chromium's native input pipeline and hit testing.
+      win.webContents.debugger.attach('1.3')
+      const dispatch = (type, point, buttons) => win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+        type, ...point, button: 'left', buttons, clickCount: 1,
+      })
+      try {
+        await dispatch('mouseMoved', points.start, 0)
+        await dispatch('mousePressed', points.start, 1)
+        await pause(370)
+        await dispatch('mouseMoved', {x:Math.round((points.start.x+points.end.x)/2), y:Math.round((points.start.y+points.end.y)/2)}, 1)
+        await pause(50)
+        await dispatch('mouseMoved', points.end, 1)
+        await pause(50)
+        await dispatch('mouseReleased', points.end, 0)
+      } finally {
+        win.webContents.debugger.detach()
+      }
+    }
+    {
+      await cellEvent(1, 1, 'mouseover')
+      await until(`[...document.querySelectorAll(".mu-table-drag-container")].filter(n=>n.style.opacity==="1").length===2`, 'Handles missing before quick release')
+      const points = await run(`(() => {
+        const start = document.querySelector('${grip('right')}').getBoundingClientRect()
+        const end = ${cellAt(0, 0)}.getBoundingClientRect()
+        return {start:{x:Math.round(start.left+start.width/2),y:Math.round(start.top+start.height/2)},end:{x:Math.round(end.left+end.width/2),y:Math.round(end.top+end.height/2)}}
+      })()`)
+      win.webContents.sendInputEvent({type:'mouseMove', ...points.start})
+      win.webContents.sendInputEvent({type:'mouseDown', ...points.start, button:'left', clickCount:1})
+      win.webContents.sendInputEvent({type:'mouseMove', ...points.end, button:'left'})
+      win.webContents.sendInputEvent({type:'mouseUp', ...points.end, button:'left', clickCount:1})
+      await new Promise(resolve => setTimeout(resolve, 450))
+      assert.equal(await run('document.querySelectorAll(".mu-drag-cell, .mu-cell-transform").length'), 0, 'Quick release started a stuck table drag')
+
+      await nativeDrag('bottom', 1, 1, 1, 0)
+      await until('[...document.querySelector(".mu-table-cell").closest("table").rows[0].cells].map(cell=>cell.textContent).join("|")==="状态|设备"', 'Native column drag did not reorder the table')
+      await until('document.querySelectorAll(".mu-drag-cell, .mu-cell-transform").length===0', 'Column drag styles remained after mouseup')
+      await until(`[...document.querySelectorAll(".mu-table-drag-container")].filter(n=>n.style.opacity==="1").length===2`, 'Column drag did not restore both handles')
+
+      await nativeDrag('right', 1, 0, 2, 0)
+      await until('document.querySelector(".mu-table-cell").closest("table").rows[1].cells[0].textContent==="正常"', 'Native row drag did not reorder the table')
+      await until('document.querySelectorAll(".mu-drag-cell, .mu-cell-transform").length===0', 'Row drag styles remained after mouseup')
+      await until(`[...document.querySelectorAll(".mu-table-drag-container")].filter(n=>n.style.opacity==="1").length===2`, 'Row drag did not restore both handles')
     }
     await hover()
     await clickGrip('right', 'next')
@@ -181,7 +240,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await waitForOrder(['设备记录', '较新项目'], 'Saving Markdown did not move the changed project to the top')
 
     const pinMenu = async (name, action) => {
-      await run(byText('.sb-proj-list .proj-name', name) + '.closest("button").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 70, clientY: 150 })); undefined')
+      await run(byText('.sb-proj-list .proj-name', name) + '.closest(".proj-item").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 70, clientY: 150 })); undefined')
       await until('!!(' + byText('.ctx-item', action) + ')', 'Missing project menu action ' + action)
       await clickText('.ctx-item', action)
     }

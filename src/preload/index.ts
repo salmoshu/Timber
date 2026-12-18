@@ -80,7 +80,28 @@ const bridge: TimberBridge = {
   readArchLibrary: (projectKey) => ipcRenderer.invoke('arch:library:read', projectKey),
   writeArchLibrary: (projectKey, library) => ipcRenderer.invoke('arch:library:write', projectKey, library),
   archDelta: (baseJson, headJson, cacheKey) =>
-    ipcRenderer.invoke('arch:delta', baseJson, headJson, cacheKey)
+    ipcRenderer.invoke('arch:delta', baseJson, headJson, cacheKey),
+  terminalCapabilities: () => ipcRenderer.invoke('terminal:capabilities'),
+  terminalCreate: (request) => ipcRenderer.invoke('terminal:create', request),
+  terminalAttach: (id) => ipcRenderer.invoke('terminal:attach', id),
+  terminalWrite: (id, data) => ipcRenderer.invoke('terminal:write', { id, data }),
+  terminalResize: (id, cols, rows) => ipcRenderer.invoke('terminal:resize', { id, cols, rows }),
+  terminalClose: (id) => ipcRenderer.invoke('terminal:close', id),
+  onTerminalOutput: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, event: import('@shared/terminal').TerminalOutputEvent): void => cb(event)
+    ipcRenderer.on('terminal-output', listener)
+    return () => ipcRenderer.removeListener('terminal-output', listener)
+  },
+  onTerminalStatus: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, event: import('@shared/terminal').TerminalStatusEvent): void => cb(event)
+    ipcRenderer.on('terminal-status', listener)
+    return () => ipcRenderer.removeListener('terminal-status', listener)
+  },
+  onTerminalCwd: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, event: import('@shared/terminal').TerminalCwdEvent): void => cb(event)
+    ipcRenderer.on('terminal-cwd', listener)
+    return () => ipcRenderer.removeListener('terminal-cwd', listener)
+  }
 }
 
 contextBridge.exposeInMainWorld('timber', bridge)

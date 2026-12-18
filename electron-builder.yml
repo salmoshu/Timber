@@ -1,5 +1,10 @@
 appId: com.winchell.timber
 productName: Timber
+# node-pty ships N-API prebuilds already verified in Electron; rebuilding them
+# would require a local Visual Studio C++ toolchain without improving the package.
+npmRebuild: false
+asarUnpack:
+  - node_modules/node-pty/**/*
 directories:
   output: release
 files:

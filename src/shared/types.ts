@@ -597,6 +597,15 @@ export interface TimberBridge {
     headJson: string,
     cacheKey: string
   ): Promise<{ ok: boolean; html?: string; receipt?: ArchDeltaReceipt; error?: string }>
+  terminalCapabilities(): Promise<import('./terminal').TerminalCapabilities>
+  terminalCreate(request: import('./terminal').TerminalCreateRequest): Promise<import('./terminal').TerminalSession>
+  terminalAttach(id: string): Promise<import('./terminal').TerminalSession | undefined>
+  terminalWrite(id: string, data: string): Promise<void>
+  terminalResize(id: string, cols: number, rows: number): Promise<void>
+  terminalClose(id: string): Promise<void>
+  onTerminalOutput(cb: (event: import('./terminal').TerminalOutputEvent) => void): () => void
+  onTerminalStatus(cb: (event: import('./terminal').TerminalStatusEvent) => void): () => void
+  onTerminalCwd(cb: (event: import('./terminal').TerminalCwdEvent) => void): () => void
 }
 
 export interface UAViewerRemote extends ApiInfo { id: string }

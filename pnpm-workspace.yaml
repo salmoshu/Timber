@@ -1,11 +1,13 @@
 onlyBuiltDependencies:
   - esbuild
+  - node-pty
 ignoredBuiltDependencies:
   - electron
 allowBuilds:
   electron: false
   es5-ext: false
   esbuild: true
+  node-pty: true
 verifyDepsBeforeRun: false
 patchedDependencies:
   monaco-editor@0.52.2: patches/monaco-editor@0.52.2.patch

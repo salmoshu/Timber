@@ -101,7 +101,7 @@ export class PreviewToolBar extends BaseFloat {
         this.options.offsetOptions = {
             mainAxis: -(width + INSET),
             crossAxis: INSET,
-            alignmentAxis: 0,
+            alignmentAxis: this._block?.blockName === 'diagram' && (this._block as DiagramBlock).meta.type === 'mermaid' ? INSET + 34 : 0,
         };
     }
 

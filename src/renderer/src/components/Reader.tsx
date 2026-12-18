@@ -23,6 +23,7 @@ const WordView = lazy(() => import('./WordView'))
 /** 模块级滚动记忆（tabId → scrollTop）：切视图（文档/代码/架构/历史）会卸载 Reader，
  *  store 的 tab.scrollTop 只在切标签/项目时保存，覆盖不到卸载场景；这里持续记录、重挂载恢复 */
 const scrollMem = new Map<string, number>()
+const annotationPanelMem = new Map<string, { expanded: boolean; hidden: boolean }>()
 
 /** This mounts inside the keyed reader body, so every new tab gets a paint before editor setup. */
 function AfterTabPaint({ children, quiet }: { children: ReactNode; quiet?: boolean }) {
@@ -78,13 +79,24 @@ export default function Reader() {
   const closeTab = useStore((s) => s.closeTab)
   const focused = useStore((s) => s.resourceFocused)
   const annotationsOpen = !marginHidden && marginExpanded
-  // 标签展开与分页预览是当前文档的临时 UI 状态：打开新文档时回到连续阅读。
+  // 批注栏状态按项目 + 文档保存。Reader 会因切项目/视图而卸载，不能只靠 state。
+  const annotationKey = `${activeProjectId ?? ''}/${activeDoc?.path ?? ''}`
+  const annotationPanelRef = useRef({ expanded: marginExpanded, hidden: marginHidden })
+  annotationPanelRef.current = { expanded: marginExpanded, hidden: marginHidden }
   useEffect(() => {
-    setMarginExpanded(false)
-    setMarginHidden(false)
+    const remembered = annotationPanelMem.get(annotationKey)
+    setMarginExpanded(remembered?.expanded ?? false)
+    setMarginHidden(remembered?.hidden ?? false)
     setPaged(false)
     setPagedEdit(false)
-  }, [activeDoc?.path])
+    return () => { annotationPanelMem.set(annotationKey, annotationPanelRef.current) }
+  }, [annotationKey])
+  const selectAnnotation = useCallback((id: string) => {
+    setMarginExpanded(true)
+    setMarginHidden(false)
+    const show = (): void => document.getElementById(`ap-${id}`)?.scrollIntoView({ block: 'nearest' })
+    requestAnimationFrame(() => requestAnimationFrame(show))
+  }, [])
   useEffect(() => { if (composeQuote) { setMarginExpanded(true); setMarginHidden(false) } }, [composeQuote])
   useEffect(() => {
     const open = (): void => { setPaged(true); setMode('read') }
@@ -351,10 +363,7 @@ export default function Reader() {
                 <MarkdownView
                   onLoadingChange={setMarkdownLoading}
                   annotations={annotations}
-                  onSelectAnn={() => {
-                    setMarginExpanded(true)
-                    setMarginHidden(false)
-                  }}
+                  onSelectAnn={selectAnnotation}
                 />
               </div>
               <div className="paged-preview-col">
@@ -382,10 +391,7 @@ export default function Reader() {
           <MarkdownView
             onLoadingChange={setMarkdownLoading}
             annotations={annotations}
-            onSelectAnn={() => {
-              setMarginExpanded(true)
-              setMarginHidden(false)
-            }}
+            onSelectAnn={selectAnnotation}
           />
         ) : isExcel ? (
           <ExcelView url={rawUrl} title={activeDoc.path} />

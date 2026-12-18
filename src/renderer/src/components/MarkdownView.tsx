@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   CodeBlockLanguageSelector, EmojiSelector, FootnoteTool, ImageEditTool, ImageResizeBar, ImageToolBar,
@@ -17,6 +17,7 @@ import { createMuyaRuntime, executeMuyaCommand, insertMarkdownInMuya } from '../
 import { getMarkdownEditor, registerMarkdownEditor } from '../utils/markdownEditorRuntime'
 import { useWritingPreferences } from '../utils/writingPreferences'
 import { MarkdownLinks } from './MarkdownLinks'
+import AnnotationBubbles from './AnnotationBubbles'
 import { isLongDocument, MARKDOWN_PARSE_OPTIONS, parseLongMarkdown } from '../utils/parseLongMarkdown'
 
 interface Props {
@@ -261,16 +262,147 @@ function ImageLightbox({ info, onClose }: { info: LightboxInfo; onClose: () => v
   </div>
 }
 
+interface DiagramSize { width: number; height: number }
+interface DiagramViewState { scale: number; x: number; y: number }
+
+function diagramSourceSize(payload: IPreviewDiagramPayload): DiagramSize {
+  const svg = payload.preview.querySelector('svg')
+  if (svg) {
+    const box = svg.viewBox?.baseVal
+    const rect = svg.getBoundingClientRect()
+    const width = box?.width || Number.parseFloat(svg.getAttribute('width') ?? '') || rect.width
+    const height = box?.height || Number.parseFloat(svg.getAttribute('height') ?? '') || rect.height
+    if (width > 0 && height > 0) return { width, height }
+  }
+  const image = payload.preview.querySelector('img')
+  if (image) {
+    const width = image.naturalWidth || Number.parseFloat(image.getAttribute('width') ?? '') || image.getBoundingClientRect().width
+    const height = image.naturalHeight || Number.parseFloat(image.getAttribute('height') ?? '') || image.getBoundingClientRect().height
+    if (width > 0 && height > 0) return { width, height }
+  }
+  return { width: 800, height: 600 }
+}
+
 function DiagramLightbox({ payload, onClose }: { payload: IPreviewDiagramPayload; onClose: () => void }) {
+  const stageRef = useRef<HTMLDivElement>(null)
+  const canvasRef = useRef<HTMLDivElement>(null)
+  const dragRef = useRef<{ pointerId: number; startX: number; startY: number; baseX: number; baseY: number } | null>(null)
+  const movedRef = useRef(false)
+  const [size, setSize] = useState<DiagramSize | null>(null)
+  const [view, setView] = useState<DiagramViewState>({ scale: 1, x: 0, y: 0 })
+  const [dragging, setDragging] = useState(false)
+
+  const fit = useCallback(() => {
+    const stage = stageRef.current
+    if (!stage || !size) return
+    const scale = Math.max(0.05, Math.min(1, (stage.clientWidth - 16) / size.width, (stage.clientHeight - 16) / size.height))
+    setView({ scale, x: 0, y: 0 })
+  }, [size])
+
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const nextSize = diagramSourceSize(payload)
+    canvas.style.width = `${nextSize.width}px`
+    canvas.style.height = `${nextSize.height}px`
+    setSize(nextSize)
+  }, [payload])
+
+  useLayoutEffect(() => { fit() }, [fit])
+
   useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') onClose() }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      onClose()
+    }
     window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [onClose])
-  return <div className="mm-lightbox" onClick={onClose}>
-    <button className="img-lightbox-close" onClick={onClose}>✕</button>
-    <div className="mm-canvas timber-diagram-preview" onClick={(event) => event.stopPropagation()}
-      dangerouslySetInnerHTML={{ __html: payload.preview.innerHTML }} />
+    window.addEventListener('resize', fit)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('resize', fit)
+    }
+  }, [fit, onClose])
+
+  const zoom = (nextScale: number, clientX?: number, clientY?: number): void => {
+    const stage = stageRef.current
+    if (!stage) return
+    const scale = Math.max(0.05, Math.min(8, nextScale))
+    setView((current) => {
+      if (clientX === undefined || clientY === undefined) return { scale, x: 0, y: 0 }
+      const rect = stage.getBoundingClientRect()
+      const dx = clientX - rect.left - rect.width / 2
+      const dy = clientY - rect.top - rect.height / 2
+      const ratio = scale / current.scale
+      return { scale, x: dx - (dx - current.x) * ratio, y: dy - (dy - current.y) * ratio }
+    })
+  }
+
+  const zoomRef = useRef(zoom)
+  zoomRef.current = zoom
+  useEffect(() => {
+    const stage = stageRef.current
+    if (!stage) return
+    const onWheel = (event: WheelEvent): void => {
+      event.preventDefault()
+      const current = Number.parseFloat(stage.dataset.scale ?? '1')
+      zoomRef.current(current * Math.exp(-event.deltaY * 0.001), event.clientX, event.clientY)
+    }
+    stage.addEventListener('wheel', onWheel, { passive: false })
+    return () => stage.removeEventListener('wheel', onWheel)
+  }, [])
+
+  return <div className="mm-lightbox" role="dialog" aria-modal="true" aria-label="图表放大查看">
+    <button className="img-lightbox-close" onClick={onClose} title="关闭 (Esc)" aria-label="关闭图表查看">✕</button>
+    <div
+      ref={stageRef}
+      className={`mm-stage${dragging ? ' dragging' : ''}`}
+      data-scale={view.scale}
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !movedRef.current) onClose()
+        movedRef.current = false
+      }}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return
+        event.preventDefault()
+        movedRef.current = false
+        dragRef.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, baseX: view.x, baseY: view.y }
+        event.currentTarget.setPointerCapture(event.pointerId)
+        setDragging(true)
+      }}
+      onPointerMove={(event) => {
+        const drag = dragRef.current
+        if (!drag || drag.pointerId !== event.pointerId) return
+        const dx = event.clientX - drag.startX
+        const dy = event.clientY - drag.startY
+        if (Math.abs(dx) + Math.abs(dy) > 3) movedRef.current = true
+        setView((current) => ({ ...current, x: drag.baseX + dx, y: drag.baseY + dy }))
+      }}
+      onPointerUp={(event) => {
+        if (dragRef.current?.pointerId !== event.pointerId) return
+        dragRef.current = null
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+        setDragging(false)
+      }}
+      onPointerCancel={() => { dragRef.current = null; setDragging(false) }}
+      onLostPointerCapture={() => { dragRef.current = null; setDragging(false) }}
+    >
+      <div
+        ref={canvasRef}
+        className="mm-canvas timber-diagram-preview"
+        onClick={(event) => event.stopPropagation()}
+        style={{ transform: `translate(-50%, -50%) translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
+        dangerouslySetInnerHTML={{ __html: payload.preview.innerHTML }}
+      />
+    </div>
+    <div className="mm-bar" onClick={(event) => event.stopPropagation()}>
+      <button type="button" onClick={() => zoom(view.scale / 1.2)} aria-label="缩小图表">−</button>
+      <button type="button" className="mm-pct" onClick={() => zoom(1)} title="恢复原始尺寸">{Math.round(view.scale * 100)}%</button>
+      <button type="button" onClick={() => zoom(view.scale * 1.2)} aria-label="放大图表">+</button>
+      <button type="button" onClick={fit}>适应窗口</button>
+      {size && <span className="mm-size">{Math.round(size.width)} × {Math.round(size.height)}</span>}
+    </div>
   </div>
 }
 
@@ -278,8 +410,70 @@ interface SavedMuyaState {
   draft: string
   history: ISerializedHistory
   selection: TSelectionState | null
+  muya: Muya
+  codeBlockLineNumbers: boolean
 }
 const savedStates = new Map<string, SavedMuyaState>()
+const openDocumentTabs = new Set<string>()
+const destroyedStates = new WeakSet<SavedMuyaState>()
+
+function destroySavedState(state: SavedMuyaState): void {
+  if (destroyedStates.has(state)) return
+  destroyedStates.add(state)
+  state.muya.destroy()
+}
+
+function documentTabKey(projectId: string, tabId: string, docPath: string): string {
+  return JSON.stringify([projectId, tabId, docPath])
+}
+
+function savedStateTabKey(key: string): string {
+  const [projectId, tabId, docPath] = JSON.parse(key) as [string, string, string, boolean]
+  return documentTabKey(projectId, tabId, docPath)
+}
+
+function destroySavedTab(tabKey: string): void {
+  openDocumentTabs.delete(tabKey)
+  for (const [key, state] of savedStates) {
+    if (savedStateTabKey(key) !== tabKey) continue
+    destroySavedState(state)
+    savedStates.delete(key)
+  }
+}
+
+useStore.subscribe((state, previous) => {
+  const projectId = state.activeProjectId
+  if (projectId && (projectId !== previous.activeProjectId || state.tabs !== previous.tabs)) {
+    const next = new Set(state.tabs.map((tab) => documentTabKey(projectId, tab.id, tab.path)))
+    for (const key of [...openDocumentTabs]) {
+      const [owner] = JSON.parse(key) as [string]
+      if (owner === projectId && !next.has(key)) destroySavedTab(key)
+    }
+    next.forEach((key) => openDocumentTabs.add(key))
+  }
+  if (state.projects !== previous.projects) {
+    const projects = new Set(state.projects.map((project) => project.id))
+    for (const key of [...openDocumentTabs]) {
+      const [owner] = JSON.parse(key) as [string]
+      if (!projects.has(owner) && previous.projects.some((project) => project.id === owner)) destroySavedTab(key)
+    }
+  }
+})
+
+function takeSavedState(key: string): SavedMuyaState | undefined {
+  const saved = savedStates.get(key)
+  if (saved) savedStates.delete(key)
+  return saved
+}
+
+function saveState(key: string, state: SavedMuyaState): void {
+  savedStates.delete(key)
+  if (!openDocumentTabs.has(savedStateTabKey(key))) {
+    destroySavedState(state)
+    return
+  }
+  savedStates.set(key, state)
+}
 
 function muyaAppearance(settings: AppSettings) {
   return {
@@ -318,16 +512,7 @@ function MarkdownView({ annotations, onSelectAnn, onLoadingChange }: Props) {
   annotationsRef.current = annotations
 
   const refreshAnnotations = useCallback(() => {
-    const root = hostRef.current?.querySelector<HTMLElement>('.prose')
-    if (!root) return
-    const open: Range[] = []
-    const done: Range[] = []
-    for (const annotation of annotationsRef.current) {
-      const range = findAnnotationRange(root, annotation)
-      if (range) (annotation.status === 'done' ? done : open).push(range)
-    }
-    setTextHighlight('ann-open', open)
-    setTextHighlight('ann-done', done)
+    window.dispatchEvent(new Event('timber:annotations-refresh'))
   }, [])
   refreshRef.current = refreshAnnotations
   useEffect(() => { refreshRef.current() }, [annotations])
@@ -339,80 +524,92 @@ function MarkdownView({ annotations, onSelectAnn, onLoadingChange }: Props) {
     const controller = new AbortController()
     let initializing: Muya | null = null
     let disposeEditor: (() => void) | undefined
-    const key = JSON.stringify([projectId, tabId, docPath])
+    const key = JSON.stringify([projectId, tabId, docPath, dark])
     const isActive = (state: ReturnType<typeof useStore.getState>): boolean =>
       state.activeProjectId === projectId && state.activeTabId === tabId && state.activeDoc?.path === docPath
     setError('')
     setCodeViewer(null)
-    const saved = savedStates.get(key)
+    const saved = takeSavedState(key)
     const before = useStore.getState()
-    // When returning from source mode with edits, keep its single undo boundary.
-    const shouldBatch = (draft: string): boolean => isLongDocument(draft) && (!saved || saved.draft === draft)
-    onLoadingChange(shouldBatch(before.draft))
-    host.setAttribute('aria-busy', 'true')
-    void rawBaseFor(projectId).then(async (rawBase) => {
-      if (disposed || !isActive(useStore.getState())) return
+    onLoadingChange(!saved && isLongDocument(before.draft))
+    host.setAttribute('aria-busy', saved ? 'false' : 'true')
+    void (async () => {
       let state = useStore.getState()
       let initialMarkdown = state.draft
-      let parsed: TState[] | undefined
-      const batch = shouldBatch(initialMarkdown)
-      if (batch) {
-        host.dataset.loadingStage = 'parse'
-        try { parsed = await parseLongMarkdown(initialMarkdown, controller.signal) }
-        catch { if (disposed) return } // Older web hosts can still use the same parser locally.
+      let muya: Muya
+      if (saved) {
+        muya = initializing = saved.muya
+        host.replaceChildren(muya.domNode)
+        muya.resume()
+        muya.setOptions(muyaAppearance(state.settings), saved.codeBlockLineNumbers !== state.settings.codeBlockLineNumbers)
+        muya.setOptions(muyaWritingOptions())
+        muya.setReadOnly(!!state.activeDoc?.readOnly)
+        initialMarkdown = saved.draft
+      } else {
+        const rawBase = await rawBaseFor(projectId)
         if (disposed || !isActive(useStore.getState())) return
         state = useStore.getState()
-        if (initialMarkdown !== state.draft) {
-          initialMarkdown = state.draft
-          parsed = undefined
+        initialMarkdown = state.draft
+        let parsed: TState[] | undefined
+        const batch = isLongDocument(initialMarkdown)
+        if (batch) {
+          host.dataset.loadingStage = 'parse'
+          try { parsed = await parseLongMarkdown(initialMarkdown, controller.signal) }
+          catch { if (disposed) return } // Older web hosts can still use the same parser locally.
+          if (disposed || !isActive(useStore.getState())) return
+          state = useStore.getState()
+          if (initialMarkdown !== state.draft) {
+            initialMarkdown = state.draft
+            parsed = undefined
+          }
         }
-      }
-      const mount = document.createElement('div')
-      mount.className = 'prose timber-muya'
-      host.replaceChildren(mount)
-      const project = state.projects.find((item) => item.id === projectId)
-      const resolveImage = (src: string): string => {
-        if (!src || /^(?:https?:|data:|blob:)/i.test(src)) return src
-        const resolved = resolveDocLink(docPath, src, project?.path)
-        if (!resolved || !rawBase) return ''
-        return rawProjectFileUrl(rawBase, projectId, resolved, state.activeDoc?.revision)
-      }
-      const muya = initializing = new Muya(mount, {
-          ...(parsed ? { json: parsed } : { markdown: saved?.draft ?? initialMarkdown }),
-          ...MARKDOWN_PARSE_OPTIONS,
-          superSubScript: true,
-          cjkEmphasis: true,
-          ...muyaAppearance(state.settings),
-          ...muyaWritingOptions(),
-          spellcheckEnabled: false,
-          readOnly: !!state.activeDoc?.readOnly,
-          bulletListMarker: '-',
-          orderListDelimiter: '.',
-          frontmatterType: '-',
-          mermaidTheme: dark ? 'dark' : 'default',
-          documentId: () => `${projectId}/${state.activeDoc?.revision ?? 'worktree'}/${docPath}`,
-          imageAction: persistImageForActiveDocument,
-          resolveImageSrc: resolveImage,
-          getPathForFile: () => ''
-      } as ConstructorParameters<typeof Muya>[1])
-      muya.locale(zhCN)
-      if (batch) {
-        host.dataset.loadingStage = 'render'
-        await muya.initProgressively(controller.signal)
-      } else {
-        muya.init({ focus: false })
+        const mount = document.createElement('div')
+        mount.className = 'prose timber-muya'
+        host.replaceChildren(mount)
+        const project = state.projects.find((item) => item.id === projectId)
+        const resolveImage = (src: string): string => {
+          if (!src || /^(?:https?:|data:|blob:)/i.test(src)) return src
+          const resolved = resolveDocLink(docPath, src, project?.path)
+          if (!resolved || !rawBase) return ''
+          return rawProjectFileUrl(rawBase, projectId, resolved, state.activeDoc?.revision)
+        }
+        muya = initializing = new Muya(mount, {
+            ...(parsed ? { json: parsed } : { markdown: initialMarkdown }),
+            ...MARKDOWN_PARSE_OPTIONS,
+            superSubScript: true,
+            cjkEmphasis: true,
+            ...muyaAppearance(state.settings),
+            ...muyaWritingOptions(),
+            spellcheckEnabled: false,
+            readOnly: !!state.activeDoc?.readOnly,
+            bulletListMarker: '-',
+            orderListDelimiter: '.',
+            frontmatterType: '-',
+            mermaidTheme: dark ? 'dark' : 'default',
+            documentId: () => `${projectId}/${state.activeDoc?.revision ?? 'worktree'}/${docPath}`,
+            imageAction: persistImageForActiveDocument,
+            resolveImageSrc: resolveImage,
+            getPathForFile: () => ''
+        } as ConstructorParameters<typeof Muya>[1])
+        muya.locale(zhCN)
+        if (batch) {
+          host.dataset.loadingStage = 'render'
+          await muya.initProgressively(controller.signal)
+        } else {
+          muya.init({ focus: false })
+        }
       }
       if (disposed || !isActive(useStore.getState())) return
       muya.domNode.setAttribute('data-editor', 'muya')
       muya.domNode.setAttribute('aria-label', 'Markdown 所见即所得编辑器')
-      if (saved) {
-        muya.setHistory(saved.history)
-        if (saved.selection) muya.setSelection(saved.selection)
-        if (saved.draft !== initialMarkdown) muya.replaceContent(initialMarkdown)
-      }
+      if (saved) muya.setHistory(saved.history)
       // If an external save arrived during mounting, never register the stale draft as editable.
       let appliedDraft = useStore.getState().draft
-      if (appliedDraft !== initialMarkdown) muya.setContent(appliedDraft)
+      if (appliedDraft !== initialMarkdown) {
+        if (saved) muya.replaceContent(appliedDraft)
+        else muya.setContent(appliedDraft)
+      }
+      if (saved?.selection) muya.setSelection(saved.selection)
       host.setAttribute('aria-busy', 'false')
       delete host.dataset.loadingStage
       onLoadingChange(false)
@@ -437,15 +634,18 @@ function MarkdownView({ annotations, onSelectAnn, onLoadingChange }: Props) {
         if (current.draft !== markdown) current.setDraft(markdown)
         rendered()
       }
-      muya.on('json-change', syncDraft)
-      muya.on('preview-image', (payload: unknown) => {
+      const onPreviewImage = (payload: unknown): void => {
         const src = (payload as { data?: unknown }).data
         if (typeof src === 'string') setLightbox({ src, original: '', alt: '' })
-      })
-      muya.on('preview-diagram', (payload: unknown) => setDiagram(payload as IPreviewDiagramPayload))
-      muya.on('image-drop-error', (payload: unknown) => {
+      }
+      const onPreviewDiagram = (payload: unknown): void => setDiagram(payload as IPreviewDiagramPayload)
+      const onImageDropError = (payload: unknown): void => {
         useStore.getState().toast('err', `图片插入失败：${payload instanceof Error ? payload.message : String(payload)}`)
-      })
+      }
+      muya.on('json-change', syncDraft)
+      muya.on('preview-image', onPreviewImage)
+      muya.on('preview-diagram', onPreviewDiagram)
+      muya.on('image-drop-error', onImageDropError)
       const unsubscribe = useStore.subscribe((next, previous) => {
         if (!isActive(next)) return
         if (next.settings !== previous.settings) {
@@ -571,21 +771,37 @@ function MarkdownView({ annotations, onSelectAnn, onLoadingChange }: Props) {
         unsubscribeWriting()
         cancelAnimationFrame(frame)
         muya.flush()
-        savedStates.set(key, { draft: appliedDraft, history: muya.getHistory(), selection: muya.getSelectionState() })
+        saveState(key, {
+          draft: appliedDraft,
+          history: muya.getHistory(),
+          selection: muya.getSelectionState(),
+          muya,
+          codeBlockLineNumbers: useStore.getState().settings.codeBlockLineNumbers
+        })
         // flush() commits pending edits through json-change. Merely unmounting must
         // preserve the source draft, including its exact trailing newlines.
         window.removeEventListener(MARKDOWN_COMMAND_EVENT, onCommand)
         window.removeEventListener('timber:insert-images', onImages)
+        muya.off('json-change', syncDraft)
+        muya.off('preview-image', onPreviewImage)
+        muya.off('preview-diagram', onPreviewDiagram)
+        muya.off('image-drop-error', onImageDropError)
+        muya.domNode.removeEventListener('keydown', onKeyDown, true)
+        muya.domNode.removeEventListener('beforeinput', onBeforeInput, true)
+        muya.domNode.removeEventListener('click', onClick)
         muya.domNode.removeEventListener('mousedown', onCodeMousedown, true)
         muya.domNode.removeEventListener('click', onCodeClick, true)
+        muya.domNode.removeEventListener('paste', onTransfer, true)
+        muya.domNode.removeEventListener('drop', onTransfer, true)
+        muya.domNode.removeEventListener('dragover', onDragOver)
+        muya.suspend()
         if (getMarkdownEditor() === runtime) registerMarkdownEditor(null)
         setTextHighlight('ann-open', [])
         setTextHighlight('ann-done', [])
         setTextHighlight('ann-flash', [])
         setEditor(null)
-        muya.destroy()
       }
-    }).catch((cause) => {
+    })().catch((cause) => {
       if (disposed) return
       initializing?.destroy()
       initializing = null
@@ -615,6 +831,7 @@ function MarkdownView({ annotations, onSelectAnn, onLoadingChange }: Props) {
       </div>}
     </div>
     {editor && <MarkdownLinks editor={editor} openFile={openFileLink} />}
+    {editor && <AnnotationBubbles root={editor.domNode} annotations={annotations} onSelect={onSelectAnn} />}
     {lightbox && createPortal(<ImageLightbox info={lightbox} onClose={closeOverlays} />, document.body)}
     {diagram && createPortal(<DiagramLightbox payload={diagram} onClose={closeOverlays} />, document.body)}
     {codeViewer && <CodeFullscreen info={codeViewer} onClose={() => setCodeViewer(null)} />}

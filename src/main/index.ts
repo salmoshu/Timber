@@ -12,6 +12,7 @@ import { CodeLanguageService, type ServerLaunch } from './code-lsp.js'
 import { closeUAViewer, closeUAViewers, declareUAViewerScheme, openUAViewer, registerUAViewer, uaViewerScheme } from './ua-viewer.js'
 import type { ApiInfo, UAViewerMode, UAViewerOpenOptions, UAViewerRemote } from '@shared/types'
 import type { CodeDocumentInput, CodeDocumentRef, CodeLanguageId, CodePosition } from '@shared/code'
+import { TimberTerminalService, registerTerminalIpc } from './terminal.js'
 
 let mainWindow: BrowserWindow | null = null
 let applicationIcon: NativeImage | undefined
@@ -19,6 +20,11 @@ let apiInfo: ApiInfo | null = null
 let startupError: string | null = null
 const updateService = new UpdateService()
 const pendingFiles: string[] = []
+const terminalService = new TimberTerminalService((channel, payload) => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload)
+})
+registerTerminalIpc(terminalService, () => mainWindow)
+app.on('before-quit', () => terminalService.closeAll())
 
 declareUAViewerScheme()
 
@@ -183,7 +189,11 @@ function createWindow(): void {
     }
   })
 
-  mainWindow.once('ready-to-show', () => mainWindow?.show())
+  mainWindow.once('ready-to-show', () => {
+    // Start with the full available work area, without hiding the system taskbar.
+    mainWindow?.maximize()
+    mainWindow?.show()
+  })
   updateService.attach(mainWindow.webContents)
 
   if (process.env.ELECTRON_RENDERER_URL) {

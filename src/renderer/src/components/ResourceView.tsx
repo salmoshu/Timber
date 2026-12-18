@@ -4,7 +4,7 @@ import { isReaderPath, useStore } from '../store'
 import Reader from './Reader'
 import TabsBar from './TabsBar'
 import ExternalPage from './ExternalPage'
-import { ScriptOutput } from './ResourceScript'
+import ResourceBottomPanel from './ResourceTerminal'
 
 const CodeEditor = lazy(() => import('./CodeEditor'))
 
@@ -18,6 +18,6 @@ export default function ResourceView() {
       : <Reader />
   return <div className="resource-workspace">
     <div className="resource-workspace-body">{content}</div>
-    <ScriptOutput />
+    <ResourceBottomPanel />
   </div>
 }

@@ -1,6 +1,7 @@
 import type { Muya } from '../../../muya';
 import type { IDiagramState, TState } from '../../../state/types';
 import type { IPreviewDiagramPayload } from '../../../ui/previewToolBar';
+import type DiagramBlock from './index';
 import { fromEvent } from 'rxjs';
 import { CLASS_NAMES, PREVIEW_DOMPURIFY_CONFIG } from '../../../config';
 import { sanitize } from '../../../utils';
@@ -71,6 +72,12 @@ class DiagramPreview extends Parent {
 
         if (this.parent == null)
             return;
+
+        const diagram = this.parent as DiagramBlock;
+        if (diagram.meta?.type === 'mermaid') {
+            diagram.setViewMode('split');
+            return;
+        }
 
         const cursorBlock = this.parent.firstContentInDescendant();
         cursorBlock?.setCursor(0, 0);

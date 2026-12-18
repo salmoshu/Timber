@@ -998,6 +998,93 @@ figure.mu-active.mu-diagram-block > div.mu-diagram-preview {
     transform: translateX(-50%);
 }
 
+figure.mu-diagram-block[data-view-mode] {
+    box-sizing: border-box;
+    margin: 1em 0;
+    padding: 5px 8px 8px;
+    border: 1px solid var(--editor-color-10);
+    border-radius: 8px;
+}
+
+figure.mu-diagram-block[data-view-mode] > .mu-diagram-view-switch {
+    display: flex;
+    justify-content: flex-end;
+    gap: 2px;
+    margin-bottom: 4px;
+    user-select: none;
+}
+
+.mu-diagram-view-switch button {
+    min-width: 44px;
+    padding: 3px 10px;
+    color: var(--editor-color-60);
+    font: inherit;
+    font-size: 12px;
+    line-height: 20px;
+    background: transparent;
+    border: 0;
+    border-radius: 5px;
+    cursor: pointer;
+}
+
+.mu-diagram-view-switch button:hover {
+    color: var(--editor-color);
+    background: var(--editor-color-04);
+}
+
+.mu-diagram-view-switch button[aria-pressed='true'] {
+    color: var(--theme-color);
+    background: var(--editor-color-08);
+}
+
+figure.mu-diagram-block[data-view-mode='preview'] > .mu-diagram-container,
+figure.mu-diagram-block[data-view-mode='source'] > .mu-diagram-preview {
+    display: none;
+}
+
+figure.mu-diagram-block[data-view-mode='source'] > .mu-diagram-container,
+figure.mu-diagram-block[data-view-mode='split'] > .mu-diagram-container {
+    position: relative;
+    z-index: 1;
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    height: auto;
+    margin: 0;
+    overflow: auto;
+    opacity: 1;
+}
+
+figure.mu-diagram-block[data-view-mode='split'] {
+    display: flex;
+    flex-direction: column;
+}
+
+figure.mu-diagram-block[data-view-mode='split'] > .mu-diagram-view-switch {
+    order: 0;
+}
+
+figure.mu-diagram-block[data-view-mode='split'] > .mu-diagram-container {
+    order: 1;
+}
+
+figure.mu-diagram-block[data-view-mode='split'] > div.mu-diagram-preview {
+    position: static;
+    z-index: 1;
+    order: 2;
+    box-sizing: border-box;
+    width: 100%;
+    margin-top: 8px;
+    padding: 12px 4px 4px;
+    overflow: auto;
+    background: transparent;
+    border: 0;
+    border-top: 1px solid var(--editor-color-10);
+    border-radius: 0;
+    box-shadow: none;
+    transform: none;
+}
+
 figure.mu-math-block span.mu-codeblock-content:first-of-type:empty::after {
     color: var(--editor-color-30);
 

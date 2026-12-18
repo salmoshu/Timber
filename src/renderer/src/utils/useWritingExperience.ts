@@ -11,7 +11,7 @@ export function useWritingExperience(enabled: boolean, paged: boolean): string {
   useEffect(() => {
     if (!enabled || paged) return
     const shortcuts = (event: KeyboardEvent): void => {
-      if (event.isComposing || (event.target as Element)?.closest('dialog, [role="dialog"], .find-panel')) return
+      if (event.isComposing || (event.target instanceof Element && event.target.closest('dialog, [role="dialog"], .find-panel'))) return
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'j') { event.preventDefault(); toggleWritingPreference('focus') }
       else if (event.key === 'F8') { event.preventDefault(); toggleWritingPreference('focus') }
       else if (event.key === 'F9') { event.preventDefault(); toggleWritingPreference('typewriter') }
@@ -67,8 +67,8 @@ export function useWritingExperience(enabled: boolean, paged: boolean): string {
       shouldCenter = false
     }
     const schedule = (event?: Event): void => {
-      const target = event?.target as Element | null
-      if (event?.type === 'input' || event?.type === 'keyup') shouldCenter = !!target?.closest('.markdown-editor .prose, .editor-plain')
+      const target = event?.target
+      if (event?.type === 'input' || event?.type === 'keyup') shouldCenter = target instanceof Element && !!target.closest('.markdown-editor .prose, .editor-plain')
       if (!frame) frame = requestAnimationFrame(update)
     }
     document.addEventListener('selectionchange', schedule)

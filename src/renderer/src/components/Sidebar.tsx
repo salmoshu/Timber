@@ -375,6 +375,7 @@ function TreeNode({ node, depth, ctx, nameResult = false }: { node: DocNode; dep
           onDragLeave={() => ctx.onDragLeaveDir()}
           onDrop={(e) => {
             e.preventDefault()
+            e.stopPropagation()
             ctx.onDropInto(node.path)
           }}
           onClick={() => {
@@ -919,9 +920,18 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
         if (!invalid) return false
         continue
       }
+      const parent = treeEdit.dir
+      const kind = treeEdit.kind
       setTreeEdit(null)
-      toast('ok', treeEdit.kind === 'dir' ? `已创建文件夹「${name}」` : `已创建「${name}」`)
-      if (treeEdit.kind === 'file') void useStore.getState().openDoc(to)
+      // Keep an empty directory visible even when its parent is paged. The
+      // normal invalidation only reloads the current page, which may omit it.
+      const offset = resourceTree.directories[parent]?.offset ?? 0
+      await resourceTree.loadDirectory(parent, offset)
+      if (!resourceTree.hasDirectoryEntry(parent, name)) {
+        await resourceTree.loadDirectory(parent, offset, true, name)
+      }
+      toast('ok', kind === 'dir' ? `已创建文件夹「${name}」` : `已创建「${name}」`)
+      if (kind === 'file') void useStore.getState().openDoc(to)
       return true
     }
     setTreeEdit(null)
@@ -1147,14 +1157,24 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
               const hidden = hiddenIds.includes(p.id)
               const pinned = Boolean(projectActivity[p.id]?.pinnedAt)
               const offline = offlineRows.get(p.id)
-              const pin = pinned ? <span className="proj-pin" aria-label="已置顶" title="已置顶"><IconPin size={13} /></span> : null
+              const pin = (
+                <button
+                  type="button"
+                  className={`proj-pin ${pinned ? 'pinned' : ''}`}
+                  aria-label={pinned ? `取消置顶 ${displayName(p)}` : `置顶 ${displayName(p)}`}
+                  aria-pressed={pinned}
+                  title={pinned ? '取消置顶' : '置顶项目'}
+                  onClick={(event) => { event.stopPropagation(); toggleProjectPin(p.id) }}
+                >
+                  <IconPin size={13} />
+                </button>
+              )
               if (offline) {
                 const { remote, remoteProjectId } = offline
                 return (
                   <div key={p.id} className={`proj-item proj-remote-off${hidden ? ' blocked' : ''}`}
                     onClick={() => void onReconnect(remote.id, remoteProjectId)}
-                    onContextMenu={(e) => offlineProjectMenu(e, remote, p)}
-                    title={`${displayName(p)}\n${p.path}\n${remote.connected ? '未接入' : '未连接'}（右键管理）`}>
+                    onContextMenu={(e) => offlineProjectMenu(e, remote, p)}>
                     <span className="proj-row-label"><IconRemote size={15} /><span className="proj-name">{displayName(p)}</span></span>
                     {pin}
                     <button className={`proj-reconnect ${connecting.has(p.id) ? 'spin' : ''}`}
@@ -1164,20 +1184,26 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
                 )
               }
               return (
-                <button
+                <div
                   key={p.id}
+                  role="button"
+                  tabIndex={0}
                   className={`proj-item ${p.id === activeProjectId ? 'active' : ''} ${hidden ? 'blocked' : ''}`}
                   aria-current={p.id === activeProjectId ? 'true' : undefined}
                   onClick={() => void selectProject(p.id)}
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+                    event.preventDefault()
+                    void selectProject(p.id)
+                  }}
                   onContextMenu={(e) => projectMenu(e, p)}
-                  title={`${displayName(p)}\n${p.path}\n（右键：置顶/更名/屏蔽/复制路径/移除）`}
                 >
                   <span className="proj-row-label">
                     {p.remoteId ? <IconRemote size={15} /> : p.kind === 'file' ? <IconPagePreview size={15} /> : <IconFolder size={15} />}
                     <span className="proj-name">{displayName(p)}</span>
                   </span>
-                  <span className="proj-meta">{pin}<span className="proj-count">{p.docCount} 篇</span></span>
-                </button>
+                  {pin}
+                </div>
               )
             })}
             {remoteRows.flatMap(({ remote: r, pending, count }) => {
@@ -1188,7 +1214,6 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
                     key={r.id}
                     className="proj-item proj-remote-off"
                     onContextMenu={(e) => remoteMenu(e, r)}
-                    title={`${r.name}\n${r.host}:${r.port}\n未连接${r.lastError ? `\n上次失败：${r.lastError}` : ''}\n（右键：重连/从列表移除）`}
                   >
                     <span className="proj-row-label"><IconRemote size={15} /><span className="proj-name">{r.name}</span></span>
                     <button
@@ -1203,7 +1228,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
                 ]
               }
               return pending.map((path) => (
-                <div key={`${r.id}:path:${path}`} className="proj-item proj-remote-off" title={`${path}\n${r.name} · 尚未接入`}>
+                <div key={`${r.id}:path:${path}`} className="proj-item proj-remote-off">
                   <span className="proj-row-label"><IconRemote size={15} /><span className="proj-name">{path.replace(/\\/g, '/').split('/').filter(Boolean).at(-1) ?? path}</span></span>
                   <button className={`proj-reconnect ${connecting.has(r.id) ? 'spin' : ''}`} title="重新连接"
                     disabled={connecting.has(r.id)} onClick={() => void onReconnect(r.id, undefined, path)}>⟳</button>
@@ -1324,8 +1349,22 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
                 </div>
               </div>
               <div
-                className="sb-tree"
+                className={`sb-tree ${dropTarget === '' ? 'root-drop-target' : ''}`}
                 ref={fileTree}
+                onDragOver={(event) => {
+                  if (!dragNode || snapshot || kw || active.kind === 'file') return
+                  event.preventDefault()
+                  event.dataTransfer.dropEffect = 'move'
+                  setDropTarget('')
+                }}
+                onDragLeave={(event) => {
+                  if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDropTarget(null)
+                }}
+                onDrop={(event) => {
+                  if (!dragNode || snapshot || kw || active.kind === 'file') return
+                  event.preventDefault()
+                  void onDropInto('')
+                }}
                 onContextMenu={(e) => {
                   if (e.target !== e.currentTarget || kw || active.kind === 'file' || snapshot) return
                   e.preventDefault()

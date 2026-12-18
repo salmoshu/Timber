@@ -36,6 +36,9 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
   app.on('browser-window-created', (_event, window) => {
     window.webContents.setBackgroundThrottling(false)
+    // The v0.9.7 startup smoke covers real maximization. A hidden maximized
+    // window can lose its Windows capture surface, so keep this fixture unmaximized.
+    window.maximize = () => {}
     window.on('show', () => window.hide())
   })
   const secondary = process.env.TIMBER_APP_SMOKE_SECONDARY === '1'
@@ -744,6 +747,19 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       check(await evaluate("window.__longRead.selectedBeforeBody"), 'The cached long tab did not activate before mounting its document')
       check(await evaluate("!document.querySelector('.markdown-progress')"), 'Completed Markdown still shows a loading notice')
       check(await evaluate(`!!document.querySelector('.prose a[href="https://example.com/timber"]') && window.__longRead.workerMessages === 1`), 'Long Markdown lost a late reference or reparsed unchanged content on return')
+      await evaluate("window.__longRead.liveEditor = document.querySelector('[data-editor=muya]')")
+      await selectTab('second.markdown')
+      await wait(() => evaluate("document.querySelector('.prose')?.textContent.includes('second-open')"), 'The short document did not open before testing live-editor reuse')
+      await selectTab(longDoc)
+      await wait(() => evaluate("document.querySelector('.markdown-editor[aria-busy=false] [data-editor=muya]')?.textContent.includes('Continuation sentinel')"), 'The live long-document editor did not reattach')
+      check(await evaluate("document.querySelector('[data-editor=muya]') === window.__longRead.liveEditor && window.__longRead.workerMessages === 1"), 'Returning to an opened document rebuilt its editor or reparsed its Markdown')
+      for (const name of extraDocs.slice(0, 5)) {
+        await evaluate(`document.querySelector('.tree-doc[title="${name}"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`)
+        await wait(() => evaluate(`document.querySelector('.doc-tab.active .tab-name')?.textContent === ${JSON.stringify(name)} && document.querySelector('.markdown-editor[aria-busy=false] [data-editor=muya]')?.textContent.includes(${JSON.stringify(name)})`), 'Overflow document did not open: ' + name)
+      }
+      await selectTab(longDoc)
+      await wait(() => evaluate("document.querySelector('.markdown-editor[aria-busy=false] [data-editor=muya]')?.textContent.includes('Continuation sentinel')"), 'The long document did not return after opening five more tabs')
+      check(await evaluate("document.querySelector('[data-editor=muya]') === window.__longRead.liveEditor && window.__longRead.workerMessages === 1"), 'An opened document was evicted after opening five more tabs')
       await evaluate("window.__restoreLongWorker()")
 
       const beforeFocus = await evaluate("document.querySelector('.reader-wrap').getBoundingClientRect().width")
@@ -810,7 +826,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await evaluate("document.querySelector('.resource-focus-button').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))")
       await wait(() => evaluate("!document.querySelector('.resource-focused, .focus-outline') && document.querySelector('.resource-focus-button').getAttribute('aria-pressed') === 'false'"), 'Escape did not restore the resource layout')
       check(await evaluate(`Math.abs(document.querySelector('.reader-wrap').getBoundingClientRect().width - ${beforeFocus}) < 2`), 'Leaving focus mode changed sidebar layout preferences')
-      checks.push('compact long checklist selects its tab before mounting, with worker parsing, cancellable progressive rendering and deep scroll restoration')
+      checks.push('compact long checklist selects its tab before mounting, with worker parsing, cancellable progressive rendering, live-editor reuse and deep scroll restoration')
       checks.push('virtual source scroll and outline navigation, paged outline and tab-menu PDF export')
       checks.push('focus fills workspace with header, persistent outline, filter, jump, collapse and Escape restores sidebars')
 
@@ -1283,7 +1299,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
         'A valid old single-column save did not reflow through desktop archRender: ' + JSON.stringify(repairedSavedGraph))
       checks.push('desktop renderer reflows old single-column architecture saves into a real landscape SVG')
 
-      const chooseProject = (name) => evaluate(`[...document.querySelectorAll('.proj-item button, button.proj-item')].find(button => button.textContent.includes(${JSON.stringify(name)})).click()`)
+      const chooseProject = (name) => evaluate(`[...document.querySelectorAll('.sb-proj-list .proj-item')].find(project => project.textContent.includes(${JSON.stringify(name)})).click()`)
       const canvas = async () => {
         let result
         await wait(async () => {
@@ -1523,7 +1539,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await wait(() => evaluate("document.querySelector('.tb-view-trigger')?.dataset.view === 'architecture' && document.querySelector('.architecture-workspace:not([hidden]) .av-frame')?.ariaLabel === '模块依赖'"), 'The other project did not remember its own architecture view and diagram')
 
       const knownOffline = Array.from({ length: 9 }, (_, i) => ({ id: `fixture-${i}`, name: `Offline project ${i}`, path: `/code/project-${i}`, docCount: 0 }))
-      const localCount = await evaluate("document.querySelectorAll('.sb-proj-list button.proj-item').length")
+      const localCount = await evaluate("document.querySelectorAll('.sb-proj-list .proj-item').length")
       const previousDefault = `完全基于当前项目的源码、配置和可用的 Git 事实重新生成架构图，不要参考现有 AI 画布的命名、分组、布局或推测。
 
 - 画一张信息充足的系统架构图，不要把它简化成一条主流程。先盘点子系统、入口与接口、业务与公共模块、数据存储、后台任务、消息通道及外部集成，保留项目中实际存在且职责独立的部分。

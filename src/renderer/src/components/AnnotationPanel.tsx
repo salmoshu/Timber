@@ -374,8 +374,8 @@ export function DocumentOutline({ focused = false, paged = false }: { focused?: 
 /** 类型图标/文字统一拆分渲染（v0.6.4）：面板拖窄后容器查询隐藏文字，仅留图标，避免换行挤压 */
 const KIND_ICONS: Record<AnnotationKind, string> = { tag: '🏷', note: '📝', annotation: '✎' }
 
-/** 批注卡片操作图标（v0.8.1：仅图标，保证窄栏下五个按钮同处一行） */
-const OpIcon = ({ name }: { name: 'locate' | 'address' | 'note' | 'done' | 'reopen' | 'trash' }) => {
+/** 批注卡片操作图标：定位、复制地址、复制内容与删除。 */
+const OpIcon = ({ name }: { name: 'locate' | 'address' | 'copy' | 'done' | 'trash' }) => {
   const paths: Record<typeof name, React.ReactNode> = {
     locate: (
       <>
@@ -389,14 +389,13 @@ const OpIcon = ({ name }: { name: 'locate' | 'address' | 'note' | 'done' | 'reop
         <path d="M14 11a5 5 0 0 0-7.07 0L5 12.93a5 5 0 1 0 7.07 7.07L13 19" />
       </>
     ),
-    note: <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />,
-    done: <path d="M20 6 9 17l-5-5" />,
-    reopen: (
+    copy: (
       <>
-        <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-        <path d="M3 3v5h5" />
+        <rect x="8" y="8" width="12" height="12" rx="2" />
+        <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
       </>
     ),
+    done: <path d="M20 6 9 17l-5-5" />,
     trash: (
       <>
         <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" />
@@ -592,22 +591,7 @@ export default function AnnotationPanel({ onResizeStart }: { onResizeStart?: (e:
 
           <div className="ap-list">
           {annotations.length === 0 && !composeQuote && (
-            <div className="ap-empty-state">
-              <svg className="ap-empty-icon" viewBox="0 0 48 48" width="46" height="46" aria-hidden="true">
-                <path
-                  d="M13 8h22a7 7 0 0 1 7 7v12a7 7 0 0 1-7 7H24l-8 7v-7h-3a7 7 0 0 1-7-7V15a7 7 0 0 1 7-7Z"
-                  fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinejoin="round"
-                />
-                <path d="M16 17.5h16M16 24.5h9" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-              </svg>
-              <div className="ap-empty-title">还没有笔记或批注</div>
-              <div className="ap-empty-desc">选中正文或源码中的文字，点击弹出的「添加批注」，即可创建笔记或批注：</div>
-              <div className="ap-empty-kinds">
-                <span className="ap-kind note"><span className="ap-kind-ico" aria-hidden="true">📝</span><span className="ap-kind-text">笔记</span></span>
-                <span className="ap-kind tag"><span className="ap-kind-ico" aria-hidden="true">🏷</span><span className="ap-kind-text">批注</span></span>
-              </div>
-              <div className="ap-empty-tip">笔记与批注保存在项目 .timber/annotations.json，可复制批注地址交给 agent 执行</div>
-            </div>
+            <div className="ap-empty-state">选中正文文字即可添加笔记或批注。</div>
           )}
         {annotations.map((a) => {
           const note = kindOf(a) === 'note'
@@ -625,6 +609,7 @@ export default function AnnotationPanel({ onResizeStart }: { onResizeStart?: (e:
                 <textarea
                   autoFocus
                   rows={3}
+                  aria-label={note ? '编辑笔记内容' : '编辑批注内容'}
                   value={editing.text}
                   onChange={(e) => setEditing({ id: a.id, text: e.target.value })}
                   spellCheck={false}
@@ -640,20 +625,40 @@ export default function AnnotationPanel({ onResizeStart }: { onResizeStart?: (e:
                   >
                     <OpIcon name="done" /> 保存
                   </button>
-                  <button onClick={() => setEditing(null)} title="放弃修改">
-                    取消
-                  </button>
+                  <button onClick={() => setEditing(null)} title="放弃修改">取消</button>
                 </div>
               </div>
             ) : (
-              <div className="ap-card-text">{a.text}</div>
+              <div
+                className="ap-card-text"
+                role="button"
+                tabIndex={0}
+                title={note ? '点击编辑笔记' : '点击编辑批注'}
+                onClick={() => setEditing({ id: a.id, text: a.text })}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return
+                  event.preventDefault()
+                  setEditing({ id: a.id, text: a.text })
+                }}
+              >{a.text}</div>
             )}
             <div className="ap-card-meta">
               <span className={`ap-kind ${kindOf(a)}`}>
                 <span className="ap-kind-ico" aria-hidden="true">{KIND_ICONS[kindOf(a)]}</span>
                 <span className="ap-kind-text">{ANNOTATION_KIND_LABELS[kindOf(a)]}</span>
               </span>
-              {!note && <span className={`ap-status ${a.status}`}>{a.status === 'open' ? '待处理' : '已完成'}</span>}
+              {!note && (
+                <select
+                  className={`ap-status ${a.status}`}
+                  aria-label="处理状态"
+                  title="处理状态"
+                  value={a.status}
+                  onChange={(event) => void setAnnStatus(a, event.target.value as 'open' | 'done')}
+                >
+                  <option value="open">待处理</option>
+                  <option value="done">已完成</option>
+                </select>
+              )}
               <span className="ap-time">{fmtTime(a.updatedAt)}</span>
             </div>
             {editing?.id !== a.id && (
@@ -661,25 +666,19 @@ export default function AnnotationPanel({ onResizeStart }: { onResizeStart?: (e:
                 <button onClick={() => locate(a)} title="定位" aria-label="定位">
                   <OpIcon name="locate" />
                 </button>
-                <button onClick={() => void copyAnnAddress(a)} title="地址" aria-label="地址">
+                <button onClick={() => void copyAnnAddress(a)} title="复制地址" aria-label="复制地址">
                   <OpIcon name="address" />
                 </button>
                 <button
-                  onClick={() => setEditing({ id: a.id, text: a.text })}
-                  title={note ? '编辑笔记' : '编辑批注'}
-                  aria-label={note ? '编辑笔记' : '编辑批注'}
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(a.text)
+                    toast('ok', note ? '笔记内容已复制' : '批注内容已复制')
+                  }}
+                  title={note ? '复制笔记内容' : '复制批注内容'}
+                  aria-label={note ? '复制笔记内容' : '复制批注内容'}
                 >
-                  <OpIcon name="note" />
+                  <OpIcon name="copy" />
                 </button>
-                {!note && (
-                  <button
-                    onClick={() => void setAnnStatus(a, a.status === 'open' ? 'done' : 'open')}
-                    title={a.status === 'open' ? '完成' : '重开'}
-                    aria-label={a.status === 'open' ? '完成' : '重开'}
-                  >
-                    <OpIcon name={a.status === 'open' ? 'done' : 'reopen'} />
-                  </button>
-                )}
                 <button
                   className="danger"
                   onClick={async () => {

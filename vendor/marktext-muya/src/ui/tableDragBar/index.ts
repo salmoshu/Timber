@@ -19,6 +19,8 @@ interface IDragInfo {
     barType: BarType;
     index: number;
     curIndex: number;
+    rowIndex: number;
+    columnIndex: number;
     dragCells: HTMLTableCellElement[];
     cells: HTMLTableCellElement[][];
     aspects: number[];
@@ -164,6 +166,7 @@ export class TableDragBar extends BaseFloat {
     private _barType: BarType;
     private _leaveTimer?: ReturnType<typeof setTimeout>;
     private _dragInfo: IDragInfo | null = null;
+    private _dropTimer: ReturnType<typeof setTimeout> | null = null;
 
     constructor(muya: Muya, options = {}, barType: BarType = 'bottom') {
         const name = 'mu-table-drag-bar';
@@ -177,13 +180,59 @@ export class TableDragBar extends BaseFloat {
         this.listen();
     }
 
+    private _show(block: TableBodyCell) {
+        const cell = block.domNode!;
+        const table = cell.closest('table');
+        if (!cell.isConnected || !table)
+            return;
+        const boundary = findScrollContainer(this.muya.domNode);
+        this._block = block;
+        this.container!.setAttribute('aria-label', this.muya.i18n.t(this._barType === 'right' ? 'Entire Row' : 'Entire Column'));
+        // Anchor both handles to the visible table edges, even in a long
+        // or horizontally scrolling table. Keep the original drag target.
+        this.show({
+            contextElement: cell,
+            getBoundingClientRect: () => {
+                const current = cell.getBoundingClientRect();
+                const grid = table.getBoundingClientRect();
+                const viewport = boundary.getBoundingClientRect();
+                return this._barType === 'right'
+                    ? new DOMRect(Math.min(grid.right, viewport.right - 24), current.y, 0, current.height)
+                    : new DOMRect(current.x, Math.min(grid.bottom, viewport.bottom - 19), current.width, 0);
+            },
+        });
+    }
+
+    private _listenForDragEnd() {
+        if (this._dragEventIds.length)
+            return;
+        const { eventCenter } = this.muya;
+        this._dragEventIds.push(
+            eventCenter.attachDOMEvent(document, 'mousemove', this._docMousemove),
+            eventCenter.attachDOMEvent(document, 'mouseup', this._docMouseup),
+            eventCenter.attachDOMEvent(document, 'pointercancel', this._cancelDrag),
+        );
+    }
+
+    private _stopListeningForDragEnd() {
+        for (const id of this._dragEventIds)
+            this.muya.eventCenter.detachDOMEvent(id);
+        this._dragEventIds = [];
+    }
+
     override listen() {
         const { eventCenter } = this.muya;
         const { container } = this;
         super.listen();
+        window.addEventListener('blur', this._cancelDrag);
+        eventCenter.subscribe('muya-table-drag-drop', ({ block, visible }: { block: TableBodyCell | null; visible: boolean }) => {
+            if (visible && block?.domNode?.isConnected)
+                this._show(block);
+            else
+                this.hide();
+        });
 
         const { domNode } = this.muya;
-        const boundary = findScrollContainer(domNode);
         const leave = () => {
             clearTimeout(this._leaveTimer);
             this._leaveTimer = setTimeout(() => {
@@ -203,21 +252,7 @@ export class TableDragBar extends BaseFloat {
             hold();
             if (this.status && this._block === block)
                 return;
-            this._block = block;
-            this.container!.setAttribute('aria-label', this.muya.i18n.t(this._barType === 'right' ? 'Entire Row' : 'Entire Column'));
-            // Anchor both handles to the visible table edges, even in a long
-            // or horizontally scrolling table. Keep the original drag target.
-            this.show({
-                contextElement: cell,
-                getBoundingClientRect: () => {
-                    const current = cell.getBoundingClientRect();
-                    const grid = table.getBoundingClientRect();
-                    const viewport = boundary.getBoundingClientRect();
-                    return this._barType === 'right'
-                        ? new DOMRect(Math.min(grid.right, viewport.right - 24), current.y, 0, current.height)
-                        : new DOMRect(current.x, Math.min(grid.bottom, viewport.bottom - 19), current.width, 0);
-                },
-            });
+            this._show(block);
         });
         eventCenter.attachDOMEvent(domNode, 'mouseout', event => {
             if (event.target instanceof Element && event.target.closest('td.mu-table-cell'))
@@ -238,6 +273,7 @@ export class TableDragBar extends BaseFloat {
             return;
         event.preventDefault();
         event.stopPropagation();
+        this._listenForDragEnd();
         this._mouseTimer = setTimeout(() => {
             this._startDrag(event);
             this._mouseTimer = null;
@@ -252,6 +288,8 @@ export class TableDragBar extends BaseFloat {
             this._mouseTimer = null;
             this._openMenu();
         }
+        if (this._dragInfo || this._dragEventIds.length)
+            this._docMouseup(event);
     };
 
     private _openMenu() {
@@ -272,7 +310,6 @@ export class TableDragBar extends BaseFloat {
             return;
 
         const { table } = this._block;
-        const { eventCenter } = this.muya;
         const { clientX, clientY } = event;
         const barType = this._barType;
         const index = getIndex(barType, this._block);
@@ -284,6 +321,8 @@ export class TableDragBar extends BaseFloat {
             barType,
             index,
             curIndex: index,
+            rowIndex: (table.firstChild as TableInner).offset(this._block.row),
+            columnIndex: this._block.row.offset(this._block),
             dragCells: getDragCells(table, barType, index),
             cells: getAllTableCells(table),
             aspects,
@@ -296,16 +335,15 @@ export class TableDragBar extends BaseFloat {
                     cell.classList.add('mu-cell-transform');
             }
         }
-
-        this._dragEventIds.push(
-            eventCenter.attachDOMEvent(document, 'mousemove', this._docMousemove),
-            eventCenter.attachDOMEvent(document, 'mouseup', this._docMouseup),
-        );
     }
 
     private _docMousemove = (event: Event) => {
         if (!this._dragInfo || !isMouseEvent(event))
             return;
+        if (event.buttons === 0) {
+            this._cancelDrag(event);
+            return;
+        }
 
         const { barType } = this._dragInfo;
         const attrName = barType === 'bottom' ? 'clientX' : 'clientY';
@@ -322,23 +360,39 @@ export class TableDragBar extends BaseFloat {
 
     private _docMouseup = (event: Event) => {
         event.preventDefault();
-
-        const { eventCenter } = this.muya;
-
-        for (const id of this._dragEventIds)
-            eventCenter.detachDOMEvent(id);
-
-        this._dragEventIds = [];
-        if (!this._isDragTableBar)
+        clearTimeout(this._mouseTimer ?? undefined);
+        this._mouseTimer = null;
+        this._stopListeningForDragEnd();
+        if (!this._isDragTableBar) {
+            this._resetDragTableBar();
             return;
+        }
 
         this._setDropTargetStyle();
 
         // The drop animation need 300ms.
-        setTimeout(() => {
-            this._switchTableData();
+        this._dropTimer = setTimeout(() => {
+            this._dropTimer = null;
+            const block = this._switchTableData();
             this._resetDragTableBar();
+            const target = isMouseEvent(event)
+                ? document.elementFromPoint(event.clientX, event.clientY)
+                : null;
+            const keepVisible = target instanceof Node
+                && (this.muya.domNode.contains(target) || !!this.floatBox?.contains(target));
+            this.muya.eventCenter.emit('muya-table-drag-drop', { block, visible: keepVisible });
         }, 300);
+    };
+
+    private _cancelDrag = (event: Event) => {
+        event.preventDefault();
+        clearTimeout(this._mouseTimer ?? undefined);
+        clearTimeout(this._dropTimer ?? undefined);
+        this._mouseTimer = null;
+        this._dropTimer = null;
+        this._stopListeningForDragEnd();
+        this._resetDragTableBar();
+        this.hide();
     };
 
     private _calculateCurIndex = () => {
@@ -439,13 +493,13 @@ export class TableDragBar extends BaseFloat {
         }
     };
 
-    private _switchTableData = () => {
+    private _switchTableData = (): TableBodyCell | null => {
         if (!this._dragInfo)
-            return;
+            return null;
 
-        const { barType, index, curIndex, table, offset } = this._dragInfo;
+        const { barType, index, curIndex, table, offset, rowIndex, columnIndex } = this._dragInfo;
         if (index === curIndex)
-            return;
+            return this._block?.domNode?.isConnected ? this._block : null;
 
         const tableState = table.getState();
 
@@ -525,9 +579,21 @@ export class TableDragBar extends BaseFloat {
                 .firstContentInDescendant();
             cursorBlock.setCursor(startOffset, endOffset, true);
         }
+
+        const nextRow = barType === 'right' ? curIndex : rowIndex;
+        const nextColumn = barType === 'bottom' ? curIndex : columnIndex;
+        return newTable.firstChild.find(nextRow).find(nextColumn) as TableBodyCell;
     };
 
     private _resetDragTableBar = () => {
+        if (this._dragInfo) {
+            for (const row of this._dragInfo.cells) {
+                for (const cell of row) {
+                    cell.style.transform = '';
+                    cell.classList.remove('mu-cell-transform', 'mu-drag-cell', 'mu-drag-bottom', 'mu-drag-right');
+                }
+            }
+        }
         this._dragInfo = null;
         this._isDragTableBar = false;
     };
@@ -535,6 +601,10 @@ export class TableDragBar extends BaseFloat {
     override destroy() {
         clearTimeout(this._mouseTimer ?? undefined);
         clearTimeout(this._leaveTimer);
+        clearTimeout(this._dropTimer ?? undefined);
+        this._stopListeningForDragEnd();
+        this._resetDragTableBar();
+        window.removeEventListener('blur', this._cancelDrag);
         super.destroy();
     }
 }

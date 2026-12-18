@@ -429,7 +429,9 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     check(taskBoxes.length === 2, 'task list checkboxes are missing')
     for (const box of taskBoxes) {
       const shape = getComputedStyle(box, '::before')
-      check(shape.width === '15px' && shape.height === '15px' && parseFloat(shape.borderTopWidth) >= 1 && parseFloat(shape.borderTopWidth) <= 1.6 && parseFloat(shape.borderTopLeftRadius) <= 3 && !shape.borderTopLeftRadius.includes('%'), 'Markdown task checkbox does not use the compact 15px square style: ' + JSON.stringify({ width: shape.width, height: shape.height, border: shape.borderTopWidth, radius: shape.borderTopLeftRadius }))
+      // Chromium snaps borders to whole device pixels: at 125% display scaling,
+      // the declared 1.5px border is reported as 0.8px (one physical pixel).
+      check(shape.width === '15px' && shape.height === '15px' && parseFloat(shape.borderTopWidth) > 0 && parseFloat(shape.borderTopWidth) <= 1.6 && parseFloat(shape.borderTopLeftRadius) <= 3 && !shape.borderTopLeftRadius.includes('%'), 'Markdown task checkbox does not use the compact 15px square style: ' + JSON.stringify({ width: shape.width, height: shape.height, border: shape.borderTopWidth, radius: shape.borderTopLeftRadius, dpr: window.devicePixelRatio }))
     }
     taskBoxes[1].click()
     await wait(() => /^- \[[xX]\] todo$/m.test(value()), 'square task checkbox did not toggle the Markdown task state')
@@ -443,6 +445,62 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     for (const fragment of ['title: 保留元信息', 'tags: [markdown, timber]', '| A', 'const n = 1', 'E=mc^2', '[^note1]']) check(roundTrip.includes(fragment), 'Markdown round trip lost: ' + fragment)
     check(/^- \[[xX]\] done$/m.test(roundTrip), 'Markdown round trip lost the completed task')
     checks.push('front matter, task, table, code, math and footnote round trip')
+
+    {
+      const mermaidMarkdown = '```mermaid\nflowchart LR\n  A[开始] --> B[结束]\n```\n'
+      prose = await documentWith(mermaidMarkdown, 'read')
+      const diagram = prose.querySelector('.mu-diagram-block[data-diagram-type="mermaid"]')
+      check(diagram?.dataset.viewMode === 'preview', 'Mermaid did not default to preview mode')
+      await wait(() => !!diagram.querySelector('.mu-diagram-preview svg'), 'Mermaid preview did not render')
+      const container = diagram.querySelector('.mu-diagram-container')
+      const preview = diagram.querySelector('.mu-diagram-preview')
+      const modeButton = mode => diagram.querySelector(`.mu-diagram-view-switch button[data-view-mode="${mode}"]`)
+      check([...diagram.querySelectorAll('.mu-diagram-view-switch button')].map(button => button.textContent).join(',') === '源码,预览,拆分', 'Mermaid source/preview/split controls are missing')
+      check(getComputedStyle(container).display === 'none' && getComputedStyle(preview).display !== 'none', 'Mermaid preview mode shows the wrong panels')
+      const pristineDiagram = window.__writer.draft()
+      modeButton('source').click()
+      await wait(() => diagram.dataset.viewMode === 'source' && getComputedStyle(container).display === 'block', 'Mermaid source mode did not reveal its editor')
+      check(getComputedStyle(preview).display === 'none', 'Mermaid source mode still shows the preview')
+      modeButton('split').click()
+      await wait(() => diagram.dataset.viewMode === 'split' && getComputedStyle(container).display === 'block' && getComputedStyle(preview).display !== 'none', 'Mermaid split mode did not show both panels')
+      check(container.getBoundingClientRect().bottom <= preview.getBoundingClientRect().top + 1, 'Mermaid split view does not place source above preview')
+      modeButton('preview').click()
+      await wait(() => diagram.dataset.viewMode === 'preview' && getComputedStyle(container).display === 'none', 'Mermaid did not return to preview mode')
+      check(window.__writer.draft() === pristineDiagram && !window.__writer.dirty(), 'Switching Mermaid display modes changed the document')
+      const previewRect = preview.getBoundingClientRect()
+      document.body.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: previewRect.left + previewRect.width / 2, clientY: previewRect.top + Math.min(80, previewRect.height / 2) }))
+      await wait(() => {
+        const item = document.querySelector('.mu-preview-tools .item.view')
+        return item && item.closest('.mu-float-wrapper').style.opacity === '1'
+      }, 'Mermaid view-diagram tool did not appear')
+      const switchRect = diagram.querySelector('.mu-diagram-view-switch').getBoundingClientRect()
+      const toolsRect = document.querySelector('.mu-preview-tools-container').getBoundingClientRect()
+      check(toolsRect.top >= switchRect.bottom - 1, 'Mermaid floating tools cover the display-mode switch')
+      document.querySelector('.mu-preview-tools .item.view').click()
+      await wait(() => !!document.querySelector('.mm-lightbox .mm-canvas svg'), 'Mermaid lightbox did not open')
+      const lightboxGeometry = () => {
+        const stage = document.querySelector('.mm-stage').getBoundingClientRect()
+        const canvas = document.querySelector('.mm-canvas').getBoundingClientRect()
+        return { stage, canvas }
+      }
+      let geometry = lightboxGeometry()
+      check(geometry.canvas.width > 20 && geometry.canvas.height > 20, 'Mermaid lightbox has an empty canvas')
+      check(geometry.canvas.width <= geometry.stage.width + 1 && geometry.canvas.height <= geometry.stage.height + 1, 'Mermaid lightbox does not fit the viewport')
+      check(Math.abs(geometry.canvas.left + geometry.canvas.width / 2 - geometry.stage.left - geometry.stage.width / 2) < 1.5 && Math.abs(geometry.canvas.top + geometry.canvas.height / 2 - geometry.stage.top - geometry.stage.height / 2) < 1.5, 'Mermaid lightbox is not centered')
+      const initialWidth = geometry.canvas.width
+      document.querySelector('[aria-label="放大图表"]').click()
+      await wait(() => document.querySelector('.mm-canvas').getBoundingClientRect().width > initialWidth * 1.1, 'Mermaid zoom-in did not resize the diagram')
+      clickText('适应窗口')
+      await wait(() => document.querySelector('.mm-canvas').getBoundingClientRect().width <= initialWidth + 1, 'Mermaid fit-to-window did not restore the diagram')
+      geometry = lightboxGeometry()
+      const stageElement = document.querySelector('.mm-stage')
+      stageElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -120, clientX: geometry.stage.left + geometry.stage.width / 2, clientY: geometry.stage.top + geometry.stage.height / 2 }))
+      await wait(() => document.querySelector('.mm-canvas').getBoundingClientRect().width > geometry.canvas.width * 1.05, 'Mermaid wheel zoom did not resize the diagram')
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await wait(() => !document.querySelector('.mm-lightbox'), 'Mermaid lightbox did not close with Escape')
+      check(window.__writer.draft() === pristineDiagram && !window.__writer.dirty(), 'Viewing or zooming Mermaid changed the document')
+      checks.push('Mermaid source/preview/split modes and centered lightbox with buttons and wheel zoom')
+    }
 
     prose = await documentWith('```cpp\n#include <vector>\nint main() { return 0; }\n```\n', 'read')
     await wait(() => !!prose.querySelector('.mu-code-block .token'), 'lazy C++ Prism grammar did not highlight the code block')

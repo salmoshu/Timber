@@ -24,6 +24,7 @@ import ThematicBreakContent from './content/thematicBreakContent';
 import DiagramBlock from './extra/diagram';
 import DiagramContainer from './extra/diagram/diagramContainer';
 import DiagramPreview from './extra/diagram/diagramPreview';
+import DiagramViewSwitcher from './extra/diagram/diagramViewSwitcher';
 import Footnote from './extra/footnote';
 import GithubAlert from './extra/githubAlert';
 import MathBlock from './extra/math';
@@ -77,5 +78,6 @@ export function registerBlocks() {
     ScrollPage.register(DiagramBlock);
     ScrollPage.register(DiagramContainer);
     ScrollPage.register(DiagramPreview);
+    ScrollPage.register(DiagramViewSwitcher);
     ScrollPage.register(Footnote);
 }

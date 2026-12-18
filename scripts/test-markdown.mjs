@@ -6,6 +6,9 @@ import ts from 'typescript'
 const source = readFileSync(new URL('../src/renderer/src/utils/markdownEditing.ts', import.meta.url), 'utf8')
 const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText
 const { formatMarkdown, smartEnter, indentMarkdown, pairMarkdown, textMatches, documentStats, markdownTable, insideCodeFence } = await import('data:text/javascript;base64,' + Buffer.from(compiled).toString('base64'))
+const parseSource = readFileSync(new URL('../src/renderer/src/utils/parseLongMarkdown.ts', import.meta.url), 'utf8')
+const parseCompiled = ts.transpileModule(parseSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText
+const { isLongDocument } = await import('data:text/javascript;base64,' + Buffer.from(parseCompiled).toString('base64'))
 function apply(value, change) {
   assert.ok(change, 'expected an edit')
   const text = value.slice(0, change.start) + change.text + value.slice(change.end)
@@ -53,6 +56,12 @@ test('table dimensions include one header and the requested data rows', () => {
   assert.equal(markdownTable(4, 5).split('\n').length, 6)
   assert.equal(markdownTable(4, 5).split('\n')[0].split('|').length, 7)
   assert.equal(markdownTable(999, 999).split('\n').length, 52)
+})
+test('table-heavy documents use progressive loading below the character and line thresholds', () => {
+  const rows = Array.from({ length: 32 }, (_, index) => `| 单元格 ${index} | value |`)
+  assert.ok(rows.join('\n').length < 32 * 1024)
+  assert.equal(isLongDocument(rows.slice(0, 31).join('\n')), false)
+  assert.equal(isLongDocument(rows.join('\n')), true)
 })
 for (const [input, expected] of [['- item', '- item\n- '], ['9. item', '9. item\n10. '], ['3) item', '3) item\n4) '], ['- [x] done', '- [x] done\n- [ ] '], ['> quote', '> quote\n> '], ['> - [X] task', '> - [X] task\n> - [ ] ']]) {
   test(`Enter continues ${input}`, () => assert.equal(apply(input, smartEnter(input, input.length, input.length)).text, expected))

@@ -1,14 +1,14 @@
-import { useEffect, useRef, useState, type ComponentProps } from 'react'
+import { useEffect, useState, type ComponentProps } from 'react'
 import { create } from 'zustand'
 import { activeWorkspaceRevision, apiFor, useStore } from '../store'
 import { askConfirm } from '../utils/dialogs'
+import { revealScriptOutput } from '../utils/resourceBottomStore'
 import ContextMenu from './ContextMenu'
-import { IconChevronDown, IconChevronUp, IconClose, IconCopy } from './icons'
 
 type Target = { projectId: string; path: string }
 type Script = Target & { interpreter: string; hash: string }
 type Result = { code: number; error?: string; truncated?: boolean }
-type Run = Target & {
+export type ScriptRun = Target & {
   controller: AbortController
   output: string
   status: 'running' | 'stopped' | 'success' | 'failed'
@@ -16,7 +16,8 @@ type Run = Target & {
 }
 
 // Keep the output independent of the editor. Switching tabs must not terminate a script.
-const useRuns = create<Record<string, Run | undefined>>(() => ({}))
+export const useScriptRuns = create<Record<string, ScriptRun | undefined>>(() => ({}))
+const useRuns = useScriptRuns
 const endpoint = (id: string): string => '/api/projects/' + encodeURIComponent(id) + '/script'
 
 async function inspect(projectId: string, path: string, signal?: AbortSignal): Promise<Script | null> {
@@ -93,11 +94,12 @@ async function execute({ projectId, path, hash }: Script): Promise<void> {
   const { signal } = controller
   let output = ''
   let frame = 0
-  const update = (changes: Partial<Run>): void => {
+  const update = (changes: Partial<ScriptRun>): void => {
     const current = useRuns.getState()[projectId]
     if (current?.controller === controller) useRuns.setState({ [projectId]: { ...current, ...changes } })
   }
   useRuns.setState({ [projectId]: { projectId, path, controller, output, status: 'running', message: '执行中' } })
+  revealScriptOutput(projectId)
   const decoder = new TextDecoder()
   const limit = 128 * 1024
   let clipped = false
@@ -131,36 +133,4 @@ async function execute({ projectId, path, hash }: Script): Promise<void> {
   } finally {
     cancelAnimationFrame(frame)
   }
-}
-
-export function ScriptOutput() {
-  const projectId = useStore((state) => state.activeProjectId)
-  const run = useRuns((runs) => projectId ? runs[projectId] : undefined)
-  const [collapsed, setCollapsed] = useState(false)
-  const log = useRef<HTMLPreElement>(null)
-  const follow = useRef(true)
-  useEffect(() => { setCollapsed(false); follow.current = true }, [run?.controller])
-  useEffect(() => {
-    if (log.current && follow.current) log.current.scrollTop = log.current.scrollHeight
-  }, [run?.output, collapsed])
-  if (!run || !projectId) return null
-  const running = run.status === 'running'
-  return <section className="script-output" aria-label="脚本输出" data-status={run.status}>
-    <div className="script-output-bar">
-      <button type="button" className="rt-btn" aria-expanded={!collapsed} aria-label={collapsed ? '展开输出' : '收起输出'}
-        onClick={() => setCollapsed(!collapsed)}>{collapsed ? <IconChevronUp /> : <IconChevronDown />}</button>
-      <strong>脚本输出</strong><span className="script-path" title={run.path}>{run.path}</span>
-      <span className="script-state" role="status">{run.message}</span>
-      {run.output && <button type="button" className="rt-btn" title="复制输出" aria-label="复制输出"
-        onClick={() => void navigator.clipboard.writeText(run.output)}><IconCopy /></button>}
-      {running
-        ? <button type="button" className="script-stop" onClick={() => run.controller.abort()}>停止</button>
-        : <button type="button" className="rt-btn" aria-label="关闭输出" title="关闭输出"
-            onClick={() => useRuns.setState({ [projectId]: undefined })}><IconClose /></button>}
-    </div>
-    {!collapsed && <pre ref={log} tabIndex={0} onScroll={(e) => {
-      const element = e.currentTarget
-      follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24
-    }}>{run.output || (running ? '等待脚本输出…' : '无输出')}</pre>}
-  </section>
 }

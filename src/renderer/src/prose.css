@@ -129,11 +129,11 @@
 /* ---- 批注高亮：功能色（批注中 = 品牌黄 / 已完成 = 正绿），透明度随深浅主题自适应 ---- */
 .prose::highlight(ann-open) {
   background: var(--Others-LightYellowBg);
-  color: inherit;
+  color: var(--ink);
   text-decoration: underline var(--Colors-Orange);
 }
 .prose::highlight(ann-done) {
   background: var(--Others-LightGreenBg);
-  color: inherit;
+  color: var(--ink);
   text-decoration: underline var(--Colors-PositiveGreen);
 }

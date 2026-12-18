@@ -1,6 +1,8 @@
 import type { Muya } from '../../../muya';
 import type { IDiagramMeta, IDiagramState } from '../../../state/types';
 import type { TBlockPath } from '../../types';
+import type DiagramViewSwitcher from './diagramViewSwitcher';
+import type { DiagramViewMode } from './diagramViewSwitcher';
 import logger from '../../../utils/logger';
 import { loadLanguage } from '../../../utils/prism';
 import Parent from '../../base/parent';
@@ -10,6 +12,8 @@ const debug = logger('diagram:');
 
 class DiagramBlock extends Parent {
     public meta: IDiagramMeta;
+    private _viewMode: DiagramViewMode = 'preview';
+    private _viewSwitcher: DiagramViewSwitcher | null = null;
     static override blockName = 'diagram';
 
     static create(muya: Muya, state: IDiagramState) {
@@ -24,7 +28,18 @@ class DiagramBlock extends Parent {
             state,
         );
 
-        diagramBlock.appendAttachment(diagramPreview);
+        if (state.meta.type === 'mermaid') {
+            const viewSwitcher = ScrollPage.loadBlock('diagram-view-switcher').create(
+                muya,
+                null,
+            ) as DiagramViewSwitcher;
+            diagramBlock._viewSwitcher = viewSwitcher;
+            diagramBlock.appendAttachment(diagramPreview, viewSwitcher);
+            diagramBlock.domNode!.insertBefore(viewSwitcher.domNode!, diagramPreview.domNode);
+        }
+        else {
+            diagramBlock.appendAttachment(diagramPreview);
+        }
         diagramBlock.append(diagramContainer);
 
         !!lang
@@ -57,7 +72,30 @@ class DiagramBlock extends Parent {
         this.tagName = 'figure';
         this.meta = meta;
         this.classList = ['mu-diagram-block'];
+        if (meta.type === 'mermaid') {
+            this.datasets = {
+                diagramType: 'mermaid',
+                viewMode: this._viewMode,
+            };
+        }
         this.createDomNode();
+    }
+
+    setViewMode(mode: DiagramViewMode) {
+        if (this.meta.type !== 'mermaid')
+            return;
+        this._viewMode = mode;
+        this.domNode!.dataset.viewMode = mode;
+        this._viewSwitcher?.reflect(mode);
+        if (mode === 'preview') {
+            this.muya.blur(true);
+            this.active = false;
+            return;
+        }
+        if (this.muya.canMutate) {
+            this.active = true;
+            this.firstContentInDescendant()?.setCursor(0, 0, true);
+        }
     }
 
     queryBlock(path: TBlockPath) {

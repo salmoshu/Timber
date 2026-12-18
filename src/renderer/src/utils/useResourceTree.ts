@@ -106,6 +106,9 @@ class ResourceTreeSession {
 
   getSnapshot = (): Snapshot => this.snapshot
 
+  hasDirectoryEntry = (path: string, name: string): boolean =>
+    this.snapshot.directories[path]?.children.some((node) => node.name === name) ?? false
+
   private update(patch: Partial<Snapshot>): void {
     this.snapshot = { ...this.snapshot, ...patch }
     this.listeners.forEach((listener) => listener())
@@ -431,5 +434,5 @@ export function useResourceTree({ projectId, enabled, docsOnly, docFormats, expa
   useEffect(() => session.setExpanded(expanded), [expanded, session])
   useEffect(() => session.setQuery(query), [query, session])
   return { ...snapshot, names: snapshot.query === query.trim() ? snapshot.names : loadingNames,
-    loadDirectory: session.loadDirectory, revealFile: session.revealFile }
+    loadDirectory: session.loadDirectory, revealFile: session.revealFile, hasDirectoryEntry: session.hasDirectoryEntry }
 }
