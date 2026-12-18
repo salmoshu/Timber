@@ -37,6 +37,9 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   app.getVersion = () => require('../package.json').version
   app.on('browser-window-created', (_event, window) => {
     window.webContents.setBackgroundThrottling(false)
+    // Real startup maximization is covered by smoke-v097. A hidden maximized
+    // window can lose its Windows capture surface and destroy the renderer.
+    window.maximize = () => {}
     window.on('show', () => window.hide())
   })
   fs.mkdirSync(path.join(temp, 'profile/sidecar-data'), { recursive: true })
@@ -397,16 +400,20 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await wait(() => evaluate("!!document.querySelector('.img-view') && !document.querySelector('.reader-mode-switch, .code-editor-host, .CodeMirror')"), 'Binary images did not keep their read-only preview')
       checks.push('SVG defaults to image preview, round-trips UTF-8 source and unsaved drafts, and keeps source accessible on preview error')
 
-      const image = await win.webContents.capturePage().catch(() => null)
-      if (image) fs.writeFileSync(path.join(temp, 'code-editor.png'), image.toPNG())
       const unhandled = await evaluate("window.__codeRejections")
       check(consoleErrors.length === 0, 'Renderer errors: ' + consoleErrors.join('\n') + '\n' + JSON.stringify(unhandled))
       check(unhandled.length === 0, 'Unhandled renderer rejections: ' + JSON.stringify(unhandled))
       fs.writeFileSync(path.join(temp, 'result.json'), JSON.stringify({ passed: true, checks, consoleErrors, screenshots: temp }, null, 2))
       clearTimeout(timeout)
+      // This diagnostic is optional and must come after all live-page assertions.
+      // Windows may discard a hidden capture surface even after every check passed.
+      if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+        const image = await win.webContents.capturePage().catch(() => null)
+        if (image) fs.writeFileSync(path.join(temp, 'code-editor.png'), image.toPNG())
+      }
       app.quit()
     } catch (error) {
-      if (win && !win.isDestroyed()) {
+      if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
         const image = await win.webContents.capturePage().catch(() => null)
         if (image) fs.writeFileSync(path.join(temp, 'failure.png'), image.toPNG())
       }
