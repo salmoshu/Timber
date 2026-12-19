@@ -1,3 +1,4 @@
+import { remotePathKey } from '../utils/remote'
 import { askConfirm, askInput } from '../utils/dialogs'
 import { memo, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -12,6 +13,7 @@ import WorkspaceRevisionControl from './WorkspaceRevisionControl'
 import { HistoryList } from './HistoryView'
 import { IconClose, IconFolder, IconPagePreview, IconPin, IconPlus, IconRemote } from './icons'
 import { markdownExportItems } from './markdownExportItems'
+import { htmlDefaultAppItems } from './htmlDefaultAppItems'
 import { filterDocsForProject, filterKeyForProject } from '../utils/settings'
 import { useResourceTree } from '../utils/useResourceTree'
 import { clearRecentFiles, recentFiles, removeRecentFile } from '../utils/local-store'
@@ -66,8 +68,6 @@ function isPathBlocked(blocks: ReadonlySet<string>, path: string): boolean {
 }
 
 type TreeTab = 'docs' | 'recent' | 'git'
-
-const remotePathKey = (path: string): string => path.replace(/\\/g, '/').replace(/\/+$/, '')
 
 const EXT_ICONS: Record<string, string> = {
   '.md': 'MD', '.markdown': 'MD', '.mdown': 'MD', '.mkd': 'MD', '.mdx': 'MD', '.docx': 'W',
@@ -475,11 +475,10 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
     gitRefs,
     selectProject,
     removeProject,
-    openTab,
     openAddProject,
     disconnectRemote,
     removeRemote,
-    reconnectRemote,
+    openRemoteProject,
     remotes,
     rescan,
     filter,
@@ -501,11 +500,10 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
     gitRefs: s.gitRefs,
     selectProject: s.selectProject,
     removeProject: s.removeProject,
-    openTab: s.openTab,
     openAddProject: s.openAddProject,
     disconnectRemote: s.disconnectRemote,
     removeRemote: s.removeRemote,
-    reconnectRemote: s.reconnectRemote,
+    openRemoteProject: s.openRemoteProject,
     remotes: s.remotes,
     rescan: s.rescan,
     filter: s.filter,
@@ -602,6 +600,8 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
   }
 
   useEffect(() => {
+    dragNode = null
+    setMenu(null)
     setTreeEdit(null)
     setNameValue('')
     setRevealed(null)
@@ -698,14 +698,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
     const key = projectId ? `${remoteId}:${projectId}` : remoteId
     setConnecting((s) => new Set(s).add(key))
     try {
-      const ok = await reconnectRemote(remoteId, projectId)
-      // 从项目占位发起的重连：成功后直接选中该项目（v0.6.0，此前需再点一次才切换）；
-      // 失败由 reconnectRemote 内部 toast 报错，不切换
-      if (ok && projectId) await selectProject(`${remoteId}:${projectId}`)
-      if (ok && path) {
-        const project = useStore.getState().projects.find((p) => p.remoteId === remoteId && remotePathKey(p.path) === remotePathKey(path))
-        if (project) await selectProject(project.id)
-      }
+      await openRemoteProject(remoteId, projectId, path)
     } finally {
       setConnecting((s) => {
         const next = new Set(s)
@@ -718,19 +711,8 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
   const hiddenIds = useMemo(() => hiddenProjectIds(), [storeRev])
   const displayName = (p: Project) => projectAlias(p.id) ?? p.name
 
-  const onRemove = async (p: Project) => {
-    if (await askConfirm(`确定从列表移除「${displayName(p)}」？（不会删除磁盘文件）`, { title: '移除项目', confirmLabel: '移除' })) {
-      await removeProject(p.id)
-    }
-  }
-
-  const onRemoveRemote = async (remoteId: string) => {
-    const r = remotes.find((x) => x.id === remoteId)
-    if (!r) return
-    if (await askConfirm(`确定从列表移除远程连接「${r.name}」？其项目将不再呈现（不影响远端文件）。`)) {
-      removeRemote(remoteId)
-    }
-  }
+  const onRemove = (p: Project) => removeProject(p.id, displayName(p))
+  const onRemoveRemote = (remoteId: string) => removeRemote(remoteId)
 
   const onRename = async (p: Project) => {
     const next = await askInput('项目显示名称（留空恢复默认）', displayName(p))
@@ -860,15 +842,15 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
     const base = node.type === 'doc' && dot > 0 ? node.name.slice(0, dot) : node.name
     const ext = node.type === 'doc' && dot > 0 ? node.name.slice(dot) : ''
     const parent = node.path.includes('/') ? node.path.slice(0, node.path.lastIndexOf('/')) : ''
-    for (let i = 1; i <= 9; i++) {
-      const name = i === 1 ? `${base} 副本${ext}` : `${base} 副本 ${i}${ext}`
-      const ok = await useStore.getState().fsOp('copy', { from: node.path, to: joinPath(parent, name) }, { silent: true })
-      if (ok) {
-        toast('ok', `已复制为「${name}」`)
-        return
-      }
+    if (!activeProjectId) return
+    let name = ''
+    const candidate = (i: number) => {
+      name = i === 1 ? `${base} 副本${ext}` : `${base} 副本 ${i}${ext}`
+      return { from: node.path, to: joinPath(parent, name) }
     }
-    toast('err', '未能创建副本（同名文件过多）')
+    if (await useStore.getState().fsOp('copy', candidate(1), { projectId: activeProjectId, retry: { limit: 9, candidate } })) {
+      toast('ok', `已复制为「${name}」`)
+    }
   }
 
   const openNamePrompt = (kind: 'file' | 'dir', dir: string): void => {
@@ -885,6 +867,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
 
   const submitTreeEdit = async (recoverInvalid = false): Promise<boolean> => {
     if (!treeEdit) return true
+    if (!activeProjectId || useStore.getState().activeProjectId !== activeProjectId) return false
     let name = nameValue.trim()
     if (treeEdit.mode === 'rename' && name === treeEdit.node.name) {
       setTreeEdit(null)
@@ -902,47 +885,40 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
     if (treeEdit.mode === 'rename') {
       const node = treeEdit.node
       const parent = node.path.includes('/') ? node.path.slice(0, node.path.lastIndexOf('/')) : ''
-      if (!await useStore.getState().fsOp('move', { from: node.path, to: joinPath(parent, name) })) return false
+      if (!await useStore.getState().fsOp('move', { from: node.path, to: joinPath(parent, name) }, { projectId: activeProjectId })) return false
       setTreeEdit(null)
       toast('ok', `已重命名为「${name}」`)
       return true
     }
     const base = treeEdit.kind === 'file' ? '新建 Markdown 文档' : '新建文件夹'
-    for (let index = 0; index < (invalid ? 99 : 1); index++) {
-      const candidate = invalid ? `${base}${index === 0 ? '' : ` ${index + 1}`}` : name
-      if (treeEdit.kind === 'file' && !candidate.includes('.')) name = `${candidate}.md`
-      else name = candidate
-      const to = joinPath(treeEdit.dir, name)
-      const ok = treeEdit.kind === 'file'
-        ? await useStore.getState().fsOp('create', { to, content: `# ${name.replace(/\.(md|markdown|txt)$/i, '')}\n\n` }, { silent: invalid })
-        : await useStore.getState().fsOp('mkdir', { to }, { silent: invalid })
-      if (!ok) {
-        if (!invalid) return false
-        continue
-      }
-      const parent = treeEdit.dir
-      const kind = treeEdit.kind
-      setTreeEdit(null)
-      // Keep an empty directory visible even when its parent is paged. The
-      // normal invalidation only reloads the current page, which may omit it.
-      const offset = resourceTree.directories[parent]?.offset ?? 0
-      await resourceTree.loadDirectory(parent, offset)
-      if (!resourceTree.hasDirectoryEntry(parent, name)) {
-        await resourceTree.loadDirectory(parent, offset, true, name)
-      }
-      toast('ok', kind === 'dir' ? `已创建文件夹「${name}」` : `已创建「${name}」`)
-      if (kind === 'file') void useStore.getState().openDoc(to)
-      return true
+    const { dir: parent, kind } = treeEdit
+    const candidate = (i: number) => {
+      if (invalid) name = `${base}${i === 1 ? '' : ' ' + i}`
+      if (kind === 'file' && !name.includes('.')) name += '.md'
+      const to = joinPath(parent, name)
+      return kind === 'file' ? { to, content: `# ${name.replace(/\.(md|markdown|txt)$/i, '')}\n\n` } : { to }
     }
+    const ok = await useStore.getState().fsOp(kind === 'file' ? 'create' : 'mkdir', candidate(1), {
+      projectId: activeProjectId, retry: invalid ? { limit: 99, candidate } : undefined
+    })
+    if (!ok) return false
     setTreeEdit(null)
-    toast('err', '无法创建默认名称，请重试')
+    // Newly created entries may be outside the currently loaded directory page.
+    const current = () => useStore.getState().activeProjectId === activeProjectId && !activeWorkspaceRevision(useStore.getState())
+    const offset = resourceTree.directories[parent]?.offset ?? 0
+    await resourceTree.loadDirectory(parent, offset)
+    if (!current()) return true
+    if (!resourceTree.hasDirectoryEntry(parent, name)) await resourceTree.loadDirectory(parent, offset, true, name)
+    if (!current()) return true
+    toast('ok', kind === 'dir' ? `已创建文件夹「${name}」` : `已创建「${name}」`)
+    if (kind === 'file') void useStore.getState().openDoc(joinPath(parent, name))
     return true
   }
 
   const onDeleteNode = async (node: DocNode) => {
     const tip = node.type === 'dir' ? '目录内的全部内容将一并删除。' : ''
     if (!await askConfirm(`确定删除「${node.name}」？${tip}此操作不可撤销。`)) return
-    if (await useStore.getState().fsOp('delete', { from: node.path })) {
+    if (activeProjectId && await useStore.getState().fsOp('delete', { from: node.path }, { projectId: activeProjectId })) {
       toast('ok', `已删除「${node.name}」`)
     }
   }
@@ -963,7 +939,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
       return
     }
     const to = joinPath(target, node.name)
-    if (await useStore.getState().fsOp('move', { from: node.path, to })) {
+    if (await useStore.getState().fsOp('move', { from: node.path, to }, { projectId: active.id })) {
       toast('ok', `已移动「${node.name}」到 ${target === '' ? '项目根目录' : `「${target}」`}`)
       if (target !== '') changeExpanded([target])
     }
@@ -977,6 +953,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
     if (snapshot) {
       if (node.type === 'doc') {
         items.push({ key: 'open', label: '打开文档', onClick: () => void useStore.getState().openDoc(node.path) })
+        items.push(...htmlDefaultAppItems(active, node.path, workspaceRevision?.sha))
         items.push(...markdownExportItems(node.path, () => useStore.getState().openTab(node.path, { pinned: true })))
       }
       items.push({ key: 'reldoc', label: '复制相对路径', onClick: () => {
@@ -992,6 +969,7 @@ function Sidebar({ section = 'projects', projectExtra }: { section?: 'projects' 
         label: '打开文档',
         onClick: () => void useStore.getState().openDoc(node.path)
       })
+      items.push(...htmlDefaultAppItems(active, node.path))
       if (active.kind !== 'file') {
         items.push({ key: 'rename', label: '重命名', onClick: () => onRenameNode(node) })
         items.push({ key: 'copy', label: '复制（副本）', onClick: () => void onCopyNode(node) })

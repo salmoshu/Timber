@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { TerminalCreateRequest, TerminalSession } from '@shared/terminal'
+import type { LocalTerminalOptions, TerminalSession } from '@shared/terminal'
 
 export interface ResourceTerminalTab {
   id: string
@@ -7,7 +7,7 @@ export interface ResourceTerminalTab {
   title: string
   customTitle?: string
   status: TerminalSession['status']
-  request: TerminalCreateRequest
+  localOptions?: LocalTerminalOptions
   cwd?: string
   error?: string
 }
@@ -16,22 +16,25 @@ export interface ProjectBottomState {
   tabs: ResourceTerminalTab[]
   activeId: string
   scriptCollapsed: boolean
-  terminalCollapsed: boolean
   height: number
 }
 
 const DEFAULT_HEIGHT = 260
-const defaults = (): ProjectBottomState => ({ tabs: [], activeId: 'launcher', scriptCollapsed: false, terminalCollapsed: true, height: DEFAULT_HEIGHT })
+const defaults = (): ProjectBottomState => ({ tabs: [], activeId: '', scriptCollapsed: false, height: DEFAULT_HEIGHT })
 
-export const useResourceBottom = create<Record<string, ProjectBottomState>>(() => ({}))
+export const useResourceBottom = create<{ projects: Record<string, ProjectBottomState>; terminalExpanded: boolean }>(() => ({
+  projects: {}, terminalExpanded: false
+}))
 
 export function bottomState(projectId: string): ProjectBottomState {
-  return useResourceBottom.getState()[projectId] ?? defaults()
+  return useResourceBottom.getState().projects[projectId] ?? defaults()
 }
 
 export function updateBottom(projectId: string, patch: Partial<ProjectBottomState> | ((state: ProjectBottomState) => Partial<ProjectBottomState>)): void {
   const current = bottomState(projectId)
-  useResourceBottom.setState({ [projectId]: { ...current, ...(typeof patch === 'function' ? patch(current) : patch) } })
+  useResourceBottom.setState(({ projects }) => ({
+    projects: { ...projects, [projectId]: { ...current, ...(typeof patch === 'function' ? patch(current) : patch) } }
+  }))
 }
 
 /** Only a genuinely new run resets the user's choice. Merely selecting a project does not. */
@@ -40,7 +43,20 @@ export function revealScriptOutput(projectId: string): void {
 }
 
 export function selectBottomTab(projectId: string, activeId: string): void {
-  updateBottom(projectId, activeId === 'script' ? { activeId, scriptCollapsed: false } : { activeId, terminalCollapsed: false })
+  updateBottom(projectId, activeId === 'script' ? { activeId, scriptCollapsed: false } : { activeId })
+  if (activeId !== 'script') useResourceBottom.setState({ terminalExpanded: true })
+}
+
+/** Drop the tabs first so a late terminalCreate reply cannot resurrect the project. */
+export function releaseProjectTerminals(projectId: string): void {
+  const { projects } = useResourceBottom.getState()
+  if (projects[projectId]) {
+    const remaining = { ...projects }
+    delete remaining[projectId]
+    useResourceBottom.setState({ projects: remaining })
+  }
+  // A session can still be starting before a tab has been added to the panel.
+  void window.timber?.terminalCloseProject?.(projectId).catch(() => undefined)
 }
 
 export function closeTerminalTab(projectId: string, id: string): void {

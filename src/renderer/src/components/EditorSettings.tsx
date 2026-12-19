@@ -4,7 +4,8 @@ import TypographySettings from './TypographySettings'
 
 /** Adopt the editor preferences that both Timber's source editor and Muya support. */
 export default function EditorSettings() {
-  const { settings, setSetting } = useStore()
+  const settings = useStore((s) => s.settings)
+  const { setSetting } = useStore.getState()
   const writing = useWritingPreferences()
   return <div className="editor-settings" aria-label="编辑器设置">
     <TypographySettings />

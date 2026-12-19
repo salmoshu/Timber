@@ -79,8 +79,8 @@ export default function Reader() {
   const closeTab = useStore((s) => s.closeTab)
   const focused = useStore((s) => s.resourceFocused)
   const annotationsOpen = !marginHidden && marginExpanded
-  // 批注栏状态按项目 + 文档保存。Reader 会因切项目/视图而卸载，不能只靠 state。
-  const annotationKey = `${activeProjectId ?? ''}/${activeDoc?.path ?? ''}`
+  // Reader 卸载后按项目、版本与文档恢复批注栏。
+  const annotationKey = `${activeProjectId ?? ''}/${activeDoc?.revision ?? 'worktree'}/${activeDoc?.path ?? ''}`
   const annotationPanelRef = useRef({ expanded: marginExpanded, hidden: marginHidden })
   annotationPanelRef.current = { expanded: marginExpanded, hidden: marginHidden }
   useEffect(() => {
@@ -105,7 +105,9 @@ export default function Reader() {
   }, [setMode])
 
   const proseWrapRef = useRef<HTMLDivElement>(null)
-  const [rawBase, setRawBase] = useState('')
+  const remote = useStore((s) => s.remotes.find((r) => activeProjectId?.startsWith(r.id + ':')))
+  const [rawTarget, setRawTarget] = useState<{ projectId: string; base: string; remote: typeof remote }>()
+  const rawBase = rawTarget?.projectId === activeProjectId && rawTarget.remote === remote ? rawTarget.base : ''
   const [findOpen, setFindOpen] = useState(false)
   const [findReplace, setFindReplace] = useState(false)
   const [paged, setPaged] = useState(false)
@@ -128,8 +130,13 @@ export default function Reader() {
 
   // HTML 文档经 sidecar /raw 以真实 URL 加载（远程项目走远端 base）
   useEffect(() => {
-    void rawBaseFor(activeProjectId).then(setRawBase)
-  }, [activeProjectId])
+    if (!activeProjectId) return
+    let active = true
+    void rawBaseFor(activeProjectId).then((base) => {
+      if (active) setRawTarget({ projectId: activeProjectId, base, remote })
+    }).catch(() => { if (active) setHtmlError('无法连接文件服务') })
+    return () => { active = false }
+  }, [activeProjectId, remote])
 
   // Ctrl+F 查找渲染正文；高亮使用 Range，不修改编辑器 DOM。
   useEffect(() => {
@@ -203,37 +210,50 @@ export default function Reader() {
   useEffect(() => {
     setHtmlError(null)
     if (!isHtml || !rawUrl) return
+    const controller = new AbortController()
     let dead = false
-    fetch(rawUrl, { headers: { Range: 'bytes=0-0' } })
+    fetch(rawUrl, { headers: { Range: 'bytes=0-0' }, signal: controller.signal })
       .then(async (r) => {
-        if (dead || r.ok) return
+        if (dead || r.ok) {
+          void r.body?.cancel().catch(() => {})
+          return
+        }
         const d = (await r.json().catch(() => ({}))) as { error?: string }
-        setHtmlError(d.error ?? `HTTP ${r.status}`)
+        if (!dead) setHtmlError(d.error ?? `HTTP ${r.status}`)
       })
       .catch((err) => {
         if (!dead) setHtmlError(`无法连接文件服务：${err instanceof Error ? err.message : err}`)
       })
     return () => {
       dead = true
+      controller.abort()
     }
   }, [isHtml, rawUrl])
 
-  // 滚动位置记忆：持续记录（rAF 节流），重挂载后恢复；
+  // 重挂载时先用会话内的阅读位置，重启后使用标签中持久化的位置。
   // 切回应用窗口时若滚动被异常重置到顶部，也按记忆恢复（scrollTop===0 且记忆>0 才动手，
   // 用户自己滚到顶时记忆已被滚动监听同步成 0，不会误拉回去）
   useEffect(() => {
-    if (!activeTabId || !activeDoc || paged) return
-    const key = JSON.stringify([activeProjectId, activeTabId, activeDoc.path])
+    if (!activeTabId || !activeDoc || paged || mode !== 'read') return
+    const key = JSON.stringify([activeProjectId, activeTabId, activeDoc.revision, activeDoc.path])
     const body = proseWrapRef.current
     if (!body) return
     // 同一个预览标签可能复用为别的文件，滚动记忆必须包含路径。
-    let remembered = scrollMem.get(key) ?? 0
+    const tab = useStore.getState().tabs.find((t) => t.id === activeTabId && t.path === activeDoc.path && t.revision === activeDoc.revision)
+    let remembered = scrollMem.get(key) ?? tab?.scrollTop ?? 0
     let restoring = remembered > 0
     const onScroll = (): void => {
       if (restoring) return
       if (scrollMem.size >= 80 && !scrollMem.has(key)) scrollMem.delete(scrollMem.keys().next().value!)
       scrollMem.set(key, body.scrollTop)
     }
+    // A tab can switch before the browser dispatches its pending scroll event.
+    // Capture the outgoing body while it is still attached, without rerendering on scroll.
+    const stopRemembering = useStore.subscribe((next, previous) => {
+      if (previous.activeTabId !== activeTabId || previous.activeProjectId !== activeProjectId || !body.isConnected) return
+      if (next.activeProjectId !== activeProjectId || next.activeTabId !== activeTabId ||
+          next.activeDoc?.path !== activeDoc.path || next.mode !== previous.mode || next.view !== previous.view) onScroll()
+    })
     const release = (): void => { restoring = false }
     const restore = (complete: boolean): void => {
       if (!restoring) return
@@ -250,11 +270,12 @@ export default function Reader() {
     body.addEventListener('keydown', release)
     window.addEventListener('markdown-rendered', afterRender, { once: true })
     const onFocus = (): void => {
-      remembered = scrollMem.get(key) ?? 0
+      remembered = scrollMem.get(key) ?? remembered
       if (!restoring && remembered > 0 && body.scrollTop === 0) body.scrollTop = remembered
     }
     window.addEventListener('focus', onFocus)
     return () => {
+      stopRemembering()
       body.removeEventListener('scroll', onScroll)
       body.removeEventListener('pointerdown', release)
       body.removeEventListener('wheel', release)
@@ -263,7 +284,7 @@ export default function Reader() {
       window.removeEventListener('focus', onFocus)
       clearTimeout(t)
     }
-  }, [activeTabId, activeProjectId, activeDoc?.path, paged])
+  }, [activeTabId, activeProjectId, activeDoc?.revision, activeDoc?.path, paged, mode])
 
 
   if (!activeDoc) {
@@ -352,7 +373,7 @@ export default function Reader() {
       <div
         className="reader-body"
         ref={proseWrapRef}
-        key={`${activeProjectId}/${activeTabId}/${activeDoc.path}`}
+        key={`${activeProjectId}/${activeTabId}/${activeDoc.revision ?? 'worktree'}/${activeDoc.path}`}
       >
         <AfterTabPaint quiet={!!isMd && mode === 'read'}>
         {paged && isMd ? (

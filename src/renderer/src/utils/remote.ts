@@ -43,6 +43,8 @@ export function saveRemotes(list: RemoteConfig[]): void {
   localStorage.setItem(REMOTES_KEY, JSON.stringify(list))
 }
 
+export const remotePathKey = (path: string): string => path.replace(/\\/g, '/').replace(/\/+$/, '')
+
 export function remoteBase(r: RemoteConfig): string {
   const host = r.host.includes(':') && !r.host.startsWith('[') ? `[${r.host}]` : r.host
   return `http://${host}:${r.port}`

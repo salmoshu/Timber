@@ -28,7 +28,7 @@ function highlight(text: string, kw: string): (string | { hit: string })[] {
 
 /** 侧栏「搜索」页签：项目内全文搜索（sidecar /search），命中点击跳转文档并定位 */
 export default function SearchPanel({ projectId }: { projectId: string }) {
-  const { openDoc, setPendingLocate, toast } = useStore()
+  const { openDoc, setPendingLocate, toast } = useStore.getState()
   const [q, setQ] = useState('')
   const [result, setResult] = useState<SearchResponse | null>(null)
   const [loading, setLoading] = useState(false)

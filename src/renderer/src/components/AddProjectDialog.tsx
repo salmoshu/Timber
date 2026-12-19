@@ -1,4 +1,4 @@
-import { askConfirm, askInput } from '../utils/dialogs'
+import { askInput } from '../utils/dialogs'
 import { useEffect, useRef, useState } from 'react'
 import type { RemoteConfig, RemoteKind } from '@shared/types'
 import { useStore } from '../store'
@@ -19,11 +19,10 @@ const KIND_CARDS: Record<RemoteKind, { name: string; desc: string }> = {
 /** 添加项目：本地文件夹，或 zcode 式远程连接向导（选方式 → 配置 → 连接日志 → 选远程目录） */
 export default function AddProjectDialog() {
   const supportsWsl = window.timber?.platform === 'win32' || !window.timber
-  const store = useStore()
+  const addProjectOpen = useStore((s) => s.addProjectOpen)
+  const remotes = useStore((s) => s.remotes)
   const {
-    addProjectOpen,
     closeAddProject,
-    remotes,
     connectRemote,
     reconnectRemote,
     disconnectRemote,
@@ -32,7 +31,7 @@ export default function AddProjectDialog() {
     createBlankProject,
     importRemoteProject,
     toast
-  } = store
+  } = useStore.getState()
 
   const [mode, setMode] = useState<Mode>('choose')
   const [kind, setKind] = useState<RemoteKind>('wsl')
@@ -359,11 +358,7 @@ export default function AddProjectDialog() {
                         {!r.connected && <button onClick={() => void reconnectRemote(r.id)}>重连</button>}
                         <button
                           className="danger"
-                          onClick={async () => {
-                            if (await askConfirm(`确定从列表移除远程连接「${r.name}」？（不影响远端文件）`)) {
-                              removeRemote(r.id)
-                            }
-                          }}
+                          onClick={() => void removeRemote(r.id)}
                         >
                           移除
                         </button>

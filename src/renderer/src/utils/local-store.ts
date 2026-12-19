@@ -15,7 +15,12 @@ function readJSON<T>(key: string, fallback: T): T {
 }
 
 function writeJSON(key: string, v: unknown): void {
-  localStorage.setItem(key, JSON.stringify(v))
+  try {
+    localStorage.setItem(key, JSON.stringify(v))
+  } catch (error) {
+    // A full recent-files list must not interrupt opening or moving a document.
+    if (!key.startsWith(RECENT_PREFIX)) throw error
+  }
 }
 
 // ---- 项目别名（更名，仅影响本机显示） ----

@@ -27,6 +27,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   const { app, BrowserWindow } = require('electron')
   const profile = path.join(temp, 'profile')
   app.setPath('userData', profile)
+  app.setPath('sessionData', profile)
   app.getAppPath = () => root
   app.getVersion = () => require('../package.json').version
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
@@ -64,6 +65,14 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   let releaseModel
   let abortedModelReplies = 0
   const mock = http.createServer(async (request, response) => {
+    if (request.method === 'GET' && request.url === '/v1/models') {
+      response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'fixture-model' }] }))
+      return
+    }
+    if (request.method !== 'POST' || request.url !== '/v1/chat/completions') {
+      response.writeHead(404).end()
+      return
+    }
     const chunks = []
     for await (const part of request) chunks.push(part)
     modelCalls++
@@ -109,13 +118,25 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   })()`)
   const openView = async (view) => {
     await click('.tb-view-trigger')
-    const option = `.tb-view-menu [data-view="${view}"]:not(:disabled)`
+    const surface = view === 'knowledge' ? 'architecture' : view
+    const option = `.tb-view-menu [data-view="${surface}"]:not(:disabled)`
     await wait(() => has(option), 'Missing workspace ' + view)
     await click(option)
+    if (view === 'knowledge') {
+      const pane = '.architecture-sidebar:not([hidden]) [data-explore-pane="knowledge"]'
+      await wait(() => has(pane), 'Knowledge pane missing in Explore')
+      await click(pane)
+      await wait(() => has('.kb:not([hidden])'), 'Cannot activate knowledge pane')
+    }
   }
+  const manage = async () => {
+    await click('[aria-label="管理知识库"]')
+    await wait(() => has('.kb-manager[open]'), 'Knowledge manager did not open')
+  }
+  const closeManager = () => click('[aria-label="关闭知识库管理"]')
   const search = async (query, ai = false) => {
     await fill('#kb-query', query)
-    await click(ai ? '.kb-search [type=submit]' : '.kb-search button:has(svg)')
+    await click(ai ? '.kb-composer-send[type=submit]' : '.kb-composer-submit button:first-child')
     await wait(() => evaluate(`document.querySelector('.kb-result-title h2')?.textContent === ${JSON.stringify(query)}`), 'Expected search results for ' + query)
   }
 
@@ -136,12 +157,15 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await openView('knowledge')
     await wait(() => has('.kb-new:not(:disabled)'), 'Knowledge list could not load')
     await click('.kb-new')
+    await wait(() => has('.kb-manager[open] #kb-name'), 'New knowledge drawer is missing')
     await fill('#kb-name', '跨项目解算知识')
     for (const index of [1, 2]) await click(`.kb-project-choice:nth-of-type(${index}) input`)
     await click('.kb-create button[type=submit]')
-    await wait(() => has('.kb-header'), 'Multi-project build failed')
-    assert.equal(await evaluate("document.querySelector('.kb-header h1').textContent"), '跨项目解算知识')
+    await wait(() => has('.kb-base-summary'), 'Multi-project build failed')
+    assert.equal(await evaluate("document.querySelector('.kb-base-summary strong').textContent"), '跨项目解算知识')
     assert.equal(await evaluate("document.querySelectorAll('.kb-source-row').length"), 2)
+    await closeManager()
+    await choose('#kb-agent', 'api')
     assert.deepEqual(await evaluate("[...document.querySelector('#kb-writing-skill').options].map(option => option.value)"), ['', 'humanizer-zh', 'humanizer'])
     assert.equal(await evaluate("document.querySelector('#kb-writing-skill').value"), '')
     checks.push('multi-project knowledge base creation')
@@ -163,9 +187,9 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await wait(() => !!releaseModel, 'Mock provider did not start answering')
     await openView('resources')
     await wait(() => has('.kb[hidden]'), 'Knowledge workspace should stay mounted but hidden')
-    assert.equal(await has('.kb[hidden] .kb-status button'), true)
+    assert.equal(await has('.kb[hidden] .kb-composer-send.stop'), true)
     await openView('knowledge')
-    await wait(() => has('.kb:not([hidden]) .kb-status button'), 'In-progress answer did not survive returning to knowledge')
+    await wait(() => has('.kb:not([hidden]) .kb-composer-send.stop'), 'In-progress answer did not survive returning to knowledge')
     assert.equal(await evaluate("document.querySelector('#kb-query').value"), 'rtkepoch')
     assert.equal(await evaluate("document.querySelector('#kb-writing-skill').value"), 'humanizer-zh')
     await openView('resources')
@@ -209,15 +233,19 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
         return original.call(window, input, init)
       }
     })()`)
-    await click('.kb-header .kb-actions button:first-child')
+    await manage()
+    await click('.kb-manager .kb-actions button:first-child')
     await wait(() => evaluate("!!window.__resumeKnowledgeIndex"), 'Index request was not issued')
+    await closeManager()
     await openView('resources')
     await wait(() => has('.kb[hidden] .kb-status button'), 'Indexing was lost after switching workspaces')
     await evaluate("window.__resumeKnowledgeIndex(); undefined")
-    await wait(() => has(`.kb[hidden] .kb-source-row code[title="${next}"]`), 'Index update did not complete while hidden')
+    await wait(() => evaluate("document.querySelector('.kb[hidden] .kb-status')?.textContent.includes('已更新到新提交')"), 'Index update did not complete while hidden')
     await openView('knowledge')
+    await manage()
     await wait(() => has(`.kb-source-row code[title="${next}"]`), 'New commit was not pinned')
     assert.match(await evaluate("document.querySelector('.kb-status').textContent"), /修改 1、移除 1/)
+    await closeManager()
     await search('newrtkphase')
     assert.equal(await evaluate("document.querySelector('.kb-hit code')?.title"), next)
     await search('deprecatedrtkmarker')
@@ -227,21 +255,24 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await fill('#kb-query', 'an unsent draft')
     await openView('resources')
     await openView('knowledge')
-    await wait(() => has('.kb-header'), 'Knowledge manifest did not persist')
+    await manage()
+    await wait(() => has('.kb-base-summary'), 'Knowledge manifest did not persist')
     assert.equal(await has(`.kb-source-row code[title="${next}"]`), true)
     assert.equal(await evaluate("document.querySelector('#kb-query').value"), 'an unsent draft')
     assert.equal(await evaluate("document.querySelector('.kb-result-title h2')?.textContent"), 'deprecatedrtkmarker')
-    await click('.kb-header .kb-danger')
-    await wait(() => has('.app-dialog [type=submit]'), 'Delete confirmation did not open')
-    await click('.app-dialog [type=submit]')
-    await wait(() => has('.kb-empty-mark'), 'Base did not disappear after deletion')
+    await click('.kb-manager .kb-danger')
+    await wait(() => has('.kb-delete-confirm .kb-danger'), 'Delete confirmation did not open')
+    await click('.kb-delete-confirm .kb-danger')
+    await wait(() => evaluate("document.querySelector('.kb-manager .kb-status')?.textContent.includes('已删除')"), 'Knowledge base deletion did not finish')
+    await closeManager()
+    await wait(() => has('.kb-new'), 'Base did not disappear after deletion')
     assert.ok(fs.existsSync(path.join(repo, '历元 & 时间.md')))
     checks.push('workspace re-entry preserves the draft and results; deletion preserves project files')
   }
 
   main().catch(async (error) => {
     process.exitCode = 1
-    const details = win?.isDestroyed() === false ? await evaluate("document.querySelector('.kb-main')?.innerText").catch(() => '') : ''
+    const details = win?.isDestroyed() === false ? await evaluate("document.querySelector('.kb')?.innerText").catch(() => '') : ''
     console.error(error.stack + '\n' + (details ?? '').slice(0, 2000))
     fs.writeFileSync(path.join(temp, 'result.json'), JSON.stringify({ passed: false, error: error.message, checks }))
   }).finally(() => {

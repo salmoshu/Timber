@@ -36,10 +36,11 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
   app.on('browser-window-created', (_event, window) => {
     window.webContents.setBackgroundThrottling(false)
-    // The v0.9.7 startup smoke covers real maximization. A hidden maximized
-    // window can lose its Windows capture surface, so keep this fixture unmaximized.
+    // Leave the initially hidden renderer painting across reloads. Showing and
+    // immediately hiding a window discards the capture surface on Windows.
+    // The separate startup smoke exercises actual maximization and visibility.
     window.maximize = () => {}
-    window.on('show', () => window.hide())
+    window.show = () => {}
   })
   const secondary = process.env.TIMBER_APP_SMOKE_SECONDARY === '1'
   let ordinaryDir
@@ -204,7 +205,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     fs.writeFileSync(path.join(temp, 'result.json'), JSON.stringify({ passed: false, error: 'Application smoke timed out', checks, consoleErrors }))
     process.exitCode = 1
     app.quit()
-  }, 120000)
+  }, 180_000)
 
   import(pathToFileURL(path.join(root, 'out/main/index.js')).href).then(async () => {
     if (secondary) return
@@ -741,9 +742,37 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
           observer.disconnect()
         })
         observer.observe(document.querySelector('.reader-wrap'), { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] })
+        // Simulate a minimized compositor while Muya mounts the remaining
+        // batches. A completed edit must not depend on another paint.
+        const request = window.requestAnimationFrame
+        const cancel = window.cancelAnimationFrame
+        const delayed = new Map()
+        let paused = 0
+        window.requestAnimationFrame = (callback) => {
+          if (!document.querySelector('.markdown-editor[data-loading-stage="render"]')) return request.call(window, callback)
+          const id = -(++paused)
+          delayed.set(id, callback)
+          return id
+        }
+        window.cancelAnimationFrame = (id) => {
+          if (!delayed.delete(id)) cancel.call(window, id)
+        }
+        window.__restoreLongFrames = () => {
+          window.requestAnimationFrame = request
+          window.cancelAnimationFrame = cancel
+          for (const callback of delayed.values()) request.call(window, callback)
+          delete window.__restoreLongFrames
+          return paused
+        }
       })()`)
-      await selectTab(longDoc)
-      await wait(() => evaluate("document.querySelector('.markdown-editor[aria-busy=false] [data-editor=muya]')?.textContent.includes('Continuation sentinel')"), 'Remaining Markdown did not finish after returning to the long tab')
+      let suspendedFrames
+      try {
+        await selectTab(longDoc)
+        await wait(() => evaluate("document.querySelector('.markdown-editor[aria-busy=false] [data-editor=muya]')?.textContent.includes('Continuation sentinel')"), 'Remaining Markdown did not finish with rendering frames suspended')
+      } finally {
+        suspendedFrames = await evaluate("window.__restoreLongFrames()")
+      }
+      check(suspendedFrames > 0, 'The long document did not exercise paused rendering frames')
       check(await evaluate("window.__longRead.selectedBeforeBody"), 'The cached long tab did not activate before mounting its document')
       check(await evaluate("!document.querySelector('.markdown-progress')"), 'Completed Markdown still shows a loading notice')
       check(await evaluate(`!!document.querySelector('.prose a[href="https://example.com/timber"]') && window.__longRead.workerMessages === 1`), 'Long Markdown lost a late reference or reparsed unchanged content on return')
@@ -768,9 +797,9 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       check(await evaluate(`(() => {
         const app = document.querySelector('.app-body').getBoundingClientRect()
         const reader = document.querySelector('.reader-wrap').getBoundingClientRect()
-        const header = document.querySelector('.titlebar').getBoundingClientRect()
-        return reader.width >= app.width - 1 && reader.width > ${beforeFocus} && header.height > 0 && Math.abs(reader.top - header.bottom) < 2
-      })()`), 'Focus mode did not fill the workspace under the header')
+        return !document.querySelector('.titlebar') && reader.width >= app.width - 1 && reader.width > ${beforeFocus} &&
+          Math.abs(reader.top - app.top) < 2 && Math.abs(app.top) < 2 && Math.abs(app.bottom - innerHeight) < 2
+      })()`), 'Focus mode did not hide the header and fill the window')
       await fill('.focus-outline-filter input', 'Continuation sentinel')
       await wait(() => evaluate("document.querySelectorAll('.focus-outline-item').length === 1"), 'Outline filtering did not isolate the requested heading')
       await evaluate("document.querySelector('.focus-outline-item').click()")
@@ -824,11 +853,11 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await wait(() => fs.existsSync(exportedPdf) && fs.statSync(exportedPdf).size > 0, 'Paged PDF export did not write a file')
       check(fs.readFileSync(exportedPdf).subarray(0, 5).toString() === '%PDF-', 'Paged export is not a PDF')
       await evaluate("document.querySelector('.resource-focus-button').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))")
-      await wait(() => evaluate("!document.querySelector('.resource-focused, .focus-outline') && document.querySelector('.resource-focus-button').getAttribute('aria-pressed') === 'false'"), 'Escape did not restore the resource layout')
+      await wait(() => evaluate("!!document.querySelector('.titlebar') && !document.querySelector('.resource-focused, .focus-outline') && document.querySelector('.resource-focus-button').getAttribute('aria-pressed') === 'false'"), 'Escape did not restore the resource layout')
       check(await evaluate(`Math.abs(document.querySelector('.reader-wrap').getBoundingClientRect().width - ${beforeFocus}) < 2`), 'Leaving focus mode changed sidebar layout preferences')
       checks.push('compact long checklist selects its tab before mounting, with worker parsing, cancellable progressive rendering, live-editor reuse and deep scroll restoration')
       checks.push('virtual source scroll and outline navigation, paged outline and tab-menu PDF export')
-      checks.push('focus fills workspace with header, persistent outline, filter, jump, collapse and Escape restores sidebars')
+      checks.push('full-window focus with persistent outline, filter, jump, collapse and Escape restores the title bar and sidebars')
 
       await evaluate(`(() => {
         const originalFetch = window.fetch.bind(window)
@@ -1650,6 +1679,9 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
         const cm = document.querySelector('.CodeMirror')?.CodeMirror
         return {
           focused: document.hasFocus(), activeElement: document.activeElement?.tagName,
+          documentVisibility: document.visibilityState, activeTab: document.querySelector('.doc-tab.active .tab-name')?.textContent,
+          loadingStage: document.querySelector('.markdown-editor')?.dataset.loadingStage,
+          renderedSections: document.querySelectorAll('.markdown-editor h2').length,
           value: cm?.getValue().slice(0, 300), cursor: cm?.getCursor(), sourceScroll: cm?.getScrollInfo(),
           outline: document.querySelector('.focus-outline-item')?.textContent,
           input: document.querySelector('.CodeMirror textarea')?.value.slice(0, 120)

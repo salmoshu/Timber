@@ -15,6 +15,14 @@ import (
 	"time"
 )
 
+func initTestRepo(t *testing.T, dir, branch string) {
+	t.Helper()
+	if _, err := gitRun(dir, 10*time.Second, "init", "-q"); err != nil {
+		t.Skipf("git unavailable: %v", err)
+	}
+	knowledgeTestGit(t, dir, "symbolic-ref", "HEAD", "refs/heads/"+branch)
+}
+
 func knowledgeTestGit(t *testing.T, root string, args ...string) string {
 	t.Helper()
 	args = append([]string{"-c", "user.name=Knowledge Test", "-c", "user.email=knowledge@example.test", "-c", "commit.gpgSign=false"}, args...)
@@ -59,9 +67,7 @@ func knowledgeTestAPI[T any](t *testing.T, s *server, mux *http.ServeMux, method
 
 func TestKnowledgePinnedGitSourcesAndIncrementalUpdate(t *testing.T) {
 	repo := t.TempDir()
-	if _, err := gitRun(repo, 10*time.Second, "init", "-q", "-b", "main"); err != nil {
-		t.Skipf("git unavailable: %v", err)
-	}
+	initTestRepo(t, repo, "main")
 	subDir := "定位 [RTK]"
 	scoped := filepath.Join(repo, subDir)
 	sourceDoc := "doc/历元 & 时间.md"
@@ -115,7 +121,7 @@ func TestKnowledgePinnedGitSourcesAndIncrementalUpdate(t *testing.T) {
 
 	// Another repository can contribute a different revision to the same local manifest.
 	other := t.TempDir()
-	knowledgeTestGit(t, other, "init", "-q", "-b", "design")
+	initTestRepo(t, other, "design")
 	knowledgeTestFile(t, other, "README.md", "# Supplemental design\n")
 	knowledgeTestGit(t, other, "add", ".")
 	knowledgeTestGit(t, other, "commit", "-qm", "design")
@@ -233,9 +239,7 @@ func TestKnowledgeAnswerSendsOnlyCitedExcerpts(t *testing.T) {
 
 func TestKnowledgeOnlyReadsObjectsForEligiblePaths(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := gitRun(dir, 10*time.Second, "init", "-q", "-b", "main"); err != nil {
-		t.Skipf("git unavailable: %v", err)
-	}
+	initTestRepo(t, dir, "main")
 	knowledgeTestFile(t, dir, "README.md", "# GNSS decoder\n")
 	knowledgeTestGit(t, dir, "add", ".")
 	knowledgeTestGit(t, dir, "commit", "-qm", "base")
@@ -268,9 +272,7 @@ func TestKnowledgeOnlyReadsObjectsForEligiblePaths(t *testing.T) {
 
 func TestKnowledgeImportsUnderstandAnythingSummariesForMatchingSourceCommit(t *testing.T) {
 	repo := t.TempDir()
-	if _, err := gitRun(repo, 10*time.Second, "init", "-q", "-b", "main"); err != nil {
-		t.Skipf("git unavailable: %v", err)
-	}
+	initTestRepo(t, repo, "main")
 	source := strings.Repeat("// filler row\n", 95) + "void alignEpoch() {\n  return;\n}\n"
 	knowledgeTestFile(t, repo, "src/epoch.cpp", source)
 	knowledgeTestFile(t, repo, "src/clock.cpp", "void resetClock() {}\n")
@@ -331,9 +333,7 @@ func TestKnowledgeImportsUnderstandAnythingSummariesForMatchingSourceCommit(t *t
 
 func TestKnowledgeUpgradesLegacySnapshotAtSameCommit(t *testing.T) {
 	repo := t.TempDir()
-	if _, err := gitRun(repo, 10*time.Second, "init", "-q", "-b", "main"); err != nil {
-		t.Skipf("git unavailable: %v", err)
-	}
+	initTestRepo(t, repo, "main")
 	const filePath = "src/model.go"
 	const graphPath = ".understand-anything/knowledge-graph.json"
 	const source = "func parseOrbit() {}\n"
@@ -377,9 +377,7 @@ func TestKnowledgeUpgradesLegacySnapshotAtSameCommit(t *testing.T) {
 
 func TestKnowledgeUsesCommittedGraphAndRejectsMutableProvenance(t *testing.T) {
 	repo := t.TempDir()
-	if _, err := gitRun(repo, 10*time.Second, "init", "-q", "-b", "main"); err != nil {
-		t.Skipf("git unavailable: %v", err)
-	}
+	initTestRepo(t, repo, "main")
 	knowledgeTestFile(t, repo, "pkg/module.go", "func parseOrbit() {}\n")
 	knowledgeTestFile(t, repo, "pkg/pkg/module.go", "func parseOther() {}\n")
 	knowledgeTestGit(t, repo, "add", ".")

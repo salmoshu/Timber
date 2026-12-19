@@ -19,19 +19,23 @@ import (
 const maxDocBytes = 8 << 20 // 8MB
 
 type server struct {
-	token        string
-	registry     *registry
-	anns         *annotationStore
-	assets       string
-	remotes      *remoteRegistry
-	knowledge    *knowledgeStore
-	resourceTree resourceDirectoryCache
+	token          string
+	registry       *registry
+	anns           *annotationStore
+	assets         string
+	remotes        *remoteRegistry
+	knowledge      *knowledgeStore
+	resourceTree   resourceDirectoryCache
+	terminals      projectTerminals
+	documentWrites documentWriteLocks
+	history        historyCache
 }
 
 func (s *server) routes(mux *http.ServeMux) {
 	s.anns = newAnnotationStore()
 	s.registerKnowledge(mux)
 	s.registerUAViewer(mux)
+	s.registerProjectTerminals(mux)
 
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true, "version": version})
@@ -159,6 +163,10 @@ func (s *server) project(w http.ResponseWriter, r *http.Request) *Project {
 }
 
 func (s *server) handleListProjects(w http.ResponseWriter, r *http.Request) {
+	if err := s.registry.loadErr; err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	writeJSON(w, 200, map[string]any{"projects": s.registry.list()})
 }
 
@@ -176,7 +184,7 @@ func (s *server) handleAddProject(w http.ResponseWriter, r *http.Request) {
 	if req.CreateName != "" {
 		p, err = s.registry.create(req.Path, req.CreateName)
 	} else {
-		p, err = s.registry.add(req.Path)
+		p, err = s.registry.register(req.Path, true)
 	}
 	if err != nil {
 		writeError(w, 400, err.Error())
@@ -186,10 +194,16 @@ func (s *server) handleAddProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleRemoveProject(w http.ResponseWriter, r *http.Request) {
-	if !s.registry.remove(r.PathValue("id")) {
+	removed, err := s.registry.remove(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "无法写入项目列表: "+err.Error())
+		return
+	}
+	if !removed {
 		writeError(w, 404, "项目不存在")
 		return
 	}
+	s.terminals.closeProject(r.PathValue("id"))
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -207,14 +221,20 @@ func (s *server) handleRescan(w http.ResponseWriter, r *http.Request) {
 		if info, err := os.Stat(filepath.Join(p.Path, p.File)); err == nil && info.Mode().IsRegular() {
 			p.DocCount = 1
 		}
-		writeJSON(w, 200, p)
+	} else {
+		p.DocCount = countDocsContext(r.Context(), p.Path, parseExts(strings.Join(req.Exts, ",")))
+	}
+	if r.Context().Err() != nil {
 		return
 	}
-	if len(req.Exts) > 0 {
-		p.DocCount = countDocsExts(p.Path, parseExts(strings.Join(req.Exts, ",")))
-	} else {
-		p.DocCount = countDocs(p.Path)
+	if found, err := s.registry.updateCount(p, false); err != nil {
+		writeError(w, http.StatusInternalServerError, "无法写入项目列表: "+err.Error())
+		return
+	} else if !found {
+		writeError(w, http.StatusNotFound, "项目已移除")
+		return
 	}
+	p.CountPending = false
 	writeJSON(w, 200, p)
 }
 
@@ -332,41 +352,22 @@ func (s *server) handleWriteDoc(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, "仅可保存不超过 8 MB 的 UTF-8 文本")
 		return
 	}
+	unlock := s.documentWrites.acquire(abs)
+	defer unlock()
+	if r.Context().Err() != nil {
+		return
+	}
 	info, err := os.Stat(abs)
 	if err != nil || !info.Mode().IsRegular() {
 		writeError(w, 404, "文件不存在或不是普通文件")
 		return
 	}
-	if req.BaseHash != "" {
-		if info.Size() > maxDocBytes {
-			writeError(w, http.StatusConflict, "文件已在外部修改，未覆盖磁盘内容")
-			return
+	if err := replaceDocument(abs, req.Content, req.BaseHash, info); err != nil {
+		if errors.Is(err, errDocumentConflict) {
+			writeError(w, http.StatusConflict, err.Error())
+		} else {
+			writeError(w, http.StatusInternalServerError, err.Error())
 		}
-		current, readErr := readSearchFile(abs)
-		if readErr != nil || fmt.Sprintf("%x", sha256.Sum256(current)) != req.BaseHash {
-			writeError(w, http.StatusConflict, "文件已在外部修改，未覆盖磁盘内容")
-			return
-		}
-	}
-	// Store the temporary sibling on the same volume for atomic replacement.
-	f, err := os.CreateTemp(filepath.Dir(abs), ".timber-edit-*")
-	if err != nil {
-		writeError(w, 500, err.Error())
-		return
-	}
-	defer os.Remove(f.Name())
-	err = f.Chmod(info.Mode().Perm())
-	if err == nil {
-		_, err = f.WriteString(req.Content)
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(f.Name(), abs)
-	}
-	if err != nil {
-		writeError(w, 500, err.Error())
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "hash": fmt.Sprintf("%x", sha256.Sum256([]byte(req.Content))), "size": len(req.Content)})

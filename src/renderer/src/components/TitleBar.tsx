@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useStore, workspaceView, type AppView } from '../store'
 import Logo from './Logo'
-import { IconChevronDown, IconClose, IconFolder, IconMaximize, IconMinimize, IconPanelLeft, IconPanelRight, IconRemote, IconRestore, IconSettings, WorkspaceIcon } from './icons'
+import { IconChevronDown, IconFolder, IconPanelLeft, IconPanelRight, IconRemote, IconSettings, WorkspaceIcon } from './icons'
+import WindowControls from './WindowControls'
 
 const VIEWS: { key: AppView; label: string; description: string }[] = [
   { key: 'resources', label: '资源', description: '文件、代码与文档' },
@@ -22,21 +23,18 @@ export default function TitleBar() {
   const toggleSidebar = useStore((s) => s.toggleSidebar)
   const view = useStore(workspaceView)
   const setView = useStore((s) => s.setView)
-  const resourceFocused = useStore((s) => s.resourceFocused && !!s.activeTabId && workspaceView(s) === 'resources' && !s.settingsOpen)
-  const setResourceFocus = useStore((s) => s.setResourceFocus)
   const project = useStore((s) => s.projects.find((p) => p.id === s.activeProjectId))
   const folderProject = !!project && project.kind !== 'file'
   const hasGit = useStore((s) => s.gitRefs !== null)
   const refreshGitRefs = useStore((s) => s.refreshGitRefs)
   const [version, setVersion] = useState('')
-  const [maximized, setMaximized] = useState(false)
   const [viewMenuOpen, setViewMenuOpen] = useState(false)
   const viewNav = useRef<HTMLElement>(null)
   const viewTrigger = useRef<HTMLButtonElement>(null)
   const currentView = VIEWS.find((item) => item.key === view) ?? VIEWS[0]
   const availableViews = folderProject && !hasGit ? VIEWS.filter((item) => item.key !== 'history') : VIEWS
-  const sidebarVisible = !sidebarCollapsed && !resourceFocused && !settingsOpen
-  const sidebarLabel = resourceFocused ? '退出专注并显示左侧边栏' : sidebarCollapsed ? '展开左侧边栏' : '折叠左侧边栏'
+  const sidebarVisible = !sidebarCollapsed && !settingsOpen
+  const sidebarLabel = sidebarCollapsed ? '展开左侧边栏' : '折叠左侧边栏'
 
   useEffect(() => {
     if (viewMenuOpen && folderProject) void refreshGitRefs()
@@ -70,22 +68,6 @@ export default function TitleBar() {
     }
   }, [b])
 
-  // 最大化状态：初始化查询一次，随后跟随主进程推送（图标在单矩形/重叠矩形间切换）
-  useEffect(() => {
-    if (!b || mac) return
-    let mounted = true
-    b.winIsMaximized()
-      .then((m) => {
-        if (mounted) setMaximized(m)
-      })
-      .catch(() => {})
-    const off = b.onWindowMaximized(setMaximized)
-    return () => {
-      mounted = false
-      off()
-    }
-  }, [b, mac])
-
   return (
     <header className={`titlebar${mac ? ' mac-titlebar' : ''}`} data-view-menu-open={viewMenuOpen || undefined}>
       <div className="tb-drag">
@@ -93,10 +75,7 @@ export default function TitleBar() {
           data-compact-brand={sidebarVisible && sidebarWidth < 210 || undefined}
           style={sidebarVisible ? { width: sidebarWidth } : undefined}>
           <button className="tb-set tb-sidebar-toggle" type="button" title={sidebarLabel} aria-label={sidebarLabel} aria-pressed={sidebarVisible}
-            onClick={() => {
-              if (resourceFocused) setResourceFocus(false)
-              if (!resourceFocused || sidebarCollapsed) toggleSidebar()
-            }}>
+            onClick={toggleSidebar}>
             <IconPanelLeft size={17} />
           </button>
           <span className="tb-wordmark">
@@ -184,14 +163,11 @@ export default function TitleBar() {
       </div>
       <div className="tb-btns">
         <button
-          className={`tb-set ${annPanelOpen && !resourceFocused ? 'on' : ''}`}
-          onClick={() => {
-            if (resourceFocused) setResourceFocus(false)
-            if (!resourceFocused || !annPanelOpen) toggleAnnPanel()
-          }}
-          title={resourceFocused ? '退出专注并显示右侧边栏' : view === 'history' ? '历史记录侧栏' : view === 'architecture' ? '探索侧栏' : hasGit ? '右侧边栏（文件 / 搜索 / Git）' : '右侧边栏（文件 / 搜索）'}
+          className={`tb-set ${annPanelOpen ? 'on' : ''}`}
+          onClick={toggleAnnPanel}
+          title={view === 'history' ? '历史记录侧栏' : view === 'architecture' ? '探索侧栏' : hasGit ? '右侧边栏（文件 / 搜索 / Git）' : '右侧边栏（文件 / 搜索）'}
           aria-controls={view === 'architecture' && !settingsOpen ? 'explore-sidebar' : undefined}
-          aria-pressed={annPanelOpen && !resourceFocused && !settingsOpen}
+          aria-pressed={annPanelOpen && !settingsOpen}
           disabled={settingsOpen}
         >
           <IconPanelRight />
@@ -204,15 +180,7 @@ export default function TitleBar() {
         >
           <IconSettings />
         </button>
-        {b && !mac && (
-          <>
-            <button className="tb-window" onClick={() => b.winMinimize()} title="最小化"><IconMinimize /></button>
-            <button className="tb-window" onClick={() => b.winToggleMaximize()} title={maximized ? '还原' : '最大化'}>
-              {maximized ? <IconRestore /> : <IconMaximize />}
-            </button>
-            <button className="tb-window tb-close" onClick={() => b.winClose()} title="关闭"><IconClose /></button>
-          </>
-        )}
+        <WindowControls />
       </div>
     </header>
   )

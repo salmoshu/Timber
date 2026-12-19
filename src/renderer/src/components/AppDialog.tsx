@@ -41,6 +41,7 @@ function Dialog({ request }: { request: NonNullable<ReturnType<typeof useDialog>
           {request.value !== undefined && <input aria-label={request.message} value={value} onChange={(e) => setValue(e.target.value)} onFocus={(e) => e.target.select()} />}
           <div className="app-dialog-actions">
             <button type="button" data-cancel className="btn-ghost" onClick={() => finish(null)}>取消</button>
+            {request.discardLabel && <button type="button" className="btn-danger" onClick={() => finish('discard')}>{request.discardLabel}</button>}
             <button type="submit" className={request.danger ? 'btn-danger' : 'btn-primary'}>{request.confirmLabel}</button>
           </div>
         </form>}

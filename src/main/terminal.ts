@@ -1,13 +1,12 @@
-import { execFile } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { homedir } from 'node:os'
 import path from 'node:path'
 import { app, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import type { IPty } from 'node-pty'
 import type {
   TerminalCapabilities, TerminalCreateRequest, TerminalOutputEvent, TerminalSession, TerminalStatusEvent
 } from '@shared/terminal'
+import { RemoteTerminal } from './remote-terminal.js'
 
 const MAX_SCROLLBACK_CHARS = 1_000_000
 const POWERSHELL_STARTUP_GRACE_MS = 10_000
@@ -24,7 +23,7 @@ const POWERSHELL_PROMPT_INTEGRATION =
 
 interface LiveSession {
   info: TerminalSession
-  process: IPty
+  process: Pick<IPty, 'write' | 'resize' | 'kill'>
   request: TerminalCreateRequest
   scrollback: string
   oscTail: string
@@ -43,14 +42,6 @@ function cleanEnvironment(): Record<string, string> {
   return Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
 }
 
-function validCwd(cwd?: string): string {
-  const value = cwd?.trim()
-  try {
-    if (value && path.isAbsolute(value) && statSync(value).isDirectory()) return value
-  } catch { /* A removed project directory falls back to the user's home. */ }
-  return homedir()
-}
-
 function gitBashCandidates(): string[] {
   return [
     process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe'),
@@ -59,23 +50,20 @@ function gitBashCandidates(): string[] {
   ].filter((candidate): candidate is string => Boolean(candidate))
 }
 
-function executeFile(executable: string, args: string[]): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    execFile(executable, args, { encoding: 'buffer', windowsHide: true, timeout: 4_000 }, (error, stdout) => {
-      if (error) reject(error)
-      else resolve(Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout))
-    })
-  })
+function hasBundledConpty(require: NodeRequire): boolean {
+  const root = path.dirname(require.resolve('node-pty/package.json'))
+  for (const dir of ['build/Release', 'build/Debug', `prebuilds/win32-${process.arch}`]) {
+    if (existsSync(path.join(root, dir, 'conpty.node'))) return existsSync(path.join(root, dir, 'conpty/conpty.dll'))
+  }
+  return false
 }
 
-function launchFor(request: TerminalCreateRequest): { executable: string; args: string[]; title: string } {
-  if (request.kind === 'wsl') {
-    const distro = request.wslDistro?.trim()
-    const args = distro ? ['--distribution', distro] : []
-    if (request.cwd?.trim()) args.push('--cd', request.cwd.trim())
-    return { executable: 'wsl.exe', args, title: distro ? `WSL · ${distro}` : 'WSL' }
-  }
-  switch (request.localShell) {
+function validTerminalSize(cols: number, rows: number): boolean {
+  return Number.isInteger(cols) && Number.isInteger(rows) && cols >= 2 && cols <= 1024 && rows >= 1 && rows <= 1024
+}
+
+function launchFor(request: Extract<TerminalCreateRequest, { kind: 'local' }>): { executable: string; args: string[]; title: string } {
+  switch (request.localShell ?? (process.platform === 'win32' ? 'powershell' : 'system')) {
     case 'cmd':
       return { executable: 'cmd.exe', args: ['/K', 'chcp 65001>nul'], title: 'CMD' }
     case 'git-bash':
@@ -87,13 +75,6 @@ function launchFor(request: TerminalCreateRequest): { executable: string; args: 
         title: 'PowerShell'
       }
     default: {
-      if (process.platform === 'win32') {
-        return {
-          executable: 'powershell.exe',
-          args: ['-NoLogo', '-NoExit', '-NoProfile', '-Command', POWERSHELL_PROMPT_INTEGRATION],
-          title: 'PowerShell'
-        }
-      }
       const executable = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash')
       return { executable, args: ['-l'], title: path.basename(executable) }
     }
@@ -102,14 +83,14 @@ function launchFor(request: TerminalCreateRequest): { executable: string; args: 
 
 export class TimberTerminalService {
   private readonly sessions = new Map<string, LiveSession>()
-  private capabilitiesCache?: TerminalCapabilities
+  private readonly closing = new Map<string, { exited: Promise<void>; finish: () => void }>()
+  // Keep a bounded transcript for switching back to exited tabs, without retaining a PTY or connection.
+  private readonly ended = new Map<string, { workspaceId: string; info: TerminalSession }>()
 
   constructor(private readonly broadcast: Broadcast) {}
 
-  async capabilities(): Promise<TerminalCapabilities> {
-    if (this.capabilitiesCache) return structuredClone(this.capabilitiesCache)
+  capabilities(): TerminalCapabilities {
     const localShells: TerminalCapabilities['localShells'] = []
-    const wslDistros: string[] = []
     if (process.platform === 'win32') {
       localShells.push(
         { kind: 'powershell', label: 'PowerShell', executable: 'powershell.exe' },
@@ -117,33 +98,27 @@ export class TimberTerminalService {
       )
       const gitBash = gitBashCandidates().find(existsSync)
       if (gitBash) localShells.push({ kind: 'git-bash', label: 'Git Bash', executable: gitBash })
-      try {
-        const raw = await executeFile('wsl.exe', ['--list', '--quiet'])
-        const decoded = raw.includes(0) ? raw.toString('utf16le') : raw.toString('utf8')
-        wslDistros.push(...decoded.replace(/\0/g, '').split(/\r?\n/).map((item) => item.trim()).filter(Boolean))
-      } catch { /* WSL is optional. */ }
     } else {
       const executable = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash')
       localShells.push({ kind: 'system', label: path.basename(executable), executable })
     }
-    this.capabilitiesCache = { platform: process.platform, localShells, wslDistros }
-    return structuredClone(this.capabilitiesCache)
+    return { localShells }
   }
 
   async create(request: TerminalCreateRequest): Promise<TerminalSession> {
     if (this.sessions.size >= 32) throw new Error('终端会话过多，请先关闭不再使用的会话')
-    if (!Number.isInteger(request.cols) || !Number.isInteger(request.rows) || request.cols < 2 || request.rows < 1) {
-      throw new Error('终端尺寸无效')
+    if (!request || !validTerminalSize(request.cols, request.rows)) throw new Error('终端尺寸无效')
+    if (typeof request.workspaceId !== 'string' || !request.workspaceId) throw new Error('项目标识无效')
+    if (request.kind === 'remote') return this.createRemote(request)
+    if (request.kind !== 'local') throw new Error('不支持的终端类型')
+    const { cwd } = request
+    if (typeof cwd !== 'string' || !path.isAbsolute(cwd) || !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new Error('项目根目录不存在或无法访问')
     }
-    if (request.kind !== 'local' && request.kind !== 'wsl') throw new Error('不支持的终端类型')
     const launch = launchFor(request)
-    const cwd = validCwd(request.cwd)
     const id = terminalId()
-    const powershell = request.kind === 'local' && (request.localShell ?? 'powershell') === 'powershell'
-    const info: TerminalSession = {
-      id, kind: request.kind, title: launch.title, status: powershell ? 'connecting' : 'ready',
-      cwd: request.kind === 'wsl' ? request.cwd?.trim() || cwd : cwd
-    }
+    const powershell = launch.title === 'PowerShell'
+    const info: TerminalSession = { id, kind: 'local', title: launch.title, status: powershell ? 'connecting' : 'ready', cwd }
     // Loading is deferred until the first terminal is opened. Packaged native files
     // are outside app.asar (electron-builder asarUnpack), while JS resolves normally.
     const require = createRequire(path.join(app.getAppPath(), 'package.json'))
@@ -151,15 +126,18 @@ export class TimberTerminalService {
     const env = cleanEnvironment()
     env.TERM = 'xterm-256color'
     env.COLORTERM = 'truecolor'
-    if (request.kind === 'wsl' || request.localShell === 'git-bash') {
+    if (request.localShell === 'git-bash') {
+      env.CHERE_INVOKING = '1'
       env.PROMPT_COMMAND = OSC7_PROMPT_COMMAND
-      if (request.kind === 'wsl') env.WSLENV = env.WSLENV ? `${env.WSLENV}:PROMPT_COMMAND` : 'PROMPT_COMMAND'
     }
     const processHandle = spawn(launch.executable, launch.args, {
-      name: 'xterm-256color', cols: Math.max(2, request.cols), rows: Math.max(1, request.rows), cwd, env,
-      useConpty: process.platform === 'win32'
+      name: 'xterm-256color', cols: request.cols, rows: request.rows, cwd, env,
+      useConpty: process.platform === 'win32',
+      // The bundled ConPTY closes by handle. The old shutdown helper can race
+      // with an exiting shell while attaching to its console by PID.
+      useConptyDll: process.platform === 'win32' && hasBundledConpty(require)
     })
-    const session: LiveSession = { info, process: processHandle, request: { ...request, cwd }, scrollback: '', oscTail: '' }
+    const session: LiveSession = { info, process: processHandle, request, scrollback: '', oscTail: '' }
     this.sessions.set(id, session)
     if (powershell) {
       session.startupTimer = setTimeout(() => {
@@ -169,31 +147,47 @@ export class TimberTerminalService {
       }, POWERSHELL_STARTUP_GRACE_MS)
     }
     processHandle.onData((data) => this.handleOutput(session, data))
-    processHandle.onExit(({ exitCode }) => {
-      if (this.sessions.get(id) !== session) return
-      this.clearStartup(session)
-      info.status = exitCode === 0 ? 'closed' : 'error'
-      this.broadcast('terminal-status', { session: { ...info }, exitCode } satisfies TerminalStatusEvent)
-    })
+    processHandle.onExit(({ exitCode }) => this.handleExit(session, exitCode))
     this.emitStatus(session)
+    return { ...info }
+  }
+
+  private async createRemote(request: Extract<TerminalCreateRequest, { kind: 'remote' }>): Promise<TerminalSession> {
+    const processHandle = new RemoteTerminal(request)
+    const info: TerminalSession = { id: terminalId(), kind: 'remote', title: '项目终端', status: 'connecting' }
+    const session: LiveSession = { info, process: processHandle, request, scrollback: '', oscTail: '' }
+    this.sessions.set(info.id, session)
+    try {
+      info.cwd = await processHandle.start()
+      if (this.sessions.get(info.id) !== session) throw new Error('项目终端已关闭')
+    } catch (error) {
+      this.close(info.id)
+      throw error
+    }
+    info.status = 'ready'
+    this.emitStatus(session)
+    void processHandle.listen((data) => this.handleOutput(session, data), (code) => this.handleExit(session, code))
     return { ...info }
   }
 
   attach(id: string): TerminalSession | undefined {
     const session = this.sessions.get(id)
-    return session ? { ...session.info, scrollback: session.scrollback } : undefined
+    if (session) return { ...session.info, scrollback: session.scrollback }
+    const ended = this.ended.get(id)
+    return ended ? { ...ended.info } : undefined
   }
 
   write(id: string, data: string): void {
-    const session = this.require(id)
-    if (session.info.status === 'closed' || session.info.status === 'error') return
+    // xterm can answer a control sequence while its tab is being disposed.
+    const session = this.sessions.get(id)
+    if (!session || session.info.status === 'closed' || session.info.status === 'error') return
     if (typeof data !== 'string' || data.length > 1024 * 1024) throw new Error('终端输入无效')
     session.lastInputAt = Date.now()
     session.process.write(data)
   }
 
   resize(id: string, cols: number, rows: number): void {
-    if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || rows < 1) return
+    if (!validTerminalSize(cols, rows)) return
     const session = this.sessions.get(id)
     if (!session || session.info.status === 'closed' || session.info.status === 'error') return
     session.lastResizeAt = Date.now()
@@ -201,18 +195,48 @@ export class TimberTerminalService {
   }
 
   close(id: string): void {
+    this.ended.delete(id)
     const session = this.sessions.get(id)
     if (!session) return
     this.sessions.delete(id)
     this.clearStartup(session)
-    try { session.process.kill() } catch { /* Already exited. */ }
+    // ConPTY closes its pipe asynchronously. Keep the event loop alive during app shutdown
+    // until node-pty reports exit, including shells already detached by the window's close event.
+    if (session.request.kind === 'local') this.waitForExit(id)
+    try { session.process.kill() } catch { this.closing.get(id)?.finish() }
+  }
+
+  closeProject(workspaceId: string): void {
+    for (const [id, session] of this.sessions) if (session.request.workspaceId === workspaceId) this.close(id)
+    for (const [id, item] of this.ended) if (item.workspaceId === workspaceId) this.ended.delete(id)
   }
 
   closeAll(): void {
+    this.ended.clear()
     for (const id of [...this.sessions.keys()]) this.close(id)
   }
 
+  private waitForExit(id: string): void {
+    let finish!: () => void
+    const exited = new Promise<void>((resolve) => {
+      const timeout = setTimeout(() => finish(), 4000)
+      timeout.unref()
+      finish = () => {
+        clearTimeout(timeout)
+        this.closing.delete(id)
+        resolve()
+      }
+    })
+    this.closing.set(id, { exited, finish })
+  }
+
+  pendingClose(): Promise<void> | undefined {
+    if (!this.closing.size) return
+    return Promise.all(Array.from(this.closing.values(), (item) => item.exited)).then(() => undefined)
+  }
+
   private handleOutput(session: LiveSession, data: string): void {
+    if (this.sessions.get(session.info.id) !== session || !data) return
     const firstPrompt = session.startupTimer !== undefined &&
       POWERSHELL_PROMPT_PATTERN.test(session.scrollback.slice(-32) + data)
     session.scrollback = (session.scrollback + data).slice(-MAX_SCROLLBACK_CHARS)
@@ -228,6 +252,19 @@ export class TimberTerminalService {
     this.broadcast('terminal-output', { sessionId: session.info.id, data, activity } satisfies TerminalOutputEvent)
   }
 
+  private handleExit(session: LiveSession, exitCode: number): void {
+    this.closing.get(session.info.id)?.finish()
+    if (this.sessions.get(session.info.id) !== session) return
+    this.clearStartup(session)
+    session.info.status = exitCode === 0 ? 'closed' : 'error'
+    this.sessions.delete(session.info.id)
+    this.ended.set(session.info.id, {
+      workspaceId: session.request.workspaceId, info: { ...session.info, scrollback: session.scrollback.slice(-65_536) }
+    })
+    if (this.ended.size > 16) this.ended.delete(this.ended.keys().next().value!)
+    this.broadcast('terminal-status', { session: { ...session.info }, exitCode } satisfies TerminalStatusEvent)
+  }
+
   private trackCwd(session: LiveSession, data: string): void {
     const text = session.oscTail + data
     session.oscTail = ''
@@ -240,7 +277,7 @@ export class TimberTerminalService {
     }
     if (!cwd) return
     try { cwd = decodeURIComponent(cwd) } catch { /* Shell prompts do not always URL encode. */ }
-    if (session.request.localShell === 'git-bash') {
+    if (session.request.kind === 'local' && session.request.localShell === 'git-bash') {
       const match = /^\/([a-zA-Z])\/(.+)$/.exec(cwd)
       if (match) cwd = `${match[1].toUpperCase()}:/${match[2]}`
     }
@@ -259,11 +296,6 @@ export class TimberTerminalService {
     delete session.info.startupDelayed
   }
 
-  private require(id: string): LiveSession {
-    const session = this.sessions.get(id)
-    if (!session) throw new Error('终端会话已关闭')
-    return session
-  }
 }
 
 export function registerTerminalIpc(service: TimberTerminalService, window: () => BrowserWindow | null): void {
@@ -276,5 +308,6 @@ export function registerTerminalIpc(service: TimberTerminalService, window: () =
   ipcMain.handle('terminal:attach', (event, id: string) => { guard(event); return service.attach(id) })
   ipcMain.handle('terminal:write', (event, request: { id: string; data: string }) => { guard(event); service.write(request.id, request.data) })
   ipcMain.handle('terminal:resize', (event, request: { id: string; cols: number; rows: number }) => { guard(event); service.resize(request.id, request.cols, request.rows) })
+  ipcMain.handle('terminal:close-project', (event, id: string) => { guard(event); service.closeProject(id) })
   ipcMain.handle('terminal:close', (event, id: string) => { guard(event); service.close(id) })
 }

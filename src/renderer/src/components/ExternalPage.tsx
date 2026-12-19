@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import { useStore } from '../store'
 
 interface Props {
   url: string

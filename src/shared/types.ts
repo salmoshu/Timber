@@ -46,6 +46,7 @@ export interface Project {
   path: string
   addedAt: string
   docCount: number
+  docCountPending?: boolean
   kind?: 'file'
   /** Single-file workspaces use path as the resource root and file as the entry document. */
   file?: string
@@ -549,6 +550,7 @@ export interface TimberBridge {
   browseLocal(path?: string, showHidden?: boolean): Promise<{ path: string; parent: string; home: string; roots: string[]; folders: { name: string; path: string }[] }>
   pathExists(path: string): Promise<boolean>
   revealPath(p: string): Promise<void>
+  openHtmlFile(path: string): Promise<void>
   /** 将 HTTP(S) / data URL 图片复制到系统剪贴板 */
   copyImage(src: string): Promise<void>
   winMinimize(): void
@@ -582,7 +584,7 @@ export interface TimberBridge {
   /** 导出独立 HTML，包含样式、本地图片和静态图表。 */
   exportHtml(payload: { html: string; path: string; overwrite: boolean }): Promise<{ ok: boolean; path?: string; error?: string }>
   /** 标签快捷键（主进程拦截 Ctrl+W / Ctrl+Tab 后转发） */
-  onTabShortcut(cb: (kind: 'close' | 'next') => void): () => void
+  onTabShortcut(cb: (kind: 'close' | 'next' | 'escape') => void): () => void
   /** sidecar 自动重启后新 base/token（更新渲染层缓存） */
   onApiInfoChanged(cb: (info: ApiInfo) => void): () => void
   openUAViewer(projectId: string, ref: string, mode?: UAViewerMode, options?: UAViewerOpenOptions, remote?: UAViewerRemote): Promise<UAViewerSession>
@@ -603,6 +605,7 @@ export interface TimberBridge {
   terminalWrite(id: string, data: string): Promise<void>
   terminalResize(id: string, cols: number, rows: number): Promise<void>
   terminalClose(id: string): Promise<void>
+  terminalCloseProject(workspaceId: string): Promise<void>
   onTerminalOutput(cb: (event: import('./terminal').TerminalOutputEvent) => void): () => void
   onTerminalStatus(cb: (event: import('./terminal').TerminalStatusEvent) => void): () => void
   onTerminalCwd(cb: (event: import('./terminal').TerminalCwdEvent) => void): () => void

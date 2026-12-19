@@ -42,10 +42,14 @@ function nextRenderFrame(signal: AbortSignal): Promise<void> {
         }
         const complete = () => {
             window.cancelAnimationFrame(frame);
+            window.clearTimeout(fallback);
             signal.removeEventListener('abort', complete);
             resolve();
         };
         const frame = window.requestAnimationFrame(complete);
+        // Occluded windows may stop receiving frames. Keep yielding between
+        // batches without leaving the editor inert until another paint.
+        const fallback = window.setTimeout(complete, 100);
         signal.addEventListener('abort', complete, { once: true });
     });
 }

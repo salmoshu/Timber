@@ -20,6 +20,13 @@ export async function apiInfo(): Promise<ApiInfo> {
   return cached
 }
 
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly code?: string) {
+    super(message)
+    this.name = 'ApiError'
+  }
+}
+
 export interface ApiOpts {
   signal?: AbortSignal
   /** NDJSON 过程事件；最终结果仍由 apiWith 的返回值交付 */
@@ -97,8 +104,8 @@ export async function apiWith<T = unknown>(
     throw e
   }
   if (!r.ok) {
-    const data = (await r.json().catch(() => ({}))) as { error?: string }
-    throw new Error(data.error ?? `HTTP ${r.status}`)
+    const data = (await r.json().catch(() => ({}))) as { error?: string; code?: string }
+    throw new ApiError(data.error ?? `HTTP ${r.status}`, r.status, data.code)
   }
   if (opts?.onEvent && (r.headers.get('content-type') ?? '').includes('application/x-ndjson')) {
     return readNdjson<T>(r, opts)

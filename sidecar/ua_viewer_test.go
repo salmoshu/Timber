@@ -8,15 +8,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func uaTestRepo(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()
-	if _, err := gitRun(repo, 10*time.Second, "init", "-q", "-b", "main"); err != nil {
-		t.Skipf("git unavailable: %v", err)
-	}
+	initTestRepo(t, repo, "main")
 	knowledgeTestGit(t, repo, "config", "core.autocrlf", "false")
 	return repo
 }

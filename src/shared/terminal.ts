@@ -1,3 +1,5 @@
+import type { ApiInfo } from './types'
+
 export type TerminalShellKind = 'powershell' | 'cmd' | 'git-bash' | 'system'
 
 export interface TerminalShell {
@@ -7,24 +9,23 @@ export interface TerminalShell {
 }
 
 export interface TerminalCapabilities {
-  platform: string
   localShells: TerminalShell[]
-  wslDistros: string[]
 }
 
-export interface TerminalCreateRequest {
-  kind: 'local' | 'wsl'
+export interface LocalTerminalOptions {
   localShell?: TerminalShellKind
-  wslDistro?: string
   loadPowerShellProfile?: boolean
-  cwd?: string
-  cols: number
-  rows: number
 }
+
+/** workspaceId is the UI identity (including remote prefix). projectId is understood by the remote service. */
+export type TerminalCreateRequest = { workspaceId: string; cols: number; rows: number } & (
+  | ({ kind: 'local'; cwd: string } & LocalTerminalOptions)
+  | { kind: 'remote'; projectId: string; remote: ApiInfo }
+)
 
 export interface TerminalSession {
   id: string
-  kind: 'local' | 'wsl'
+  kind: TerminalCreateRequest['kind']
   title: string
   status: 'connecting' | 'ready' | 'closed' | 'error'
   cwd?: string

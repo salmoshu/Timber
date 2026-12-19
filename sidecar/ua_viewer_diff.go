@@ -167,8 +167,8 @@ func uaBuildDiffOverlay(ctx context.Context, p *Project, snapshot uaViewerGraph,
 		}
 		// A rename counts as both the removal and addition. Disabling rename
 		// detection also avoids loading blobs to compare their content.
-		raw, err = uaDiffGitOutput(ctx, p, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff",
-			"--no-relative", "--ignore-submodules=dirty", base, snapshot.ArtifactCommit, "--", ".")
+		raw, err = uaDiffGitOutput(ctx, p, "-c", "diff.relative=false", "diff", "--name-only", "-z", "--no-renames",
+			"--no-ext-diff", "--ignore-submodules=dirty", base, snapshot.ArtifactCommit, "--", ".")
 	}
 	if err != nil {
 		return nil

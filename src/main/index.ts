@@ -24,7 +24,19 @@ const terminalService = new TimberTerminalService((channel, payload) => {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload)
 })
 registerTerminalIpc(terminalService, () => mainWindow)
-app.on('before-quit', () => terminalService.closeAll())
+let waitingForTerminals = false
+app.on('will-quit', (event) => {
+  terminalService.closeAll()
+  const pending = terminalService.pendingClose()
+  if (!pending) return
+  event.preventDefault()
+  if (waitingForTerminals) return
+  waitingForTerminals = true
+  void pending.then(() => {
+    waitingForTerminals = false
+    app.quit()
+  })
+})
 
 declareUAViewerScheme()
 
@@ -111,7 +123,8 @@ if (!app.requestSingleInstanceLock()) {
     stopCodeService()
     if (process.platform !== 'darwin') app.quit()
   })
-  app.on('before-quit', () => {
+  // A renderer may veto closing if the recovery journal cannot be written.
+  app.on('will-quit', () => {
     stopCodeService()
     stopSidecar()
   })
@@ -144,7 +157,10 @@ app.on('web-contents-created', (_e, contents) => {
   // 标签快捷键：Ctrl+W / Ctrl+Tab 拦截后转发渲染层（默认会关窗口/切焦点）
   contents.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return
-    if (input.key === 'w' && (process.platform === 'darwin' ? input.meta : input.control)) {
+    if (input.key === 'Escape' && !input.isComposing && contents === mainWindow?.webContents) {
+      // Cross-origin HTML frames do not bubble keyboard events to the renderer.
+      contents.send('tab-shortcut', 'escape')
+    } else if (input.key === 'w' && (process.platform === 'darwin' ? input.meta : input.control)) {
       e.preventDefault()
       mainWindow?.webContents.send('tab-shortcut', 'close')
     } else if (input.key === 'Tab' && input.control) {
@@ -204,9 +220,15 @@ function createWindow(): void {
 
   mainWindow.on('closed', () => {
     closeUAViewers()
+    terminalService.closeAll()
     mainWindow = null
   })
-  mainWindow.webContents.on('render-process-gone', closeUAViewers)
+  // Close orphaned shells only after a main-frame navigation commits. A vetoed close keeps them.
+  mainWindow.webContents.on('did-navigate', () => terminalService.closeAll())
+  mainWindow.webContents.on('render-process-gone', () => {
+    closeUAViewers()
+    terminalService.closeAll()
+  })
   mainWindow.webContents.on('will-frame-navigate', (event) => {
     const origin = event.initiator?.url
     if (origin?.startsWith(`${uaViewerScheme}://`) &&
@@ -336,6 +358,15 @@ ipcMain.handle('files:exists', (_e, path: string) => existsSync(path))
 
 ipcMain.handle('shell:reveal', (_e, p: string) => {
   shell.showItemInFolder(p)
+})
+
+ipcMain.handle('shell:open-html-file', async (event, file: string) => {
+  if (!mainWindow || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('无法打开文件')
+  if (typeof file !== 'string' || !isAbsolute(file) || !/\.html?$/i.test(file)) throw new Error('无效的 HTML 文件路径')
+  const absolute = resolve(file)
+  if (!(await stat(absolute).catch(() => null))?.isFile()) throw new Error('文件不存在或无法读取')
+  const error = await shell.openPath(absolute)
+  if (error) throw new Error(error)
 })
 
 ipcMain.handle('clipboard:write-image', async (_e, src: string) => {

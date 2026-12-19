@@ -3,10 +3,11 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import '@xterm/xterm/css/xterm.css'
-import type { TerminalCapabilities, TerminalCreateRequest, TerminalStatusEvent } from '@shared/terminal'
-import { useStore } from '../store'
+import type { LocalTerminalOptions, TerminalCapabilities, TerminalCreateRequest } from '@shared/terminal'
+import { origProjectId, useStore } from '../store'
 import { isDarkTheme } from '../utils/settings'
 import { useResolvedTheme } from '../utils/useResolvedTheme'
+import { remoteBase } from '../utils/remote'
 import {
   bottomState, closeTerminalTab, selectBottomTab, updateBottom, useResourceBottom,
   type ResourceTerminalTab
@@ -20,6 +21,15 @@ const terminalEvent = 'timber:terminal-search'
 function messageOf(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error)
   return message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
+}
+
+function syncTerminalTab(sessionId: string, patch: Partial<Pick<ResourceTerminalTab, 'status' | 'cwd'>>): void {
+  for (const [id, state] of Object.entries(useResourceBottom.getState().projects)) {
+    const tab = state.tabs.find((item) => item.sessionId === sessionId)
+    if (!tab) continue
+    updateBottom(id, { tabs: state.tabs.map((item) => item === tab ? { ...item, ...patch } : item) })
+    return
+  }
 }
 
 function themeFor(dark: boolean) {
@@ -129,7 +139,12 @@ function TerminalSessionView({ tab, active }: { tab: ResourceTerminalTab; active
     if (!terminal || !id || !window.timber) return
     terminal.reset()
     void window.timber.terminalAttach(id).then(async (session) => {
-      if (disposed || !session) return
+      if (disposed) return
+      if (!session) {
+        syncTerminalTab(id, { status: 'closed' })
+        return
+      }
+      syncTerminalTab(id, { status: session.status, cwd: session.cwd })
       if (session.scrollback) {
         await new Promise<void>((resolve) => terminal.write(session.scrollback!.replace(RESTORED_QUERY_PATTERN, ''), resolve))
       }
@@ -212,83 +227,87 @@ function ScriptLog({ run, collapsed }: { run: ScriptRun; collapsed: boolean }) {
 export default function ResourceBottomPanel() {
   const projectId = useStore((state) => state.activeProjectId)
   const project = useStore((state) => state.projects.find((item) => item.id === state.activeProjectId))
+  const remote = useStore((state) => state.remotes.find((item) => item.id === project?.remoteId))
   const run = useScriptRuns((runs) => projectId ? runs[projectId] : undefined)
-  const bottom = useResourceBottom((state) => projectId ? state[projectId] : undefined)
-  const [capabilities, setCapabilities] = useState<TerminalCapabilities>({ platform: (window.timber?.platform ?? ''), localShells: [], wslDistros: [] })
+  const bottom = useResourceBottom((state) => projectId ? state.projects[projectId] : undefined)
+  const terminalExpanded = useResourceBottom((state) => state.terminalExpanded)
+  const [capabilities, setCapabilities] = useState<TerminalCapabilities>({ localShells: [] })
   const [renaming, setRenaming] = useState('')
   const [renameValue, setRenameValue] = useState('')
   const state = bottom ?? bottomState(projectId ?? '')
-  const activeTab = state.tabs.find((tab) => tab.id === state.activeId)
-  const activeId = activeTab || state.activeId === 'launcher' || run && state.activeId === 'script' ? state.activeId : run ? 'script' : state.tabs[0]?.id ?? 'launcher'
-  const scriptActive = activeId === 'script' && !!run
-  const expanded = scriptActive ? !state.scriptCollapsed : !state.terminalCollapsed
+  const scriptActive = !!run && state.activeId === 'script'
+  const activeTab = scriptActive ? undefined : state.tabs.find((tab) => tab.id === state.activeId) ?? state.tabs[0]
+  const expanded = scriptActive ? !state.scriptCollapsed : terminalExpanded
+  const canLaunch = !!window.timber && !!project && project.kind !== 'file'
 
   useEffect(() => {
     if (!window.timber) return
     void window.timber.terminalCapabilities().then(setCapabilities).catch((error) => {
       useStore.getState().toast('err', `终端初始化失败：${messageOf(error)}`)
     })
-    const unsubscribeStatus = window.timber.onTerminalStatus((event: TerminalStatusEvent) => {
-      for (const [id, projectState] of Object.entries(useResourceBottom.getState())) {
-        if (!projectState.tabs.some((tab) => tab.sessionId === event.session.id)) continue
-        updateBottom(id, {
-          tabs: projectState.tabs.map((tab) => tab.sessionId === event.session.id
-            ? { ...tab, status: event.session.status, cwd: event.session.cwd ?? tab.cwd } : tab)
-        })
-      }
+    const unsubscribeStatus = window.timber.onTerminalStatus(({ session }) => {
+      syncTerminalTab(session.id, { status: session.status, cwd: session.cwd })
     })
     const unsubscribeCwd = window.timber.onTerminalCwd((event) => {
-      for (const [id, projectState] of Object.entries(useResourceBottom.getState())) {
-        if (!projectState.tabs.some((tab) => tab.sessionId === event.sessionId)) continue
-        updateBottom(id, {
-          tabs: projectState.tabs.map((tab) => tab.sessionId === event.sessionId ? { ...tab, cwd: event.cwd } : tab)
-        })
-      }
+      syncTerminalTab(event.sessionId, { cwd: event.cwd })
     })
     return () => { unsubscribeStatus(); unsubscribeCwd() }
   }, [])
 
-  const startTerminal = async (request: TerminalCreateRequest): Promise<void> => {
-    if (!projectId || !window.timber) return
-    const id = crypto.randomUUID()
-    const title = request.kind === 'wsl' ? `WSL · ${request.wslDistro ?? ''}` : request.localShell === 'cmd' ? 'CMD' : request.localShell === 'git-bash' ? 'Git Bash' : request.localShell === 'system' ? '系统 Shell' : 'PowerShell'
-    const placeholder: ResourceTerminalTab = { id, title, status: 'connecting', request }
-    updateBottom(projectId, (current) => ({ tabs: [...current.tabs, placeholder], activeId: id, terminalCollapsed: false }))
-    try {
-      const session = await window.timber.terminalCreate(request)
-      const current = bottomState(projectId)
-      updateBottom(projectId, { tabs: current.tabs.map((tab) => tab.id === id ? { ...tab, sessionId: session.id, status: session.status, cwd: session.cwd } : tab) })
-    } catch (error) {
-      const current = bottomState(projectId)
-      updateBottom(projectId, { tabs: current.tabs.map((tab) => tab.id === id ? { ...tab, status: 'error', error: messageOf(error) } : tab) })
+  const createSession = useCallback(async (tab: ResourceTerminalTab): Promise<void> => {
+    const bridge = window.timber
+    if (!project || !bridge || project.kind === 'file') return
+    const updateTab = (patch: Partial<ResourceTerminalTab>): void => {
+      if (!bottomState(project.id).tabs.some((item) => item.id === tab.id)) return
+      updateBottom(project.id, (current) => ({ tabs: current.tabs.map((item) => item.id === tab.id ? { ...item, ...patch } : item) }))
     }
-  }
+    try {
+      if (project.remoteId && !remote?.connected) throw new Error('请先连接此项目')
+      const target = remote ? { kind: 'remote' as const, projectId: origProjectId(project.id), remote: { base: remoteBase(remote), token: remote.token } }
+        : { kind: 'local' as const, cwd: project.path, ...tab.localOptions }
+      const request: TerminalCreateRequest = { ...target, workspaceId: project.id, cols: 80, rows: 24 }
+      const session = await bridge.terminalCreate(request)
+      if (!bottomState(project.id).tabs.some((item) => item.id === tab.id)) {
+        await bridge.terminalClose(session.id).catch(() => undefined)
+        return
+      }
+      updateTab({ title: remote ? project.name : session.title, sessionId: session.id, status: session.status, cwd: session.cwd })
+    } catch (error) {
+      updateTab({ status: 'error', error: messageOf(error) })
+    }
+  }, [project, remote])
 
-  const launch = (kind: 'local' | 'wsl', shell = 'powershell', distro?: string, profile = false): void => {
-    if (!projectId || project?.kind === 'file') return
-    const cwd = project?.remoteId ? undefined : project?.path
-    void startTerminal({
-      kind, cwd, cols: 80, rows: 24,
-      ...(kind === 'wsl' ? { wslDistro: distro } : { localShell: shell as 'powershell' | 'cmd' | 'git-bash' | 'system', loadPowerShellProfile: profile })
-    })
-  }
+  const launch = useCallback((localOptions?: LocalTerminalOptions): void => {
+    if (!canLaunch || !project) return
+    const tab: ResourceTerminalTab = { id: crypto.randomUUID(), title: project.remoteId ? project.name : '终端', status: 'connecting', localOptions }
+    updateBottom(project.id, (current) => ({ tabs: [...current.tabs, tab] }))
+    selectBottomTab(project.id, tab.id)
+    void createSession(tab)
+  }, [canLaunch, project, createSession])
+
+  useEffect(() => {
+    if (projectId && expanded && !scriptActive && bottomState(projectId).activeId === '') launch()
+  }, [projectId, expanded, scriptActive, launch])
 
   const restart = async (tab: ResourceTerminalTab): Promise<void> => {
     if (!projectId || !window.timber) return
+    if (tab.status === 'connecting' && !tab.sessionId) return
+    updateBottom(projectId, (current) => ({ tabs: current.tabs.map((item) => item.id === tab.id ? { ...item, sessionId: undefined, status: 'connecting', cwd: undefined, error: undefined } : item) }))
     if (tab.sessionId) await window.timber.terminalClose(tab.sessionId).catch(() => undefined)
-    updateBottom(projectId, { tabs: bottomState(projectId).tabs.map((item) => item.id === tab.id ? { ...item, sessionId: undefined, status: 'connecting', error: undefined } : item) })
-    try {
-      const session = await window.timber.terminalCreate({ ...tab.request, cwd: tab.cwd ?? tab.request.cwd })
-      updateBottom(projectId, { tabs: bottomState(projectId).tabs.map((item) => item.id === tab.id ? { ...item, sessionId: session.id, status: session.status, cwd: session.cwd } : item) })
-    } catch (error) {
-      updateBottom(projectId, { tabs: bottomState(projectId).tabs.map((item) => item.id === tab.id ? { ...item, status: 'error', error: messageOf(error) } : item) })
-    }
+    if (bottomState(projectId).tabs.some((item) => item.id === tab.id)) await createSession(tab)
   }
 
+  const showTerminal = (): void => {
+    if (!projectId) return
+    const tab = activeTab ?? state.tabs[0]
+    if (!tab && canLaunch) launch()
+    else selectBottomTab(projectId, tab?.id ?? 'launcher')
+  }
   const toggleExpanded = (): void => {
     if (!projectId) return
     if (scriptActive) updateBottom(projectId, { scriptCollapsed: !state.scriptCollapsed })
-    else updateBottom(projectId, { terminalCollapsed: !state.terminalCollapsed })
+    else if (terminalExpanded) useResourceBottom.setState({ terminalExpanded: false })
+    else showTerminal()
   }
   const dismissScript = (): void => {
     if (!projectId) return
@@ -312,7 +331,6 @@ export default function ResourceBottomPanel() {
   }
 
   if (!projectId) return null
-  const noLocalProject = project?.kind === 'file'
   const statusLabel = activeTab?.status === 'connecting' ? '正在启动…' : activeTab?.status === 'closed' ? '会话已退出' : activeTab?.status === 'error' ? '会话异常' : activeTab ? '就绪' : ''
   return <section
     className={`resource-bottom ${scriptActive ? 'script-output' : ''} ${expanded ? 'expanded' : 'collapsed'}`}
@@ -326,14 +344,14 @@ export default function ResourceBottomPanel() {
         title={expanded ? '收起底部工作栏' : '展开底部工作栏'} onClick={toggleExpanded}>
         {expanded ? <IconChevronDown /> : <IconChevronUp />}
       </button>
-      <button type="button" className="terminal-brand" onClick={() => selectBottomTab(projectId, activeTab?.id ?? 'launcher')}>终端</button>
+      <button type="button" className="terminal-brand" onClick={showTerminal}>终端</button>
       <div className="terminal-tabs" role="tablist" aria-label="底部工作台标签">
         {run && <button type="button" role="tab" aria-selected={scriptActive} className={`terminal-tab script-tab ${scriptActive ? 'active' : ''}`}
           onClick={() => selectBottomTab(projectId, 'script')}>
           <span className={`terminal-status-dot ${run.status}`} />脚本<span className="terminal-tab-detail">{run.path.split('/').pop()}</span>
         </button>}
-        {state.tabs.map((tab) => <div key={tab.id} role="tab" aria-selected={activeId === tab.id} tabIndex={activeId === tab.id ? 0 : -1}
-          className={`terminal-tab ${activeId === tab.id ? 'active' : ''}`}
+        {state.tabs.map((tab) => <div key={tab.id} role="tab" aria-selected={activeTab?.id === tab.id} tabIndex={activeTab?.id === tab.id ? 0 : -1}
+          className={`terminal-tab ${activeTab?.id === tab.id ? 'active' : ''}`}
           onClick={() => selectBottomTab(projectId, tab.id)}
           onDoubleClick={() => { setRenaming(tab.id); setRenameValue(tab.customTitle ?? tab.title) }}
           onAuxClick={(event) => { if (event.button === 1) closeTerminalTab(projectId, tab.id) }}
@@ -348,17 +366,17 @@ export default function ResourceBottomPanel() {
             onClick={(event) => { event.stopPropagation(); closeTerminalTab(projectId, tab.id) }}><IconClose size={12} /></button>
         </div>)}
       </div>
-      {!noLocalProject && <select className="terminal-new" value="" aria-label="新建终端" title="新建终端"
+      {canLaunch && (project?.remoteId ? <button type="button" className="terminal-new" aria-label="新建终端" title="新建终端" onClick={() => launch()}>＋</button>
+        : <select className="terminal-new" value="" aria-label="新建终端" title="新建终端"
         onChange={(event) => {
-          const [kind, shell, extra] = event.target.value.split(':')
-          if (kind === 'wsl') launch('wsl', undefined, decodeURIComponent(extra))
-          else if (kind === 'local') launch('local', shell, undefined, extra === 'profile')
+          const [, shell, extra] = event.target.value.split(':')
+          const localShell = capabilities.localShells.find((candidate) => candidate.kind === shell)?.kind
+          if (localShell) launch({ localShell, loadPowerShellProfile: extra === 'profile' })
         }}>
         <option value="" disabled>＋</option>
         {capabilities.localShells.map((shell) => <option key={shell.kind} value={`local:${shell.kind}`}>{shell.label}</option>)}
         {capabilities.localShells.some((shell) => shell.kind === 'powershell') && <option value="local:powershell:profile">PowerShell（加载配置）</option>}
-        {capabilities.wslDistros.map((distro) => <option key={distro} value={`wsl:${encodeURIComponent(distro)}`}>WSL · {distro}</option>)}
-      </select>}
+      </select>)}
       {scriptActive ? <>
         <span className="script-path" title={run.path}>{run.path}</span>
         <span className="script-state" role="status">{run.message}</span>
@@ -381,14 +399,12 @@ export default function ResourceBottomPanel() {
       {scriptActive ? <ScriptLog run={run} collapsed={false} /> : activeTab?.sessionId ? null : activeTab ? <div className="terminal-launch-message">
         <strong>{activeTab.error ? '终端启动失败' : '正在启动终端…'}</strong>
         {activeTab.error && <span>{activeTab.error}</span>}
-        <button type="button" className="btn-ghost sm" onClick={() => void restart(activeTab)}>重新启动</button>
+        {activeTab.error && <button type="button" className="btn-ghost sm" onClick={() => void restart(activeTab)}>重新启动</button>}
       </div> : <div className="terminal-launcher">
-        <strong>新建终端</strong><span>在项目目录中启动交互式 Shell</span>
-        <div>{capabilities.localShells.map((shell) => <button key={shell.kind} type="button" className="btn-ghost sm" onClick={() => launch('local', shell.kind)}>{shell.label}</button>)}
-          {capabilities.wslDistros.map((distro) => <button key={distro} type="button" className="btn-ghost sm" onClick={() => launch('wsl', undefined, distro)}>WSL · {distro}</button>)}</div>
-        {noLocalProject && <span>单文件项目不提供项目终端。</span>}
+        {canLaunch ? <button type="button" className="btn-ghost sm" onClick={() => launch()}>新建终端</button>
+          : <span>{project?.kind === 'file' ? '单文件项目不提供项目终端。' : '请在桌面应用中使用项目终端。'}</span>}
       </div>}
-      {state.tabs.map((tab) => tab.sessionId ? <TerminalSessionView key={tab.id} tab={tab} active={activeId === tab.id} /> : null)}
+      {state.tabs.map((tab) => tab.sessionId ? <TerminalSessionView key={tab.sessionId} tab={tab} active={activeTab?.id === tab.id} /> : null)}
     </div>}
   </section>
 }

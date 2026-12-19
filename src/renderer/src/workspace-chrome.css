@@ -20,6 +20,10 @@
 }
 
 .tabs-bar { gap: 0; min-height: 36px; }
+.tabs-drag { flex: 0 0 24px; -webkit-app-region: drag; }
+.tabs-drag[data-native-controls] { flex-basis: 82px; min-height: var(--ui-header-height); }
+.tb-btns.tabs-window-controls { flex: none; border-inline-start: 1px solid var(--line); }
+.tb-btns.tabs-window-controls .tb-window { height: auto; -webkit-app-region: no-drag; }
 .tabs-scroll { align-items: center; gap: 3px; padding: 3px 5px; }
 .tabs-scroll .doc-tab {
   height: 29px;
@@ -212,3 +216,15 @@
   .local-path-picker .path-selection { gap: 7px; }
   .local-path-picker .path-selection-meta { display: none; }
 }
+
+.recovery-notice {
+  position: fixed; right: 18px; bottom: 32px; z-index: 90; max-width: min(460px, 60vw);
+  padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--paper); color: var(--ink); box-shadow: var(--shadow-pop); font-size: 13px;
+}
+.recovery-notice header, .recovery-notice li { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.recovery-notice button { flex: none; color: var(--accent); padding: 4px; }
+.recovery-notice button:hover { text-decoration: underline; }
+.recovery-notice ul { margin: 4px 0 0; padding: 0; max-height: 35vh; overflow: auto; }
+.recovery-notice li { border-top: 1px solid var(--line); padding: 5px 0; }
+.recovery-notice li span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

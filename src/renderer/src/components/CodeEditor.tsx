@@ -185,7 +185,7 @@ export default function CodeEditor({ path }: Props) {
     const disposables: monaco.IDisposable[] = []
     disposables.push(editor.onDidChangeModelContent(() => {
       const state = useStore.getState()
-      if (!syncingModel.current && state.activeProjectId === projectId && state.activeDoc?.path === path && !state.activeDoc.readOnly) state.setDraft(value())
+      if (!syncingModel.current && state.activeProjectId === projectId && state.activeDoc?.path === path && state.activeDoc.revision === activeDoc?.revision && !state.activeDoc.readOnly) state.setDraft(value())
     }))
     const revealPending = (): void => {
       const pending = consumePendingCodeLocation(projectId, path)
@@ -371,10 +371,10 @@ export default function CodeEditor({ path }: Props) {
       window.removeEventListener('timber:code-location', revealPending)
       for (const disposable of disposables) disposable.dispose()
       editor.dispose()
-      if (large) model.dispose()
+      if (large || activeDoc?.readOnly) model.dispose()
       if (editorRef.current === editor) editorRef.current = null
     }
-  }, [path, projectId, rootPath, languageId, large, content === null])
+  }, [path, projectId, activeDoc?.revision, activeDoc?.readOnly, rootPath, languageId, large, content === null])
 
   useEffect(() => {
     monaco.editor.setTheme(monacoTheme(isDarkTheme(resolvedTheme)))
@@ -389,12 +389,12 @@ export default function CodeEditor({ path }: Props) {
 
   useEffect(() => {
     if (content === null || !projectId) return
-    const model = monaco.editor.getModel(codeUri(projectId, path))
+    const model = monaco.editor.getModel(codeUri(projectId, path, activeDoc?.revision))
     if (model && model.getValue(monaco.editor.EndOfLinePreference.TextDefined, true) !== content) {
       syncingModel.current = true
       try { model.setValue(content) } finally { syncingModel.current = false }
     }
-  }, [content, path, projectId])
+  }, [content, path, projectId, activeDoc?.revision])
 
   useEffect(() => {
     if (!workspaceOpen || !rootPath || !window.timber || !workspaceQuery.trim()) {

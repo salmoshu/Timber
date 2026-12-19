@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"net/url"
 	"path"
@@ -306,11 +307,36 @@ func (s *server) handleGitSnapshotRaw(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errResourceTreePath.Error())
 		return
 	}
-	data, err := gitRunContext(r.Context(), p.Path, 60*time.Second, "cat-file", "blob", sha+":"+repoRel)
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	blob, err := snapshotBlob(ctx, p.Path, sha+":"+repoRel)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "文件不存在于此提交")
 		return
 	}
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	http.ServeContent(w, r, path.Base(repoRel), time.Time{}, bytes.NewReader([]byte(data)))
+	serveSnapshotBlob(w, r, blob, sha, repoRel)
+}
+
+func serveSnapshotBlob(w http.ResponseWriter, r *http.Request, blob *gitBlob, sha, repoRel string) {
+	defer blob.close()
+	if blob.size > maxSnapshotRawBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "历史资源超过 256 MiB，暂不支持预览")
+		return
+	}
+	w.Header().Set("ETag", `"`+blob.oid+`"`)
+	if r.PathValue("sha") == sha {
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "private, no-cache")
+	}
+	// Avoid spawning an unbounded number of Git readers for reverse-order multipart ranges.
+	if strings.Count(r.Header.Get("Range"), ",") >= 8 {
+		writeError(w, http.StatusRequestedRangeNotSatisfiable, "请求的范围过多")
+		return
+	}
+	// ServeContent otherwise reads bytes to sniff an unknown type, even on HEAD.
+	if r.Method == http.MethodHead && mime.TypeByExtension(path.Ext(repoRel)) == "" {
+		w.Header().Set("Content-Type", "application/octet-stream")
+	}
+	http.ServeContent(w, r, path.Base(repoRel), time.Time{}, blob)
 }

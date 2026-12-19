@@ -4,12 +4,32 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  race:
+    name: Go 并发与静态检查
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache-dependency-path: sidecar/go.sum
+      - name: 检查并发与数据竞争
+        working-directory: sidecar
+        run: |
+          go vet ./...
+          go test -race ./...
+
   build:
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
@@ -54,9 +74,7 @@ jobs:
           TARGET_ARCH: ${{ matrix.arch }}
         run: |
           [[ "$(node -p 'process.arch')" == "$TARGET_ARCH" ]]
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            [[ "$GITHUB_REF_NAME" == "v$(node -p "require('./package.json').version")" ]]
-          fi
+          node scripts/check-release-version.mjs
 
       - name: 安装依赖
         run: pnpm install --frozen-lockfile --registry https://registry.npmjs.org
@@ -64,6 +82,7 @@ jobs:
         shell: bash
         run: |
           pnpm typecheck
+          pnpm test:workspace
           pnpm test:markdown
           pnpm test:fonts
           pnpm test:architecture
@@ -71,6 +90,8 @@ jobs:
           pnpm test:conversation
           pnpm test:entire-transcript
           pnpm test:git-panel
+          pnpm test:ua-viewer:freshness
+          pnpm test:ua-viewer:onboarding
           pnpm test:ua-viewer:chrome
           pnpm test:ua-viewer:target
           pnpm test:update
@@ -91,6 +112,19 @@ jobs:
             printf '::error title=Go sidecar tests failed::%s\n' "$details"
             exit 1
           fi
+      - name: 检查 Windows 终端进程与管道回收
+        if: runner.os == 'Windows'
+        working-directory: sidecar
+        shell: bash
+        run: |
+          CGO_ENABLED=0 go vet ./...
+          if command -v gcc >/dev/null && [[ -f "$(gcc --print-file-name=libsynchronization.a)" ]]; then
+            # Load the compiler's DLLs before the copies bundled with Git Bash.
+            export PATH="$(dirname "$(command -v gcc)"):$PATH"
+            CGO_ENABLED=1 CC=gcc go test -race -count=1 -run Terminal ./...
+          else
+            echo "::notice::未检测到支持 Go 竞态检查的 MinGW 工具链。已运行 Windows 常规测试和静态检查。"
+          fi
       - name: 构建安装包
         run: pnpm dist
         env:
@@ -109,7 +143,12 @@ jobs:
           pnpm test:snapshot:ui
           pnpm test:links:ui
           pnpm test:editor-features:ui
+          pnpm test:architecture:ui
+          pnpm test:knowledge:ui
+          pnpm test:ua-viewer:ui
           pnpm test:ua-viewer:remote
+          TIMBER_PACKAGED_ROOT=release-ci/win-unpacked pnpm test:v097:ui
+          TIMBER_PACKAGED_ROOT=release-ci/win-unpacked pnpm test:workspace:ui
       - name: 验证 macOS 安装包与二进制
         if: runner.os == 'macOS'
         shell: bash
@@ -145,7 +184,7 @@ jobs:
 
   publish:
     if: github.ref_type == 'tag'
-    needs: build
+    needs: [build, race]
     runs-on: ubuntu-latest
     permissions:
       contents: write

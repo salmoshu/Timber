@@ -11,3 +11,4 @@ allowBuilds:
 verifyDepsBeforeRun: false
 patchedDependencies:
   monaco-editor@0.52.2: patches/monaco-editor@0.52.2.patch
+  node-pty@1.1.0: patches/node-pty@1.1.0.patch

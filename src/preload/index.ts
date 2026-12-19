@@ -21,6 +21,7 @@ const bridge: TimberBridge = {
   browseLocal: (path, showHidden) => ipcRenderer.invoke('files:browse', path, showHidden),
   pathExists: (path) => ipcRenderer.invoke('files:exists', path),
   revealPath: (p: string) => ipcRenderer.invoke('shell:reveal', p),
+  openHtmlFile: (path: string) => ipcRenderer.invoke('shell:open-html-file', path),
   copyImage: (src: string) => ipcRenderer.invoke('clipboard:write-image', src),
   winMinimize: () => ipcRenderer.send('win:minimize'),
   winToggleMaximize: () => ipcRenderer.send('win:toggle-maximize'),
@@ -65,7 +66,7 @@ const bridge: TimberBridge = {
   exportBinary: (payload) => ipcRenderer.invoke('export:binary', payload),
   exportHtml: (payload) => ipcRenderer.invoke('export:html', payload),
   onTabShortcut: (cb) => {
-    const listener = (_e: Electron.IpcRendererEvent, kind: 'close' | 'next') => cb(kind)
+    const listener = (_e: Electron.IpcRendererEvent, kind: 'close' | 'next' | 'escape') => cb(kind)
     ipcRenderer.on('tab-shortcut', listener)
     return () => ipcRenderer.removeListener('tab-shortcut', listener)
   },
@@ -87,6 +88,7 @@ const bridge: TimberBridge = {
   terminalWrite: (id, data) => ipcRenderer.invoke('terminal:write', { id, data }),
   terminalResize: (id, cols, rows) => ipcRenderer.invoke('terminal:resize', { id, cols, rows }),
   terminalClose: (id) => ipcRenderer.invoke('terminal:close', id),
+  terminalCloseProject: (id) => ipcRenderer.invoke('terminal:close-project', id),
   onTerminalOutput: (cb) => {
     const listener = (_e: Electron.IpcRendererEvent, event: import('@shared/terminal').TerminalOutputEvent): void => cb(event)
     ipcRenderer.on('terminal-output', listener)

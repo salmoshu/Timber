@@ -11,6 +11,7 @@ Timber 直接以源码形式内置 Muya，根项目通过 `file:./vendor/marktex
 
 ## Timber 本地改动
 
+- 长文档分批挂载时优先等下一帧。窗口被遮挡或最小化、浏览器暂停绘制时，通过可取消的计时器继续挂载。切换文档会同时取消两类回调。
 - 包入口直接指向 TypeScript 源码，并显式导出 `markdownToState` 与 `ScrollPage`，供编辑器和导出管线复用。
 - 移除 `@marktext/file-icons` 运行时依赖，代码语言选择使用纯文本标签。
 - 增加 `resolveImageSrc` 显示地址钩子：编辑器内通过 Timber `/raw/` 地址加载图片，Markdown 仍只保存项目相对路径。

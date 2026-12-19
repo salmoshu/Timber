@@ -89,7 +89,7 @@ function ChangeGroup({ title, count, open, onToggle, children }: {
 
 /** 侧栏 Git 页签：状态 / 暂存 / 丢弃 / 提交 / 拉推（模仿 VSCode 源代码管理） */
 export default function GitPanel({ projectId }: { projectId: string }) {
-  const { openDoc, toast } = useStore()
+  const { openDoc, toast } = useStore.getState()
   const snapshot = !!useStore(activeWorkspaceRevision)
   // 架构/历史视图下打开文件需先跳到资源视图
   const openDocFromGit = (path: string): void => {

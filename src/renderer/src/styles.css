@@ -551,7 +551,7 @@ input, textarea { user-select: text; }
 .re-error-title { font-size: 15.5px; font-weight: var(--font-weight-bold); color: var(--ink); }
 .re-error-desc { font-size: 12.5px; color: var(--ink2); line-height: 1.7; word-break: break-all; user-select: text; }
 
-.html-view { width: 100%; height: 100%; border: none; background: var(--paper); }
+.html-view { display: block; width: 100%; height: 100%; border: none; background: var(--paper); }
 .txt-view {
   max-width: var(--reader-width, 80%); margin: 24px auto; padding: 32px 40px; background: var(--paper);
   border-radius: var(--radius-panel); box-shadow: var(--shadow);
@@ -2686,10 +2686,6 @@ body.image-resizing iframe, body.image-resizing webview { pointer-events: none; 
 .tabs-actions { gap: 5px; padding: 3px 8px; }
 .tabs-actions .rt-btn { width: 29px; height: 28px; padding: 0; border-radius: 7px; }
 .tabs-actions .rt-btn svg { width: 17px; height: 17px; }
-.tabs-actions .resource-focus-button.active {
-  width: auto; min-width: 29px; padding: 0 8px; gap: 5px; white-space: nowrap;
-  font-size: 11px; font-weight: var(--font-weight-semibold);
-}
 
 .titlebar { flex: none; height: 44px; background: var(--paper); border-bottom-color: var(--line); }
 .tb-drag { gap: 9px; padding: 0 14px; }
@@ -2717,7 +2713,7 @@ body.image-resizing iframe, body.image-resizing webview { pointer-events: none; 
 .tree-doc .doc-icon { height: 18px; align-self: center; }
 .tree-doc .doc-name { min-height: 20px; line-height: 20px; }
 .word-view { display: block; width: 100%; height: 100%; min-height: 240px; border: 0; }
-.document-workspace > .reader-body:has(> .word-view) { padding: 0; overflow: hidden; }
+.document-workspace > .reader-body:has(> :is(.word-view, .html-view)) { padding: 0; overflow: hidden; }
 .proj-meta { display: flex; align-items: center; gap: 5px; flex: none; }
 .proj-pin {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
@@ -2917,8 +2913,7 @@ body.row-resizing iframe, body.row-resizing .xterm { pointer-events: none; }
 .terminal-search button { display: inline-flex; align-items: center; justify-content: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ink2); }
 .terminal-search button:hover { background: var(--Fills-F1); color: var(--accent); }
 .terminal-launcher, .terminal-launch-message { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; height: 100%; color: var(--ink3); font-size: 12px; }
-.terminal-launcher > div { display: flex; flex-wrap: wrap; justify-content: center; gap: 7px; }
-.terminal-launcher strong, .terminal-launch-message strong { color: var(--ink2); font-size: 13px; }
+.terminal-launch-message strong { color: var(--ink2); font-size: 13px; }
 .terminal-launch-message span { max-width: 80%; overflow: auto; color: var(--danger); text-align: center; }
 @media (max-width: 1180px) {
   .terminal-context, .terminal-tab-detail { display: none; }

@@ -1,0 +1,26 @@
+diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
+index a358ffb..1c40acb 100644
+--- a/lib/windowsPtyAgent.js
++++ b/lib/windowsPtyAgent.js
+@@ -85,6 +85,7 @@ var WindowsPtyAgent = /** @class */ (function () {
+             writable: true
+         });
+         this._inSocket.setEncoding('utf8');
++        this._outSocket.once('close', function () { _this._inSocket.destroy(); });
+         if (this._useConpty) {
+             var connect = this._ptyNative.connect(this._pty, commandLine, cwd, env, this._useConptyDll, function (c) { return _this._$onProcessExit(c); });
+             this._innerPid = connect.pid;
+diff --git a/lib/worker/conoutSocketWorker.js b/lib/worker/conoutSocketWorker.js
+index 0451e2c..4d2058a 100644
+--- a/lib/worker/conoutSocketWorker.js
++++ b/lib/worker/conoutSocketWorker.js
+@@ -11,6 +11,9 @@ var conoutSocket = new net_1.Socket();
+ conoutSocket.setEncoding('utf8');
+ conoutSocket.connect(conoutPipeName, function () {
+     var server = net_1.createServer(function (workerSocket) {
++        // One worker serves a single PTY. A listening server would keep its thread alive.
++        server.close();
++        workerSocket.once('close', function () { conoutSocket.destroy(); });
+         conoutSocket.pipe(workerSocket);
+     });
+     server.listen(conout_1.getWorkerPipeName(conoutPipeName));

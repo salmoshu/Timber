@@ -4,6 +4,7 @@ package main
 // 非 git 项目统一返回 {ok:false, error:"not-a-repo"}（HTTP 200，UI 呈现空态）。
 
 import (
+	"context"
 	"net/http"
 	"path/filepath"
 	"regexp"
@@ -119,26 +120,21 @@ func (s *server) handleGitLog(w http.ResponseWriter, r *http.Request) {
 		}
 		revisions = []string{strings.TrimSpace(head)}
 	}
-	args := []string{"log", "--format=" + logFormat, "--numstat", "--diff-merges=first-parent", "--decorate=full",
-		"--decorate-refs=HEAD", "--decorate-refs=refs/heads/*", "--decorate-refs=refs/remotes/*", "--decorate-refs=refs/tags/*"}
+	var args []string
 	total := 0
 	if query := strings.ToLower(strings.TrimSpace(q.Get("q"))); query != "" {
-		// 先搜索完整提交索引，随后只计算命中页的文件统计。
-		const searchFormat = "%H%x1f%an%x1f%ae%x1f%s"
-		searchArgs := append([]string{"log", "--date-order", "--format=" + searchFormat}, revisions...)
-		out, err := gitRunContext(r.Context(), p.Path, 60*time.Second, append(searchArgs, "--")...)
+		matches, count, err := s.history.search(r.Context(), p.Path, ref, revisions, query, skip, limit)
 		if err != nil {
 			writeError(w, 500, err.Error())
 			return
 		}
-		matches := matchCommitLog(out, query)
-		total = len(matches)
+		total = count
 		if skip >= total {
 			writeJSON(w, 200, map[string]any{"ok": true, "commits": []CommitInfo{}, "total": total})
 			return
 		}
 		args = append(args, "--no-walk=unsorted")
-		args = append(args, matches[skip:min(skip+limit, total)]...)
+		args = append(args, matches...)
 	} else {
 		out, err := gitRunContext(r.Context(), p.Path, 30*time.Second, append([]string{"rev-list", "--count"}, revisions...)...)
 		if err != nil {
@@ -153,7 +149,7 @@ func (s *server) handleGitLog(w http.ResponseWriter, r *http.Request) {
 		args = append(args, "--date-order", "--skip="+itoa(skip), "--max-count="+itoa(limit))
 		args = append(args, revisions...)
 	}
-	out, err := gitRunContext(r.Context(), p.Path, 60*time.Second, append(args, "--")...)
+	out, err := readLogPage(r.Context(), p.Path, args)
 	if err != nil {
 		writeError(w, 500, err.Error())
 		return
@@ -161,15 +157,29 @@ func (s *server) handleGitLog(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "commits": parseGitLog(out), "total": total})
 }
 
-func matchCommitLog(log, query string) []string {
-	var matches []string
-	for _, row := range strings.Split(log, "\n") {
-		sha, fields, ok := strings.Cut(row, "\x1f")
-		if ok && (strings.HasPrefix(sha, query) || strings.Contains(strings.ToLower(fields), query)) {
-			matches = append(matches, sha)
-		}
+func readLogPage(ctx context.Context, root string, page []string) (string, error) {
+	options := []string{"log", "--format=" + logFormat, "--numstat", "--decorate=full",
+		"--decorate-refs=HEAD", "--decorate-refs=refs/heads/*", "--decorate-refs=refs/remotes/*", "--decorate-refs=refs/tags/*"}
+	args := append(options, "--diff-merges=first-parent")
+	args = append(args, page...)
+	out, err := gitRunContext(ctx, root, 60*time.Second, append(args, "--")...)
+	if err == nil || !strings.Contains(err.Error(), "diff-merges") {
+		return out, err
 	}
-	return matches
+
+	// Older Git (including Ubuntu 20.04) needs -m --first-parent. Select the
+	// page before applying that option so merges don't hide side branches.
+	hashes := page[1:]
+	if page[0] != "--no-walk=unsorted" {
+		revs, err := gitRunContext(ctx, root, 30*time.Second, append(append([]string{"rev-list"}, page...), "--")...)
+		if err != nil || strings.TrimSpace(revs) == "" {
+			return "", err
+		}
+		hashes = strings.Fields(revs)
+	}
+	args = append(options, "-m", "--first-parent", "--no-walk=unsorted")
+	args = append(args, hashes...)
+	return gitRunContext(ctx, root, 60*time.Second, append(args, "--")...)
 }
 
 // parseGitLog 解析 --format=logFormat --numstat 的输出。
@@ -387,7 +397,7 @@ func (s *server) handleGitShowDiff(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "无效的文件路径")
 		return
 	}
-	args := []string{"show", "--format=", "--no-color", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--patch", sha, "--", ":(literal)" + rel}
+	args := []string{"show", "--format=", "--no-color", "--no-ext-diff", "--no-textconv", "-m", "--first-parent", "--patch", sha, "--", ":(literal)" + rel}
 	if old := r.URL.Query().Get("old"); old != "" && old != rel && filepath.IsLocal(filepath.FromSlash(old)) {
 		args = append(args, ":(literal)"+old)
 	}
@@ -401,12 +411,12 @@ func (s *server) handleGitShowDiff(w http.ResponseWriter, r *http.Request) {
 
 // showFiles 组合 --name-status 与 --numstat（均 -z，避免路径转义问题）解析文件列表。
 func showFiles(dir, sha string) []CommitFile {
-	nsOut, err := gitRun(dir, 30*time.Second, "show", "--format=", "-z", "--diff-merges=first-parent", "--name-status", sha)
+	nsOut, err := gitRun(dir, 30*time.Second, "show", "--format=", "-z", "-m", "--first-parent", "--name-status", sha)
 	if err != nil {
 		return []CommitFile{}
 	}
 	stats := map[string][2]int{} // path -> [ins, del]
-	if stOut, err := gitRun(dir, 30*time.Second, "show", "--format=", "-z", "--diff-merges=first-parent", "--numstat", sha); err == nil {
+	if stOut, err := gitRun(dir, 30*time.Second, "show", "--format=", "-z", "-m", "--first-parent", "--numstat", sha); err == nil {
 		toks := strings.Split(stOut, "\x00")
 		for i := 0; i < len(toks); i++ {
 			parts := strings.SplitN(toks[i], "\t", 3)

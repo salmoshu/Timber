@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import { useStore, workspaceView } from './store'
+import { resourceFocusActive, useStore, workspaceView } from './store'
 import TitleBar from './components/TitleBar'
 import Sidebar from './components/Sidebar'
 import ResourceView from './components/ResourceView'
 import AppDialog from './components/AppDialog'
+import RecoveredDrafts from './components/RecoveredDrafts'
 import { askInput, hasDialog } from './utils/dialogs'
 import HistoryView from './components/HistoryView'
 import ArchitectureView from './components/ArchitectureView'
@@ -19,12 +20,20 @@ import AddProjectDialog from './components/AddProjectDialog'
 import Logo from './components/Logo'
 
 export default function App() {
-  const { init, ready, fatalError, projects, annPanelOpen, extPageUrl, closeExtPage, settingsOpen, activeProjectId } = useStore()
+  const { init, closeExtPage } = useStore.getState()
+  const ready = useStore((s) => s.ready)
+  const fatalError = useStore((s) => s.fatalError)
+  const projects = useStore((s) => s.projects)
+  const annPanelOpen = useStore((s) => s.annPanelOpen)
+  const extPageUrl = useStore((s) => s.extPageUrl)
+  const settingsOpen = useStore((s) => s.settingsOpen)
+  const activeProjectId = useStore((s) => s.activeProjectId)
+  const removingProjects = useStore((s) => s.removingProjects)
   const view = useStore(workspaceView)
   const [explorePane, setExplorePane] = useState<ExplorePane>('architecture')
   const [knowledgeLookup, setKnowledgeLookup] = useState<KnowledgeLookup>()
   const [aiPanelHosts, setAiPanelHosts] = useState(() => new Map<string, HTMLDivElement>())
-  const resourceFocused = useStore((s) => s.resourceFocused && !!s.activeTabId && workspaceView(s) === 'resources' && !s.settingsOpen)
+  const resourceFocused = useStore(resourceFocusActive)
   const [architectureProjectIds, setArchitectureProjectIds] = useState<string[]>([])
   const [presentingProjectId, setPresentingProjectId] = useState<string | null>(null)
   const [creatingDiagram, setCreatingDiagram] = useState(false)
@@ -145,7 +154,11 @@ export default function App() {
       window.timber?.onTabShortcut((kind) => {
         if (hasDialog() || document.querySelector('dialog[open], [aria-modal="true"]')) return
         const s = useStore.getState()
-        if (kind === 'close' && s.activeTabId) s.closeTab(s.activeTabId)
+        if (kind === 'escape' && resourceFocusActive(s) && document.activeElement?.matches('iframe.html-view') &&
+            !document.querySelector('.ctx-menu, .tb-view-menu, .img-lightbox, .mm-lightbox')) {
+          s.setResourceFocus(false)
+          document.querySelector<HTMLButtonElement>('.resource-focus-button')?.focus({ preventScroll: true })
+        } else if (kind === 'close' && s.activeTabId) s.closeTab(s.activeTabId)
         else if (kind === 'next' && s.tabs.length > 1) {
           const idx = s.tabs.findIndex((t) => t.id === s.activeTabId)
           void s.activateTab(s.tabs[(idx + 1) % s.tabs.length].id)
@@ -184,7 +197,7 @@ export default function App() {
   return (
     <div className="app">
       <div className={`app-surface${presentation ? ' architecture-presenting' : ''}`}>
-        <TitleBar />
+        {!resourceFocused && <TitleBar />}
         <div className={`app-body${resourceFocused ? ' resource-focused' : ''}`}>
           {settingsOpen ? <SettingsView /> : (
             <>
@@ -224,8 +237,10 @@ export default function App() {
             onPaneChange={setExplorePane} onArchitectureHost={setArchitectureHost} lookup={knowledgeLookup} />
         </div>
         <AddProjectDialog />
+        <RecoveredDrafts />
         {extPageUrl && <ExternalPage url={extPageUrl} onClose={closeExtPage} />}
       </div>
+      {removingProjects && <div className="app-dialog-mask" role="status"><div className="app-dialog">正在处理项目，请稍候…</div></div>}
       <AppDialog />
       <Toasts />
     </div>

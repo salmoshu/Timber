@@ -14,7 +14,9 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   if (result.error) console.error(result.error.message)
   process.exitCode = result.status ?? 1
 } else {
-  const { app, BrowserWindow } = require('electron')
+  const { app, BrowserWindow, shell } = require('electron')
+  const openedUrls = []
+  shell.openExternal = async (url) => { openedUrls.push(url) }
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'timber-git-snapshot-'))
   const project = path.join(fixture, 'project')
   const profile = path.join(fixture, 'profile')
@@ -30,16 +32,21 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   ], { cwd: project, windowsHide: true, encoding: 'utf8', stdio: 'pipe' }).trim()
   git('init', '-q')
   write('README.md', '# Snapshot old\n\n![icon](assets/icon.svg)\n')
+  write('快照 页面.html', '<!doctype html><link rel="stylesheet" href="assets/style.css"><img src="assets/icon.svg">')
+  write('assets/style.css', 'body{color:rgb(54, 32, 10)}')
   write('src/old.ts', "export const version = 'old'\n")
   write('src/module.ts', "export const moduleName = 'old-module'\n")
+  write('revision.conf', 'historic_value\n')
   write('assets/icon.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="12"><text y="10">old-icon</text></svg>\n')
   git('add', '.')
   git('commit', '-qm', 'snapshot old')
   const oldSha = git('rev-parse', 'HEAD')
   git('tag', 'snapshot-old')
   write('README.md', '# Snapshot current\n\n![icon](assets/icon.svg)\n')
+  write('assets/style.css', 'body{color:rgb(10, 32, 54)}')
   write('src/new.ts', "export const version = 'new'\n")
   write('src/module.ts', "export const moduleName = 'new-module'\n")
+  write('revision.conf', 'workspace_value\n')
   write('assets/icon.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="12"><text y="10">new-icon</text></svg>\n')
   fs.rmSync(path.join(project, 'src/old.ts'))
   git('add', '-A')
@@ -168,6 +175,19 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     assert.ok(imageUrl.includes(`/raw/snapshot-fixture/git/${oldSha}/assets/icon.svg`), imageUrl)
     assert.ok(imageBody.includes('old-icon'))
     console.log('snapshot smoke: image')
+    const htmlName = '快照 页面.html'
+    await wait(`!!${query(treeFile(htmlName))}`, 'Snapshot HTML row did not load')
+    await click(treeFile(htmlName))
+    const htmlUrl = new URL(encodeURIComponent(htmlName), imageUrl.replace(/assets\/icon\.svg$/, '')).href
+    await wait(() => win.webContents.mainFrame.frames.some((frame) => frame.url === htmlUrl), 'HTML did not use its immutable URL')
+    const htmlFrame = win.webContents.mainFrame.frames.find((frame) => frame.url === htmlUrl)
+    await wait(() => htmlFrame.executeJavaScript('document.images[0]?.naturalWidth === 20 && getComputedStyle(document.body).color === "rgb(54, 32, 10)"'), 'Snapshot HTML used the wrong image or CSS version')
+    await run(`${query(treeFile(htmlName))}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 120 })); undefined`)
+    const menuAction = "[...document.querySelectorAll('.ctx-item')].find(el => el.textContent.trim() === '在默认应用中打开')"
+    await wait(`!!${menuAction}`, 'Snapshot HTML opener missing')
+    await run(`${menuAction}.click(); undefined`)
+    await wait(() => openedUrls.includes(htmlUrl), 'Snapshot browser action lost its commit or escaped the project')
+    console.log('snapshot smoke: immutable HTML, image and CSS')
 
     await run(`[...document.querySelectorAll('.sb-tree .tree-dir')].find(node => node.querySelector('.dir-name')?.textContent === 'assets').click(); undefined`)
     await wait(`!!${query(treeFile('assets/icon.svg'))}`, 'SVG file is missing from the snapshot')
@@ -242,6 +262,37 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await selectSidebarTab('文件')
     await wait(`document.querySelector('.prose')?.textContent.includes('Working tree') && ${query('[data-editor="muya"]')}.contentEditable === 'true'`, 'Worktree content and editing did not restore')
     assert.equal(fs.existsSync(path.join(project, 'src/untracked.ts')), true)
+    // Editing one URI and browsing the same path at a commit must preserve Monaco's undo stack.
+    const modelText = query('.code-editor-host .view-lines') + '?.textContent'
+    const focusEditor = async () => {
+      win.webContents.focus()
+      await run(`${query('.code-editor-host textarea')}.focus()`)
+    }
+    const key = (keyCode) => {
+      for (const type of ['keyDown', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode, modifiers: ['control'] })
+    }
+    await wait(`!!${query(treeFile('revision.conf'))}`, 'Working tree did not finish loading')
+    await click(treeFile('revision.conf'))
+    await wait(modelText + '?.includes("workspace_value")', 'Working file did not open')
+    await focusEditor()
+    key('Home')
+    await win.webContents.insertText('X')
+    await wait(modelText + '?.includes("Xworkspace_value") && !!document.querySelector(".doc-tab.active .tab-close.dirty")', 'Working file could not be edited')
+    await selectSidebarTab('Git')
+    await choose('[aria-label="资源与架构版本"]', 'refs/tags/snapshot-old')
+    await wait(`${query('[data-workspace-revision]')}.dataset.workspaceRevision === ${JSON.stringify(oldSha)}`, 'Could not revisit first commit')
+    await selectSidebarTab('文件')
+    await wait(`!!${query(treeFile('revision.conf'))}`, 'File missing from old tree')
+    await click(treeFile('revision.conf'))
+    await wait(modelText + '?.includes("historic_value")', 'Historical content did not open')
+    await run('document.querySelector(".doc-tab .tab-close.dirty").closest(".doc-tab").click(); undefined')
+    await wait(modelText + '?.includes("Xworkspace_value")', 'Snapshot overwrote live editor state')
+    await focusEditor()
+    key('Z')
+    await wait(modelText + '?.includes("workspace_value") && !document.querySelector(".doc-tab.active .tab-close.dirty")',
+      'Undo history lost after viewing historical source at the same path')
+    assert.equal(fs.readFileSync(path.join(project, 'revision.conf'), 'utf8'), 'workspace_value\n')
+    console.log('snapshot smoke: same-path snapshot preserved the dirty working editor and undo history')
     console.log('PASS: immutable Git tree/docs/assets, read-only editors, history navigation, architecture snapshots and independent comparison')
   }).then(() => app.quit(), error => { console.error(error?.stack ?? error); process.exitCode = 1; app.quit() })
 }

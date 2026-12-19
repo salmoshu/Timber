@@ -78,7 +78,7 @@ export function openFileLink(href: string): void {
     const id = state.activeProjectId
     void rawBaseFor(id).then(base => {
       if (base && useStore.getState().activeTabId === state.activeTabId) state.openExtPage(rawProjectFileUrl(base, id, resolved, state.activeDoc?.revision))
-    })
+    }).catch(() => state.toast('err', '无法连接文件服务，请检查项目连接'))
   } else if (!LINKABLE_EXTS.some((ext) => resolved.toLowerCase().endsWith(ext))) {
     if (state.activeProjectId) state.revealResourceFile(state.activeProjectId, resolved)
     state.toast('info', '暂不支持预览该类型文件，已在文件树中定位')
@@ -617,14 +617,24 @@ function MarkdownView({ annotations, onSelectAnn, onLoadingChange }: Props) {
       registerMarkdownEditor(runtime)
       setEditor(muya)
       let frame = 0
-      const rendered = (): void => {
+      let fallback = 0
+      const cancelRendered = (): void => {
         cancelAnimationFrame(frame)
-        frame = requestAnimationFrame(() => {
-          if (disposed) return
-          enhanceCodeBlocks(muya.domNode)
-          refreshRef.current()
-          window.dispatchEvent(new Event('markdown-rendered'))
-        })
+        clearTimeout(fallback)
+      }
+      const notifyRendered = (): void => {
+        cancelRendered()
+        if (disposed) return
+        enhanceCodeBlocks(muya.domNode)
+        refreshRef.current()
+        window.dispatchEvent(new Event('markdown-rendered'))
+      }
+      const rendered = (): void => {
+        if (disposed) return
+        cancelRendered()
+        frame = requestAnimationFrame(notifyRendered)
+        // Scroll restoration and search also need notification after a hidden mount.
+        fallback = window.setTimeout(notifyRendered, 100)
       }
       const syncDraft = (): void => {
         const current = useStore.getState()
@@ -769,7 +779,7 @@ function MarkdownView({ annotations, onSelectAnn, onLoadingChange }: Props) {
       disposeEditor = () => {
         unsubscribe()
         unsubscribeWriting()
-        cancelAnimationFrame(frame)
+        cancelRendered()
         muya.flush()
         saveState(key, {
           draft: appliedDraft,

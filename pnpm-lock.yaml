@@ -6,6 +6,7 @@ settings:
 
 patchedDependencies:
   monaco-editor@0.52.2: 25e34fcc5d43dd87abe61a02b45718ad35e4aa074fde6ebf2f9b01f7483c1fd8
+  node-pty@1.1.0: de4f43977fa77541d353d0bdc51425e1c9b277c44b60ab385a43111a9df5fc88
 
 importers:
 
@@ -45,8 +46,8 @@ importers:
         specifier: 0.52.2
         version: 0.52.2(patch_hash=25e34fcc5d43dd87abe61a02b45718ad35e4aa074fde6ebf2f9b01f7483c1fd8)
       node-pty:
-        specifier: ^1.1.0
-        version: 1.1.0
+        specifier: 1.1.0
+        version: 1.1.0(patch_hash=de4f43977fa77541d353d0bdc51425e1c9b277c44b60ab385a43111a9df5fc88)
       pagedjs:
         specifier: ^0.4.3
         version: 0.4.3
@@ -6758,7 +6759,7 @@ snapshots:
       - bluebird
       - supports-color
 
-  node-pty@1.1.0:
+  node-pty@1.1.0(patch_hash=de4f43977fa77541d353d0bdc51425e1c9b277c44b60ab385a43111a9df5fc88):
     dependencies:
       node-addon-api: 7.1.0
 

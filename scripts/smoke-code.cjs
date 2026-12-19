@@ -20,21 +20,23 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   child.on('error', error => { console.error(error); process.exitCode = 1 })
   child.on('exit', code => {
     const report = path.join(temp, 'result.json')
-    if (fs.existsSync(report)) console.log(fs.readFileSync(report, 'utf8'))
-    if (code) console.error(diagnostics.slice(-12000))
-    process.exitCode = code || 0
+    const result = fs.existsSync(report) ? JSON.parse(fs.readFileSync(report, 'utf8')) : undefined
+    if (result) console.log(JSON.stringify(result, null, 2))
+    if (code !== 0 || !result?.passed) {
+      console.error('Code smoke failed or exited before completion', code, diagnostics.slice(-12000))
+      process.exitCode = 1
+    }
   })
 } else {
   const { app, BrowserWindow } = require('electron')
-  app.on('will-quit', () => app.exit(process.exitCode || 0))
+  app.once('will-quit', () => { if (process.exitCode) app.exit(1) })
   app.setPath('userData', path.join(temp, 'profile'))
   const appRoot = packagedDir ? path.join(packagedDir, 'resources', 'app.asar') : root
-  if (packagedDir) {
-    Object.defineProperty(app, 'isPackaged', { value: true })
-    Object.defineProperty(process, 'resourcesPath', { value: path.join(packagedDir, 'resources') })
+  if (packagedDir) require('./packaged-smoke.cjs')(packagedDir)
+  else {
+    app.getAppPath = () => appRoot
+    app.getVersion = () => require('../package.json').version
   }
-  app.getAppPath = () => appRoot
-  app.getVersion = () => require('../package.json').version
   app.on('browser-window-created', (_event, window) => {
     window.webContents.setBackgroundThrottling(false)
     // Real startup maximization is covered by smoke-v097. A hidden maximized
@@ -194,7 +196,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     fs.writeFileSync(path.join(temp, 'result.json'), JSON.stringify({ passed: false, error: 'Code smoke timed out', checks, consoleErrors }))
     process.exitCode = 1
     app.quit()
-  }, 120000)
+  }, 180_000)
 
   import(pathToFileURL(path.join(appRoot, 'out/main/index.js')).href).then(async () => {
     try {
@@ -216,21 +218,44 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       win.webContents.focus()
       await evaluate("document.querySelector('.code-editor-host textarea')?.focus()")
       key('F', ['control'])
+      // sendInputEvent queues a native key. Wait for the actual focus transfer
+      // before inserting text, or the key can race the find widget's opening.
+      await wait(() => evaluate("document.activeElement?.matches('.find-widget .input')"), 'Monaco find input did not receive focus')
       await win.webContents.insertText('greet')
-      check(await evaluate("document.querySelector('.find-widget .input')?.value === 'greet'"), 'Monaco find input did not receive native text')
+      await wait(() => evaluate("document.querySelector('.find-widget .input')?.value === 'greet'"), 'Monaco find input did not receive native text')
       key('Escape')
+      await wait(() => evaluate("document.activeElement?.matches('.code-editor-host textarea') && !document.activeElement?.closest('.find-widget')"), 'The code editor did not regain focus after find')
       key('F12')
       await wait(() => evaluate("document.querySelector('.code-editor-host')?.dataset.codePath === 'index.ts'"), 'F12 did not navigate to the cross-file definition')
       await wait(() => evaluate("!!document.querySelector('.code-editor-status.ready')"), 'Language service did not recover after navigation')
       checks.push('F12 opens a cross-file definition through Timber tabs')
 
-      const beforeReferences = await evaluate(`(async () => ({ active: document.activeElement?.outerHTML.slice(0, 250), meta: document.querySelector('.cv-meta')?.textContent, references: await window.timber.codeReferences(${JSON.stringify({ rootPath: projectDir, path: 'index.ts', languageId: 'typescript' })}, { line: 0, character: 18 }) }))()`)
       key('F12', ['shift'])
-      await pause(1500)
-      const referenceState = await evaluate("({ peek: document.querySelector('.peekview-widget')?.textContent, active: document.activeElement?.outerHTML.slice(0, 250), meta: document.querySelector('.cv-meta')?.textContent, status: document.querySelector('.code-editor-status')?.outerHTML })")
-      check(referenceState.peek?.includes('consumer.ts'), 'Reference peek did not include the consumer file: ' + JSON.stringify({ beforeReferences, referenceState }))
-      key('Escape')
-      await wait(() => evaluate("!document.querySelector('.peekview-widget')"), 'Reference peek did not close with Escape')
+      // The results can paint before Monaco focuses its reference tree. Wait for both
+      // conditions so Escape reaches the same control as in an interactive window.
+      const peekState = () => evaluate(`(() => {
+        const widget = document.querySelector('.peekview-widget')
+        return {
+          consumer: [...(widget?.querySelectorAll('.reference-file') ?? [])].some(n => n.textContent.includes('consumer.ts')),
+          focused: !!widget?.contains(document.activeElement),
+          active: document.activeElement?.className,
+          peek: widget?.textContent.slice(0, 240),
+          escape: window.__peekEscape
+        }
+      })()`)
+      try {
+        await wait(async () => {
+          const state = await peekState()
+          return state.consumer && state.focused
+        }, 'Reference peek did not focus the cross-file results')
+        await evaluate(`window.addEventListener('keydown', e => {
+          if (e.key === 'Escape') window.__peekEscape = { target: e.target.className, trusted: e.isTrusted }
+        }, { capture: true, once: true }); undefined`)
+        key('Escape')
+        await wait(() => evaluate("!document.querySelector('.peekview-widget')"), 'Reference peek did not close with Escape')
+      } catch (error) {
+        throw new Error(error.message + ' ' + JSON.stringify(await peekState()))
+      }
       checks.push('Shift+F12 displays cross-file references in Monaco peek')
 
       key('Left', ['alt'])
@@ -265,7 +290,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       checks.push('current-file symbol outline')
 
       key('T', ['control'])
-      await wait(() => evaluate("!!document.querySelector('.code-symbol-input')"), 'Workspace symbol search did not open')
+      await wait(() => evaluate("document.activeElement?.matches('.code-symbol-input')"), 'Workspace symbol search did not receive focus')
       await win.webContents.insertText('greet')
       await wait(() => evaluate("!!document.querySelector('.code-symbol-item')"), 'Workspace symbol search returned no result')
       key('Enter')

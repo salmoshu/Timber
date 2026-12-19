@@ -6,6 +6,7 @@ package main
 // .timber/annotations.json 里的批注锚点，避免批注指向已不存在的路径。
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -100,6 +101,17 @@ func (s *server) handleFsOp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "不支持的 op："+req.Op)
 		return
 	}
+	if errors.Is(err, os.ErrExist) {
+		// A conflict in a nested copy or parent directory is not a duplicate
+		// destination. Retrying only the leaf name cannot resolve it.
+		var opErr *os.PathError
+		if errors.As(err, &opErr) && filepath.Clean(opErr.Path) != filepath.Join(p.Path, filepath.FromSlash(req.To)) {
+			writeError(w, http.StatusBadRequest, "目标目录中的文件冲突，请检查路径")
+			return
+		}
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "target-exists", "error": "目标已存在"})
+		return
+	}
 	if err != nil {
 		writeError(w, 400, err.Error())
 		return
@@ -124,7 +136,7 @@ func (s *server) fsMove(projectPath, from, to, fromAbs, toAbs string) error {
 	toInfo, statErr := os.Lstat(toAbs)
 	if statErr == nil {
 		if !os.SameFile(fromInfo, toInfo) {
-			return fmt.Errorf("目标已存在：%s", to)
+			return os.ErrExist
 		}
 		tmp := fromAbs + ".timber-rename-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 		if err := os.Rename(fromAbs, tmp); err != nil {
@@ -145,7 +157,9 @@ func (s *server) fsMove(projectPath, from, to, fromAbs, toAbs string) error {
 // fsCopy 复制：文件直拷，目录递归复制（目标不得已存在）。
 func fsCopy(fromAbs, toAbs string) error {
 	if _, err := os.Lstat(toAbs); err == nil {
-		return fmt.Errorf("目标已存在")
+		return os.ErrExist
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 	info, err := os.Stat(fromAbs)
 	if err != nil {
@@ -153,6 +167,9 @@ func fsCopy(fromAbs, toAbs string) error {
 	}
 	if !info.IsDir() {
 		return copyFile(fromAbs, toAbs, info)
+	}
+	if rel, err := filepath.Rel(fromAbs, toAbs); err == nil && filepath.IsLocal(rel) {
+		return fmt.Errorf("不能把目录复制到它自身内部")
 	}
 	return filepath.WalkDir(fromAbs, func(cur string, d os.DirEntry, err error) error {
 		if err != nil {

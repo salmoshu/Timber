@@ -93,6 +93,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   fs.mkdirSync(folder)
   git('init', '-qb', 'main')
   put(sourceFile, original)
+  const analyzedSourceTime = fs.statSync(path.join(folder, sourceFile)).mtime
   put(flowFile, flowSource)
   put(neighborFile, 'int process_epoch(void) { return 1; }\n')
   put('not-on-graph.txt', 'must not be readable through the viewer\n')
@@ -144,6 +145,9 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   put(sourceFile, 'void inputobs(void) { /* later-commit */ }\n')
   const artifactCommit = commit('Newer source, same graph')
   put(sourceFile, original)
+  // This legacy graph records only the analysis timestamp. Restore the analyzed
+  // file's mtime as well as its bytes so slow Git commits cannot make it stale.
+  fs.utimesSync(path.join(folder, sourceFile), analyzedSourceTime, analyzedSourceTime)
   fs.mkdirSync(path.join(profile, 'sidecar-data'), { recursive: true })
   fs.writeFileSync(path.join(profile, 'sidecar-data/projects.json'), JSON.stringify({ projects: [
     { id: 'ua-smoke', name: 'UA fixture', path: folder, docCount: 0, addedAt: new Date().toISOString() }

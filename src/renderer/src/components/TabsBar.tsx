@@ -1,11 +1,13 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { isDocumentTabPath, useStore, type DocTab } from '../store'
+import { isDocumentTabPath, resourceFocusActive, useStore, type DocTab } from '../store'
 import type { MenuItem } from './ContextMenu'
 import { ResourceContextMenu } from './ResourceScript'
 import ReaderModeSwitch from './ReaderModeSwitch'
 import { filterDocsForProject } from '../utils/settings'
 import { IconChevronRight, IconFocusLayout } from './icons'
 import { markdownExportItems } from './markdownExportItems'
+import { htmlDefaultAppItems } from './htmlDefaultAppItems'
+import WindowControls from './WindowControls'
 
 function tabDisplayName(tab: DocTab): string {
   if (tab.externalUrl) {
@@ -24,7 +26,7 @@ function tabDisplayName(tab: DocTab): string {
 export default function TabsBar({ children, afterFocus }: { children?: ReactNode; afterFocus?: ReactNode }) {
   const tabs = useStore((s) => s.tabs)
   const activeTabId = useStore((s) => s.activeTabId)
-  const focused = useStore((s) => s.resourceFocused)
+  const focused = useStore(resourceFocusActive)
   const setResourceFocus = useStore((s) => s.setResourceFocus)
   const activeProjectId = useStore((s) => s.activeProjectId)
   const projects = useStore((s) => s.projects)
@@ -133,6 +135,7 @@ export default function TabsBar({ children, afterFocus }: { children?: ReactNode
       }
     ]
     items.push(...markdownExportItems(t.path, () => activateTab(t.id)))
+    if (project) items.push(...htmlDefaultAppItems(project, t.path, t.revision))
     if (project && !project.remoteId && !t.revision) {
       items.push({
         key: 'reveal',
@@ -146,10 +149,11 @@ export default function TabsBar({ children, afterFocus }: { children?: ReactNode
   // 菜单打开期间目标 tab 可能被关闭：找不到则不渲染
   const menuTab = menu ? visibleTabs.find((t) => t.id === menu.tabId) : undefined
 
-  if (visibleTabs.length === 0) return null
+  if (visibleTabs.length === 0 && !focused) return null
 
   return (
     <div className="tabs-bar">
+      {focused && window.timber && <div className="tabs-drag" data-native-controls={window.timber.platform === 'darwin' || undefined} aria-hidden="true" />}
       <div
         className="tabs-scroll"
         ref={scrollRef}
@@ -255,15 +259,15 @@ export default function TabsBar({ children, afterFocus }: { children?: ReactNode
             className={`rt-btn resource-focus-button${focused ? ' active' : ''}`}
             aria-label="专注模式"
             aria-pressed={focused}
-            title={focused ? '退出专注模式（Esc）' : '专注模式 · 隐藏侧栏并展开文档目录'}
+            title={focused ? '退出专注模式（Esc）' : '专注模式 · 隐藏标题栏和侧栏'}
             onClick={() => setResourceFocus(!focused)}
           >
             <IconFocusLayout exit={focused} />
-            {focused && <span aria-hidden="true">退出专注</span>}
           </button>
         </div>
         {afterFocus}
       </div>
+      {focused && window.timber && window.timber.platform !== 'darwin' && <div className="tb-btns tabs-window-controls"><WindowControls /></div>}
       {menu && menuTab && (
         <ResourceContextMenu x={menu.x} y={menu.y} items={tabMenuItems(menuTab)} onClose={() => setMenu(null)}
           target={project && !menuTab.revision && !menuTab.externalUrl ? { projectId: project.id, path: menuTab.path } : undefined} />
