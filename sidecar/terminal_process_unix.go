@@ -8,6 +8,11 @@ import (
 	"github.com/aymanbagabas/go-pty"
 )
 
+func newTerminalPTY() (pty.Pty, error) { return pty.New() }
+
+// The Unix reader reaches EOF once the shell closes the slave.
+func closeTerminalOnExit(pty.Pty) {}
+
 func startTerminalShell(console pty.Pty, cmd *pty.Cmd) (*os.Process, func() (*os.ProcessState, error), error) {
 	if err := cmd.Start(); err != nil {
 		return nil, nil, err

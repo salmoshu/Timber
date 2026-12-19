@@ -80,22 +80,16 @@ func (s *server) handleStartTerminal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "找不到项目环境的 Shell")
 		return
 	}
-	console, err := pty.New()
+	console, err := newTerminalPTY()
 	if err != nil {
 		writeError(w, 500, "无法创建项目终端："+err.Error())
 		return
 	}
 	ctx, cancel := context.WithCancel(r.Context())
-	var closeOnce sync.Once
 	var waited chan struct{}
-	closeConsole := func() { closeOnce.Do(func() { _ = console.Close() }) }
 	defer func() {
 		cancel()
-		if windowsConsole, ok := console.(pty.ConPty); ok {
-			// Closing a ConPTY can wait for its reader to drain the output pipe.
-			_ = windowsConsole.OutputPipe().Close()
-		}
-		closeConsole()
+		_ = console.Close()
 		if waited != nil {
 			<-waited
 		}
@@ -133,9 +127,7 @@ func (s *server) handleStartTerminal(w http.ResponseWriter, r *http.Request) {
 			code = state.ExitCode()
 		}
 		exited <- code
-		if _, ok := console.(pty.ConPty); ok {
-			closeConsole()
-		}
+		closeTerminalOnExit(console)
 	}()
 
 	id := randHex(16)

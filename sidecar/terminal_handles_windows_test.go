@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"runtime"
@@ -9,6 +10,22 @@ import (
 
 	"golang.org/x/sys/windows"
 )
+
+func TestWindowsTerminalDrainsOutputAfterConsoleShutdown(t *testing.T) {
+	console, err := newTerminalPTY()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = console.Close() })
+	output := console.(*terminalConPTY).OutputPipe()
+	closeTerminalOnExit(console)
+	if output.Fd() == ^uintptr(0) {
+		t.Fatal("console shutdown closed the output pipe before it could drain")
+	}
+	if err := console.Resize(80, 24); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("resize after console shutdown: %v", err)
+	}
+}
 
 // Run with a fixed number of scheduler threads, isolated from the HTTP and Git
 // workers, caches and other handle owners in the rest of the test process.

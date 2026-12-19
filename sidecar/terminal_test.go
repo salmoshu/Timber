@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -196,7 +197,11 @@ func TestRemovingProjectReleasesLiveTerminalStream(t *testing.T) {
 
 func TestLiveTerminalShellExit(t *testing.T) {
 	live := openLiveTerminal(t)
-	cmd := `{"data":"echo timber-end\rexit 7\r"}`
+	// The marker must come from the command's output, even if the PTY echoes input.
+	cmd := `{"data":"printf 'timber-%s\\n' end\rexit 7\r"}`
+	if runtime.GOOS == "windows" {
+		cmd = `{"data":"echo timber-^end\rexit 7\r"}`
+	}
 	result := callAPI(live.server, live.mux, "POST", live.endpoint+"/terminal/"+live.id, cmd)
 	if result.Code != http.StatusNoContent {
 		t.Fatalf("terminal input: %d %s", result.Code, result.Body)

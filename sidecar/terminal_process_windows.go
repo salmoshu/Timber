@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
+	"sync"
 	"unsafe"
 
 	"github.com/aymanbagabas/go-pty"
@@ -10,6 +12,52 @@ import (
 )
 
 var updateConsoleAttribute = windows.NewLazySystemDLL("kernel32.dll").NewProc("UpdateProcThreadAttribute")
+
+// Keep the output pipe alive after ClosePseudoConsole so the reader can drain
+// the final frame even on Windows versions where that call returns immediately.
+type terminalConPTY struct {
+	pty.ConPty
+	mu     sync.Mutex
+	closed bool
+}
+
+func newTerminalPTY() (pty.Pty, error) {
+	console, err := pty.New()
+	if err != nil {
+		return nil, err
+	}
+	return &terminalConPTY{ConPty: console.(pty.ConPty)}, nil
+}
+
+func closeTerminalOnExit(console pty.Pty) {
+	console.(*terminalConPTY).closePseudoConsole()
+}
+
+func (c *terminalConPTY) closePseudoConsole() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.closed {
+		windows.ClosePseudoConsole(windows.Handle(c.Fd()))
+		c.closed = true
+	}
+}
+
+func (c *terminalConPTY) Resize(cols, rows int) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return os.ErrClosed
+	}
+	return c.ConPty.Resize(cols, rows)
+}
+
+func (c *terminalConPTY) Close() error {
+	// A cancelled stream has no reader. Close its side of the pipe to unblock
+	// ClosePseudoConsole, including on older Windows where it can wait.
+	outputErr := c.OutputPipe().Close()
+	c.closePseudoConsole()
+	return errors.Join(outputErr, c.InputPipe().Close())
+}
 
 // go-pty v0.2.2 keeps the original CreateProcess handle open after FindProcess.
 // Use its ConPTY and pipes, but own both startup handles until Go takes over.
