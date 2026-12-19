@@ -458,7 +458,10 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       checks.push('Kimi/Codex cards expose direct connection state and login action without launching a real login in tests')
       await evaluate("document.querySelector('[data-section=\"editor\"]').click()")
       await wait(() => evaluate("!!document.querySelector('.editor-settings .typography-settings') && !!document.querySelector('#editor-codeBlockLineNumbers')"), 'Editor settings do not include fonts and behavior controls')
-      const fonts = await evaluate('window.timber.listFontFamilies()')
+      let fonts = await evaluate('window.timber.listFontFamilies()')
+      // The first native font query can time out on a busy Windows runner.
+      // Exercise the same refresh used in Settings and still require the native catalog.
+      if (fonts.error) fonts = await evaluate('window.timber.listFontFamilies(true)')
       check(!fonts.error && fonts.families.length > 0, 'Native system font enumeration failed: ' + JSON.stringify(fonts))
       check(new Set(fonts.families.map(font => font.toLowerCase())).size === fonts.families.length, 'Font catalog contains duplicate families')
       await evaluate(`(() => {
