@@ -32,15 +32,19 @@ export async function startSidecar(): Promise<ApiInfo> {
 
   // 优先复用上次端口（渲染层缓存了 base/token，减少失效）；被占用则回退随机端口
   const addr = lastPort > 0 ? `127.0.0.1:${lastPort}` : '127.0.0.1:0'
-  child = spawn(exe, ['-addr', addr, '-token', token, '-data', dataDir, '-assets', assetsDir], {
+  const service = spawn(exe, ['-addr', addr, '-token', token, '-data', dataDir, '-assets', assetsDir], {
     stdio: ['ignore', 'pipe', 'ignore'],
     windowsHide: true
   })
+  child = service
 
+  const startupTimeoutSeconds = process.platform === 'win32' ? 30 : 10
   const info = await new Promise<ApiInfo>((resolve, reject) => {
     let buf = ''
-    const timer = setTimeout(() => reject(new Error('sidecar 启动超时（10s）')), 10_000)
-    child!.stdout!.on('data', (d) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`sidecar 启动超时（${startupTimeoutSeconds}s）`))
+    }, startupTimeoutSeconds * 1000)
+    service.stdout.on('data', (d) => {
       buf += d.toString()
       const m = buf.match(/TIMBERD_READY port=(\d+)/)
       if (m) {
@@ -50,14 +54,21 @@ export async function startSidecar(): Promise<ApiInfo> {
         resolve({ base: `http://127.0.0.1:${port}`, token })
       }
     })
-    child!.on('exit', (code) => {
+    service.on('exit', (code) => {
       clearTimeout(timer)
       reject(new Error(`sidecar 过早退出 code=${code}`))
     })
-    child!.on('error', reject)
+    service.on('error', (error) => {
+      clearTimeout(timer)
+      reject(error)
+    })
+  }).catch((error: unknown) => {
+    if (child === service) child = null
+    service.kill()
+    throw error
   })
 
-  child.on('exit', (code) => {
+  service.on('exit', (code) => {
     console.warn(`[sidecar] exited code=${code}`)
     child = null
     // 意外退出（非应用退出流程）：自动重启并把新地址推给渲染层
