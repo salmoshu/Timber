@@ -99,29 +99,18 @@ jobs:
       - name: 测试本地服务
         working-directory: sidecar
         shell: bash
-        run: |
-          log="$(mktemp)"
-          trap 'rm -f -- "$log"' EXIT
-          if go test ./... > "$log" 2>&1; then
-            cat "$log"
-          else
-            cat "$log"
-            details="$(tail -n 24 "$log" | tr -d '\r')"
-            details="${details//%/%25}"
-            details="${details//$'\n'/%0A}"
-            printf '::error title=Go sidecar tests failed::%s\n' "$details"
-            exit 1
-          fi
+        run: bash ../.github/scripts/check.sh go test ./...
       - name: 检查 Windows 终端进程与管道回收
         if: runner.os == 'Windows'
         working-directory: sidecar
         shell: bash
         run: |
-          CGO_ENABLED=0 go vet ./...
+          CGO_ENABLED=0 bash ../.github/scripts/check.sh go vet ./...
           if command -v gcc >/dev/null && [[ -f "$(gcc --print-file-name=libsynchronization.a)" ]]; then
             # Load the compiler's DLLs before the copies bundled with Git Bash.
             export PATH="$(dirname "$(command -v gcc)"):$PATH"
-            CGO_ENABLED=1 CC=gcc go test -race -count=1 -run Terminal ./...
+            gcc --version
+            CGO_ENABLED=1 CC=gcc bash ../.github/scripts/check.sh go test -race -count=1 -run Terminal ./...
           else
             echo "::notice::未检测到支持 Go 竞态检查的 MinGW 工具链。已运行 Windows 常规测试和静态检查。"
           fi
@@ -136,19 +125,19 @@ jobs:
         env:
           TIMBER_CODE_SMOKE_PACKAGE: release-ci/win-unpacked
         run: |
-          pnpm test:markdown:ui
-          pnpm test:code:ui
-          pnpm test:app:ui
-          pnpm test:resources:ui
-          pnpm test:snapshot:ui
-          pnpm test:links:ui
-          pnpm test:editor-features:ui
-          pnpm test:architecture:ui
-          pnpm test:knowledge:ui
-          pnpm test:ua-viewer:ui
-          pnpm test:ua-viewer:remote
-          TIMBER_PACKAGED_ROOT=release-ci/win-unpacked pnpm test:v097:ui
-          TIMBER_PACKAGED_ROOT=release-ci/win-unpacked pnpm test:workspace:ui
+          bash .github/scripts/check.sh pnpm test:markdown:ui
+          bash .github/scripts/check.sh pnpm test:code:ui
+          bash .github/scripts/check.sh pnpm test:app:ui
+          bash .github/scripts/check.sh pnpm test:resources:ui
+          bash .github/scripts/check.sh pnpm test:snapshot:ui
+          bash .github/scripts/check.sh pnpm test:links:ui
+          bash .github/scripts/check.sh pnpm test:editor-features:ui
+          bash .github/scripts/check.sh pnpm test:architecture:ui
+          bash .github/scripts/check.sh pnpm test:knowledge:ui
+          bash .github/scripts/check.sh pnpm test:ua-viewer:ui
+          bash .github/scripts/check.sh pnpm test:ua-viewer:remote
+          TIMBER_PACKAGED_ROOT=release-ci/win-unpacked bash .github/scripts/check.sh pnpm test:v097:ui
+          TIMBER_PACKAGED_ROOT=release-ci/win-unpacked bash .github/scripts/check.sh pnpm test:workspace:ui
       - name: 验证 macOS 安装包与二进制
         if: runner.os == 'macOS'
         shell: bash
