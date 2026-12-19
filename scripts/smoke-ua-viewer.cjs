@@ -211,7 +211,8 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     // The Viewer mounts onboarding in its desktop layout. Allow for native
     // bounds being smaller than the requested canvas on a virtual display.
     const normalZoom = win.webContents.getZoomFactor()
-    win.setContentSize(1580, win.getContentSize()[1])
+    const normalSize = win.getContentSize()
+    win.setContentSize(1580, normalSize[1])
     win.webContents.setZoomFactor(Math.min(normalZoom, win.getContentSize()[0] / 1580))
     await wait(() => run('innerWidth >= 1500'), 'The UA desktop viewport was not applied')
     await openUA()
@@ -325,6 +326,8 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await wait(() => panel(true), 'Could not collapse the information and files sidebar')
     await frame.executeJavaScript(`document.querySelector('${inspector} button').click(); undefined`)
     await wait(() => panel(false), 'Could not restore the information and files sidebar')
+    win.webContents.setZoomFactor(normalZoom)
+    win.setContentSize(...normalSize)
     const structuralCard = '.react-flow__node-layer-cluster > div'
     const domainCard = '.react-flow [data-id="domain:observations"] > div'
     const flowCard = '.react-flow [data-id="flow:align"] > div'
@@ -384,9 +387,16 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     const waitStage = active => wait(() => run(`document.querySelector('.app-surface').classList.contains('architecture-presenting') === ${active}`),
       'UA fullscreen did not synchronize with the architecture presentation stage')
     const viewport = (child) => child.executeJavaScript('window.__timberUAFlow?.getViewport()')
+    const sameViewport = (a, b) => a && b && ['x', 'y', 'zoom'].every(key => Math.abs(a[key] - b[key]) < .01)
     const enterStage = async (child) => {
       const chrome = await visibleChrome()
-      const originalViewport = await wait(() => viewport(child), 'No live UA viewport for fullscreen')
+      let previous
+      const originalViewport = await wait(async () => {
+        const current = await viewport(child)
+        const stable = sameViewport(current, previous)
+        previous = current
+        return stable && current
+      }, 'UA did not settle on a viewport for fullscreen')
       await click(fullScreen)
       await waitStage(true)
       assert.deepEqual(await visibleChrome(), chrome.map(() => false), 'Chrome remained visible in UA fullscreen')
@@ -408,10 +418,17 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await waitStage(false)
       assert.deepEqual(await visibleChrome(), chrome, 'Exiting UA fullscreen changed the original sidebar state')
     }
-    const assertViewportRestored = (child, original) => wait(async () => {
-      const normal = await viewport(child)
-      return ['x', 'y', 'zoom'].every(key => Math.abs(normal[key] - original[key]) < .01)
-    }, 'Exiting fullscreen did not restore the original graph viewport')
+    const assertViewportRestored = async (child, original) => {
+      let normal
+      try {
+        await wait(async () => {
+          normal = await viewport(child)
+          return sameViewport(normal, original)
+        }, 'Exiting fullscreen did not restore the original graph viewport')
+      } catch (error) {
+        throw new Error(`${error.message}: expected ${JSON.stringify(original)}, got ${JSON.stringify(normal)}`, { cause: error })
+      }
+    }
     const structuralStage = await enterStage(frame)
     const filterOpen = () => frame.executeJavaScript(`import(new URL('/assets/index-BEsMWgjw.js', location.href).href).then(({ u }) => u.getState().filterPanelOpen)`)
     await frame.executeJavaScript(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true })); undefined`)
@@ -801,7 +818,6 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await waitStage(true)
     await pressEscape(architectureFrame)
     await assertExit(baseChrome)
-    win.webContents.setZoomFactor(normalZoom)
     console.log('PASS: UA welcome persistence, fullscreen and sidebar restoration, business composer, appearance, freshness, knowledge, generation/cancel/retry, imports, diffs and lessons')
   }
 
