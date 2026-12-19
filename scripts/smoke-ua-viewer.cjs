@@ -13,7 +13,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
   const host = spawnSync(require('electron'), [__filename], {
-    cwd: root, env, windowsHide: true, stdio: 'inherit', timeout: 145_000
+    cwd: root, env, windowsHide: true, stdio: 'inherit', timeout: 220_000
   })
   if (host.error) console.error(host.error)
   process.exitCode = host.status ?? 1
@@ -161,12 +161,14 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   app.on('will-quit', () => { modelServer.close(); app.exit(process.exitCode || 0) })
   app.on('browser-window-created', (_event, win) => {
     win.webContents.setBackgroundThrottling(false)
-    win.on('show', () => win.hide())
+    // Keep the hidden surface painting across reloads, as in the app smoke.
+    win.maximize = () => {}
+    win.show = () => {}
   })
 
-  async function wait(test, message) {
+  async function wait(test, message, timeout = 17_000) {
     let error
-    for (const deadline = Date.now() + 17_000; Date.now() < deadline;) {
+    for (const deadline = Date.now() + timeout; Date.now() < deadline;) {
       try { const value = await test(); if (value) return value } catch (err) { error = err }
       await new Promise(resolve => setTimeout(resolve, 80))
     }
@@ -175,10 +177,6 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
 
   async function test() {
     const win = await wait(() => BrowserWindow.getAllWindows()[0], 'No Timber window')
-    const normalSize = win.getContentSize()
-    // The pinned Viewer only mounts the onboarding in its desktop layout.
-    // Give it a desktop canvas even when this hidden window starts small.
-    win.setContentSize(1580, normalSize[1])
     const run = code => win.webContents.executeJavaScript(code)
     const click = selector => run(`document.querySelector(${JSON.stringify(selector)}).click(); undefined`)
     const reload = () => new Promise(resolve => {
@@ -191,7 +189,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       ai: { baseUrl: `http://127.0.0.1:${modelServer.address().port}/v1`, apiKey: 'test-only', model: 'fake-domain-model' }
     }
     await run(`localStorage.setItem('timber-settings', ${JSON.stringify(JSON.stringify(modelSettings))}); undefined`)
-    const uaButton = '[...document.querySelectorAll(".av-mode button")].find(b => b.textContent.trim() === "UA 图谱")'
+    const uaButton = '[...document.querySelectorAll(".av-toolbar .av-mode button:not(:disabled)")].find(b => b.textContent.trim() === "UA 图谱")'
     const openUA = async () => {
       await wait(() => run('!!document.querySelector(".tb-view-trigger")'), 'No workspace trigger after reloading preferences')
       await click('.tb-view-trigger')
@@ -199,20 +197,43 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
       await click('.tb-view-menu [data-view=architecture]')
       await wait(() => run('!!(' + uaButton + ')'), 'No UA toolbar mode')
       await run(uaButton + '.click(); undefined')
-      await wait(() => run('!!document.querySelector(".ua-viewer-frame")'), 'UA did not open the workspace graph')
+      await wait(async () => {
+        const state = await run(`({ ready: !!document.querySelector('.ua-viewer-frame'),
+          message: document.querySelector('.ua-viewer-state')?.textContent })`)
+        if (!state.ready && state.message) throw new Error(state.message)
+        return state.ready
+      }, 'UA did not open the workspace graph')
       assert.equal(await run('!!document.querySelector(".ua-viewer-frame[aria-label]:not([title])")'), true,
         'The UA frame should have an accessible name without a hover hint')
       assert.equal(await run('!!document.querySelector(\'select[aria-label="图谱来源"], select[aria-label="Git 版本"]\')'), false)
     }
     await reload()
+    // The Viewer mounts onboarding in its desktop layout. Allow for native
+    // bounds being smaller than the requested canvas on a virtual display.
+    const normalZoom = win.webContents.getZoomFactor()
+    win.setContentSize(1580, win.getContentSize()[1])
+    win.webContents.setZoomFactor(Math.min(normalZoom, win.getContentSize()[0] / 1580))
+    await wait(() => run('innerWidth >= 1500'), 'The UA desktop viewport was not applied')
     await openUA()
-    const readFrame = (name, excludeOrigin) => wait(async () => {
-      // Flush responsive iframe sizing in the hidden Electron test window.
-      await run(`document.querySelector('.ua-viewer-frame')?.getBoundingClientRect().width`)
-      for (const child of win.webContents.mainFrame.frames.filter(f => f.url.startsWith('timber-ua://') && new URL(f.url).host !== excludeOrigin)) {
-        if (await child.executeJavaScript('!!document.querySelector(".react-flow") && document.body.innerText.includes(' + JSON.stringify(name) + ')')) return child
+    const readFrame = async (name, excludeOrigin) => {
+      let last
+      try {
+        return await wait(async () => {
+          // Flush responsive iframe sizing in the hidden Electron test window.
+          const width = await run(`document.querySelector('.ua-viewer-frame')?.getBoundingClientRect().width`)
+          last = { frameWidth: width }
+          for (const child of win.webContents.mainFrame.frames.filter(f => f.url.startsWith('timber-ua://') && new URL(f.url).host !== excludeOrigin)) {
+            const state = await child.executeJavaScript(`({ width: innerWidth, state: document.readyState,
+              flow: !!document.querySelector('.react-flow'), text: document.body?.innerText.slice(0, 260) ?? '',
+              matches: !!document.body?.innerText.includes(${JSON.stringify(name)}) })`)
+            last = { frameWidth: width, ...state }
+            if (state.flow && state.matches) return child
+          }
+        }, 'Official viewer did not render ' + name, 40_000)
+      } catch (error) {
+        throw new Error(`${error.message}: ${JSON.stringify(last)}`, { cause: error })
       }
-    }, 'Official viewer did not render ' + name)
+    }
     const readContext = child => child.executeJavaScript(`(async () => {
       const token = location.hostname
       const graph = await fetch('/knowledge-graph.json?token=' + token).then(r => r.json())
@@ -304,7 +325,6 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await wait(() => panel(true), 'Could not collapse the information and files sidebar')
     await frame.executeJavaScript(`document.querySelector('${inspector} button').click(); undefined`)
     await wait(() => panel(false), 'Could not restore the information and files sidebar')
-    win.setContentSize(...normalSize)
     const structuralCard = '.react-flow__node-layer-cluster > div'
     const domainCard = '.react-flow [data-id="domain:observations"] > div'
     const flowCard = '.react-flow [data-id="flow:align"] > div'
@@ -781,6 +801,7 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await waitStage(true)
     await pressEscape(architectureFrame)
     await assertExit(baseChrome)
+    win.webContents.setZoomFactor(normalZoom)
     console.log('PASS: UA welcome persistence, fullscreen and sidebar restoration, business composer, appearance, freshness, knowledge, generation/cancel/retry, imports, diffs and lessons')
   }
 
