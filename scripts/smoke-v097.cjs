@@ -18,7 +18,8 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
   process.exitCode = result.status ?? 1
 } else {
   const { app, BrowserWindow, shell } = require('electron')
-  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'timber-v097-'))
+  // Windows CI may use a DOS short path for TEMP; the sidecar reports the long path.
+  const fixture = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'timber-v097-')))
   const first = path.join(fixture, 'first')
   const second = path.join(fixture, 'second')
   const profile = path.join(fixture, 'profile')
