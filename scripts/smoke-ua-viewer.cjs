@@ -212,9 +212,12 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     // bounds being smaller than the requested canvas on a virtual display.
     const normalZoom = win.webContents.getZoomFactor()
     const normalSize = win.getContentSize()
-    win.setContentSize(1580, normalSize[1])
-    win.webContents.setZoomFactor(Math.min(normalZoom, win.getContentSize()[0] / 1580))
-    await wait(() => run('innerWidth >= 1500'), 'The UA desktop viewport was not applied')
+    const setDesktopWidth = async width => {
+      win.setContentSize(width, normalSize[1])
+      win.webContents.setZoomFactor(Math.min(normalZoom, win.getContentSize()[0] / width))
+      await wait(() => run(`innerWidth >= ${width - 20}`), 'The UA desktop viewport was not applied')
+    }
+    await setDesktopWidth(1580)
     await openUA()
     const readFrame = async (name, excludeOrigin) => {
       let last
@@ -326,8 +329,8 @@ if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
     await wait(() => panel(true), 'Could not collapse the information and files sidebar')
     await frame.executeJavaScript(`document.querySelector('${inspector} button').click(); undefined`)
     await wait(() => panel(false), 'Could not restore the information and files sidebar')
-    win.webContents.setZoomFactor(normalZoom)
-    win.setContentSize(...normalSize)
+    // The remaining assertions also exercise desktop controls on a single row.
+    await setDesktopWidth(Math.max(normalSize[0], 1440))
     const structuralCard = '.react-flow__node-layer-cluster > div'
     const domainCard = '.react-flow [data-id="domain:observations"] > div'
     const flowCard = '.react-flow [data-id="flow:align"] > div'

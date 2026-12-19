@@ -114,8 +114,15 @@ jobs:
           else
             echo "::notice::未检测到支持 Go 竞态检查的 MinGW 工具链。已运行 Windows 常规测试和静态检查。"
           fi
-      - name: 构建安装包
+      - name: 构建 Windows 安装包
+        if: runner.os == 'Windows'
         run: pnpm dist
+        env:
+          OUTPUT_DIR: release-ci
+      - name: 构建 macOS 安装包
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash .github/scripts/check.sh pnpm dist
         env:
           OUTPUT_DIR: release-ci
 
